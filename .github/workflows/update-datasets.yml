@@ -2,20 +2,24 @@ name: Update Datasets
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "23 3,9,15,21 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: update-datasets
+  cancel-in-progress: false
+
 jobs:
   update-datasets:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
