@@ -10,8 +10,16 @@ import { createStore } from "solid-js/store";
 import {
     getChampSelectSession,
     getCurrentSummoner,
+    getEogStatsBlock,
+    getGameflowSession,
+    getMatchHistory,
     getPickableChampionIds,
 } from "../api/lcu-api";
+import {
+    extractEogMatchOutcome,
+    extractMatchHistoryOutcomes,
+    isCompleteLocked5v5,
+} from "@draftgap/core/src/draft/history";
 import { Role } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
 import {
@@ -21,6 +29,7 @@ import {
 } from "../types/Lcu";
 import { isSlotLocked, useDraft } from "./DraftContext";
 import { useDraftFilters } from "./DraftFiltersContext";
+import { useDraftHistory } from "./DraftHistoryContext";
 import { useMedia } from "../hooks/useMedia";
 
 const createChampSelectSession = (): LolChampSelectChampSelectSession => ({
@@ -94,6 +103,8 @@ export const createLolClientContext = () => {
         selectNextPick,
     } = useDraft();
     const { roleFilter, setRoleFilter, isRoleFilterAuto } = useDraftFilters();
+    const { saveAutoDraft, resolveMatchResult, getPendingEntries } =
+        useDraftHistory();
 
     const [clientState, setClientState] = createSignal<ClientState>(
         ClientState.NotFound,
@@ -129,6 +140,12 @@ export const createLolClientContext = () => {
 
     let lastSelectedBanActionId: number | undefined;
     let lastAutoFocusedPickActionId: number | undefined;
+    let lastGameflowPhase: string | undefined;
+    let activeChampSelectGameId = 0;
+    let awaitingMatchStartCapture = false;
+    let awaitingGameIdAttach = false;
+    let lastEogResolvedKey: string | undefined;
+    let lastHistoryReconcileAt = 0;
 
     const updateChampSelectSession = (
         session: LolChampSelectChampSelectSession,
@@ -452,6 +469,7 @@ export const createLolClientContext = () => {
             if (generation !== pollGeneration) return;
 
             try {
+                const prevClientState = clientState();
                 if (!hasCurrentSummoner()) {
                     const summoner = await getCurrentSummoner();
                     if (generation !== pollGeneration) return;
@@ -461,33 +479,161 @@ export const createLolClientContext = () => {
                     }
                 }
 
-                const session = await getChampSelectSession();
+                const [session, gameflow] = await Promise.all([
+                    getChampSelectSession(),
+                    getGameflowSession().catch(() => null),
+                ]);
                 if (generation !== pollGeneration) return;
 
+                const phase = gameflow?.phase;
+                const flowGameId = gameflow?.gameData?.gameId ?? 0;
+                const summonerIdentity = hasCurrentSummoner()
+                    ? {
+                          summonerId: currentSummoner.summonerId,
+                          puuid: currentSummoner.puuid,
+                      }
+                    : undefined;
+
                 if (session == null) {
-                    if (clientState() !== ClientState.MainMenu) {
-                        setTeamBans("ally", []);
-                        setTeamBans("opponent", []);
+                    if (prevClientState === ClientState.InChampSelect) {
                         setOwnedChampions(new Set<string>());
                     }
 
                     setClientState(ClientState.MainMenu);
+
+                    const isDodgeOrLobbyPhase =
+                        phase === "None" ||
+                        phase === "Lobby" ||
+                        phase === "Matchmaking" ||
+                        phase === "ReadyCheck";
+                    const isActiveOrEndedMatchPhase =
+                        phase === "InProgress" ||
+                        phase === "Reconnect" ||
+                        phase === "PreEndOfGame" ||
+                        phase === "WaitingForStats" ||
+                        phase === "EndOfGame";
+
+                    if (isDodgeOrLobbyPhase) {
+                        awaitingMatchStartCapture = false;
+                        awaitingGameIdAttach = false;
+                        activeChampSelectGameId = 0;
+                    } else if (isActiveOrEndedMatchPhase) {
+                        const resolvedGameId =
+                            flowGameId > 0
+                                ? flowGameId
+                                : activeChampSelectGameId > 0
+                                  ? activeChampSelectGameId
+                                  : undefined;
+
+                        if (awaitingMatchStartCapture) {
+                            awaitingMatchStartCapture = false;
+                            if (isCompleteLocked5v5(allyTeam, opponentTeam)) {
+                                void saveAutoDraft(resolvedGameId);
+                                awaitingGameIdAttach =
+                                    resolvedGameId === undefined;
+                            }
+                        } else if (
+                            awaitingGameIdAttach &&
+                            resolvedGameId !== undefined
+                        ) {
+                            awaitingGameIdAttach = false;
+                            if (isCompleteLocked5v5(allyTeam, opponentTeam)) {
+                                void saveAutoDraft(resolvedGameId);
+                            }
+                        }
+                    }
+
+                    // Resolve match outcome cleanly from EOG stats block once available
+                    const isEogPhase =
+                        phase === "PreEndOfGame" ||
+                        phase === "WaitingForStats" ||
+                        phase === "EndOfGame";
+                    if (isEogPhase) {
+                        const eogKey = `${phase}:${flowGameId}`;
+                        if (lastEogResolvedKey !== eogKey) {
+                            const pending = await getPendingEntries();
+                            if (generation !== pollGeneration) return;
+                            if (pending.length > 0) {
+                                const eog = await getEogStatsBlock().catch(
+                                    () => null,
+                                );
+                                if (generation !== pollGeneration) return;
+                                const outcome = extractEogMatchOutcome(
+                                    eog,
+                                    summonerIdentity,
+                                );
+                                if (outcome) {
+                                    lastEogResolvedKey = eogKey;
+                                    await resolveMatchResult(
+                                        outcome.gameId,
+                                        outcome.result,
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback: reconcile pending gameIds via recent match history on launch/reconnect/lobby return
+                    const shouldReconcileHistory =
+                        phase !== "GameStart" &&
+                        phase !== "InProgress" &&
+                        phase !== "Reconnect" &&
+                        (prevClientState === ClientState.NotFound ||
+                            (phase !== lastGameflowPhase &&
+                                (isDodgeOrLobbyPhase ||
+                                    phase === "EndOfGame" ||
+                                    phase === undefined)) ||
+                            Date.now() - lastHistoryReconcileAt >= 20_000);
+
+                    if (shouldReconcileHistory) {
+                        lastHistoryReconcileAt = Date.now();
+                        const pending = await getPendingEntries();
+                        if (generation !== pollGeneration) return;
+                        if (pending.some((e) => e.gameId !== undefined)) {
+                            const history = await getMatchHistory().catch(
+                                () => null,
+                            );
+                            if (generation !== pollGeneration) return;
+                            const outcomes = extractMatchHistoryOutcomes(
+                                history,
+                                summonerIdentity,
+                                10,
+                            );
+                            for (const { gameId, result } of outcomes) {
+                                await resolveMatchResult(gameId, result);
+                            }
+                        }
+                    }
                 } else {
+                    const isNewChampSelect =
+                        prevClientState !== ClientState.InChampSelect ||
+                        (session.gameId > 0 &&
+                            activeChampSelectGameId > 0 &&
+                            session.gameId !== activeChampSelectGameId);
+
                     batch(() => {
-                        if (clientState() !== ClientState.InChampSelect) {
+                        if (isNewChampSelect) {
                             void updateUnownedChampions();
                             resetAll();
                             lastSelectedBanActionId = undefined;
                             lastAutoFocusedPickActionId = undefined;
+                            activeChampSelectGameId = 0;
+                            awaitingGameIdAttach = false;
+                            lastEogResolvedKey = undefined;
                         }
 
-                        updateChampSelectSession(
-                            session,
-                            clientState() !== ClientState.InChampSelect,
-                        );
+                        if (session.gameId > 0) {
+                            activeChampSelectGameId = session.gameId;
+                        } else if (flowGameId > 0) {
+                            activeChampSelectGameId = flowGameId;
+                        }
+                        awaitingMatchStartCapture = true;
+
+                        updateChampSelectSession(session, isNewChampSelect);
                         setClientState(ClientState.InChampSelect);
                     });
                 }
+                lastGameflowPhase = phase;
                 setClientError(undefined);
             } catch (e) {
                 if (generation !== pollGeneration) return;

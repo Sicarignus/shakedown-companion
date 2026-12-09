@@ -120,6 +120,72 @@ export type LolSummonerRerollPoints = {
     pointsToReroll: number;
 };
 
-// lol-champ-select/v1/all-grid-champions
+// lol-gameflow/v1/session
+
+export type LolGameflowSession = {
+    phase?: string;
+    gameData?: {
+        gameId?: number;
+    };
+};
+
+// lol-end-of-game/v1/eog-stats-block
+
+export type LolEogStatsMap = {
+    WIN?: number;
+    LOSE?: number;
+};
+
+export type LolEogPlayer = {
+    summonerId?: number;
+    puuid?: string;
+    teamId?: number;
+    championId?: number;
+    stats?: LolEogStatsMap;
+};
+
+export type LolEogTeam = {
+    teamId?: number;
+    isPlayerTeam?: boolean;
+    isWinningTeam?: boolean;
+    stats?: LolEogStatsMap;
+    players?: LolEogPlayer[];
+};
+
+export type LolEndOfGameStatsBlock = {
+    gameId?: number;
+    localPlayer?: LolEogPlayer;
+    teams?: LolEogTeam[];
+};
+
+// lol-match-history/v1/products/lol/current-summoner/matches
+
+export type LolMatchHistoryParticipant = {
+    participantId?: number;
+    championId?: number;
+    stats?: {
+        win?: boolean;
+    };
+};
+
+export type LolMatchHistoryIdentity = {
+    participantId?: number;
+    player?: {
+        summonerId?: number;
+        puuid?: string;
+    };
+};
+
+export type LolMatchHistoryGame = {
+    gameId?: number;
+    participants?: LolMatchHistoryParticipant[];
+    participantIdentities?: LolMatchHistoryIdentity[];
+};
+
+export type LolMatchHistoryResponse = {
+    games?: {
+        games?: LolMatchHistoryGame[];
+    };
+};
 
 

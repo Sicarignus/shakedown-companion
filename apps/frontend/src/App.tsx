@@ -17,6 +17,7 @@ import { TeamSidebar } from "./components/draft/TeamSidebar";
 import { MobileTeamStrip } from "./components/draft/MobileTeamStrip";
 import { arrowPath, cog_6Tooth, questionMarkCircle } from "solid-heroicons/solid";
 import AnalysisView from "./components/views/analysis/AnalysisView";
+import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
 import { useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
@@ -173,6 +174,13 @@ const App: Component = () => {
                                     </div>
                                 </Match>
                                 <Match
+                                    when={currentDraftView().type === "history"}
+                                >
+                                    <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
+                                        <DraftHistoryView />
+                                    </div>
+                                </Match>
+                                <Match
                                     when={currentDraftView().type === "builds"}
                                 >
                                     <BuildsView />
@@ -189,6 +197,7 @@ const App: Component = () => {
         [
             { label: "Draft", value: "draft" },
             { label: "Draft Analysis", value: "analysis" },
+            { label: "Draft History", value: "history" },
             ...(config.enableBetaFeatures
                 ? ([{ label: "Builds", value: "builds" }] as const)
                 : []),
@@ -323,7 +332,9 @@ const App: Component = () => {
                             >
                                 {tab.value === "analysis"
                                     ? "Analysis"
-                                    : tab.label}
+                                    : tab.value === "history"
+                                      ? "History"
+                                      : tab.label}
                             </button>
                         )}
                     </For>

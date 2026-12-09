@@ -1,5 +1,16 @@
 import { createSignal } from "solid-js";
+import { Icon } from "solid-heroicons";
+import {
+    arrowDownTray,
+    bookmark,
+    clipboardDocument,
+} from "solid-heroicons/solid";
+import {
+    extractLockedHistorySlots,
+    normalizeBanSlots,
+} from "@draftgap/core/src/draft/history";
 import { ButtonGroup } from "../../common/ButtonGroup";
+import { buttonVariants } from "../../common/Button";
 import { DuoResultTable } from "./DuoResultTable";
 import { IndividualChampionsResultTable } from "./IndividualChampionsResultTable";
 import { MatchupResultTable } from "./MatchupResultTable";
@@ -8,13 +19,113 @@ import { TotalChampionContributionTable } from "./TotalChampionContributionTable
 import { tooltip } from "../../../directives/tooltip";
 import { Team } from "@draftgap/core/src/models/Team";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
+import { getVisibleChampionKey, useDraft } from "../../../contexts/DraftContext";
+import { useDataset } from "../../../contexts/DatasetContext";
+import { useDraftHistory } from "../../../contexts/DraftHistoryContext";
+import { useUser } from "../../../contexts/UserContext";
+import { useMedia } from "../../../hooks/useMedia";
+import {
+    DraftCardRenderInput,
+    copyDraftCardPng,
+    saveDraftCardPng,
+} from "../../../utils/draftCardCanvas";
+import { createErrorToast } from "../../../utils/toast";
+import { cn } from "../../../utils/style";
 import { ScalingChart } from "./ScalingChart";
 // eslint-disable-next-line
 tooltip;
 
 export default function AnalysisView() {
-    const { setAnalysisPick } = useDraftAnalysis();
+    const {
+        allyTeamComp,
+        opponentTeamComp,
+        allyDraftAnalysis,
+        analyzeHovers,
+        setAnalysisPick,
+    } = useDraftAnalysis();
+    const { allyTeam, opponentTeam, bans } = useDraft();
+    const { dataset } = useDataset();
+    const { config } = useUser();
+    const { isDesktop } = useMedia();
+    const { saveManualDraft } = useDraftHistory();
     const [showAllMatchups, setShowAllMatchups] = createSignal(false);
+    const [pngBusy, setPngBusy] = createSignal(false);
+
+    const buildActiveCardInput = (): DraftCardRenderInput | undefined => {
+        const currDataset = dataset();
+        const analysis = allyDraftAnalysis();
+        if (!currDataset || !analysis) return undefined;
+
+        const allySlots = allyTeam
+            .filter(
+                (p) =>
+                    getVisibleChampionKey(p, analyzeHovers(), "ally") !==
+                    undefined,
+            )
+            .map((p) => {
+                const key = getVisibleChampionKey(p, analyzeHovers(), "ally")!;
+                return {
+                    championKey: key,
+                    role:
+                        p.role ??
+                        [...allyTeamComp().entries()].find(
+                            ([, k]) => k === key,
+                        )?.[0],
+                };
+            });
+        const opponentSlots = extractLockedHistorySlots(
+            opponentTeam,
+            opponentTeamComp(),
+        );
+
+        return {
+            createdAt: new Date().toISOString(),
+            patch: currDataset.version,
+            allyTeam: allySlots,
+            opponentTeam: opponentSlots,
+            allyBans: normalizeBanSlots(bans.ally),
+            opponentBans: normalizeBanSlots(bans.opponent),
+            draftScore: analysis.draftScore,
+            breakdown: { ...analysis.breakdown },
+            result: null,
+        };
+    };
+
+    const handleCopyActivePng = async () => {
+        const currDataset = dataset();
+        const card = buildActiveCardInput();
+        if (!currDataset || !card) {
+            createErrorToast(
+                "Nothing to export",
+                "Wait for dataset load before exporting.",
+            );
+            return;
+        }
+        setPngBusy(true);
+        try {
+            await copyDraftCardPng(card, currDataset, config, isDesktop);
+        } finally {
+            setPngBusy(false);
+        }
+    };
+
+    const handleSaveActivePng = async () => {
+        const currDataset = dataset();
+        const card = buildActiveCardInput();
+        if (!currDataset || !card) {
+            createErrorToast(
+                "Nothing to export",
+                "Wait for dataset load before exporting.",
+            );
+            return;
+        }
+        setPngBusy(true);
+        try {
+            await saveDraftCardPng(card, currDataset, config, isDesktop);
+        } finally {
+            setPngBusy(false);
+        }
+    };
 
     const openChampionDraftAnalysisModal = (
         team: Team,
@@ -25,6 +136,43 @@ export default function AnalysisView() {
 
     return (
         <div>
+            <div class="flex flex-wrap items-center justify-end gap-2 mb-4">
+                <button
+                    type="button"
+                    class={cn(
+                        buttonVariants({ variant: "secondary" }),
+                        "px-3 py-1.5 text-sm gap-1.5",
+                    )}
+                    onClick={() => void saveManualDraft()}
+                >
+                    <Icon path={bookmark} class="w-4 h-4" />
+                    Save Draft
+                </button>
+                <button
+                    type="button"
+                    disabled={pngBusy()}
+                    class={cn(
+                        buttonVariants({ variant: "secondary" }),
+                        "px-3 py-1.5 text-sm gap-1.5 disabled:opacity-50",
+                    )}
+                    onClick={() => void handleCopyActivePng()}
+                >
+                    <Icon path={clipboardDocument} class="w-4 h-4" />
+                    Copy PNG
+                </button>
+                <button
+                    type="button"
+                    disabled={pngBusy()}
+                    class={cn(
+                        buttonVariants({ variant: "secondary" }),
+                        "px-3 py-1.5 text-sm gap-1.5 disabled:opacity-50",
+                    )}
+                    onClick={() => void handleSaveActivePng()}
+                >
+                    <Icon path={arrowDownTray} class="w-4 h-4" />
+                    Save PNG
+                </button>
+            </div>
             <DraftSummaryCards team="ally" />
             <DraftSummaryCards team="opponent" class="mb-12 mt-6" />
 

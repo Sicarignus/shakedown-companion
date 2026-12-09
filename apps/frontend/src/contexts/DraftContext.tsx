@@ -9,6 +9,7 @@ import {
 import { createStore, reconcile } from "solid-js/store";
 import { Role } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
+import type { DraftHistoryEntry } from "@draftgap/core/src/draft/history";
 import { useDraftView } from "./DraftViewContext";
 import { useDataset } from "./DatasetContext";
 import { useDraftFilters } from "./DraftFiltersContext";
@@ -482,6 +483,44 @@ export function createDraftContext() {
         });
     };
 
+    const loadDraftFromHistory = (entry: DraftHistoryEntry) => {
+        const toTeamPicks = (
+            slots: DraftHistoryEntry["allyTeam"],
+        ): TeamPicks => [
+            ...Array.from({ length: 5 }, (_, i) => {
+                const slot = slots[i];
+                if (!slot) return emptyPick();
+                return {
+                    championKey: slot.championKey,
+                    role: slot.role,
+                    hovered: false,
+                    lcuRole: undefined,
+                    roleOverridden: false,
+                };
+            }),
+        ] as TeamPicks;
+
+        batch(() => {
+            setAllyTeam(reconcile(toTeamPicks(entry.allyTeam)));
+            setOpponentTeam(reconcile(toTeamPicks(entry.opponentTeam)));
+            setDismissedClientKeys("ally", reconcile(toTeamBans()));
+            setDismissedClientKeys("opponent", reconcile(toTeamBans()));
+            setBans(
+                "ally",
+                reconcile(toTeamBans(entry.allyBans.map((b) => b ?? undefined))),
+            );
+            setBans(
+                "opponent",
+                reconcile(
+                    toTeamBans(entry.opponentBans.map((b) => b ?? undefined)),
+                ),
+            );
+            resetDraftFilters();
+            setSelection({ type: "pick", team: "ally", index: 0 });
+            setCurrentDraftView({ type: "analysis" });
+        });
+    };
+
     const [selection, setSelection] = createStore<Selection>({
         type: "pick",
         team: "ally",
@@ -555,6 +594,7 @@ export function createDraftContext() {
         setDismissedClientKeys,
         resetTeam,
         resetAll,
+        loadDraftFromHistory,
         selection,
         selectedChampionKey,
         select,

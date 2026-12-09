@@ -19,6 +19,7 @@ import { BuildProvider } from "./contexts/BuildContext";
 import { DraftViewProvider } from "./contexts/DraftViewContext";
 import { UserProvider } from "./contexts/UserContext";
 import { DraftSuggestionsProvider } from "./contexts/DraftSuggestionsContext";
+import { DraftHistoryProvider } from "./contexts/DraftHistoryContext";
 import { DraftAnalysisProvider } from "./contexts/DraftAnalysisContext";
 import { DatasetProvider } from "./contexts/DatasetContext";
 import { DraftFiltersProvider } from "./contexts/DraftFiltersContext";
@@ -78,18 +79,20 @@ render(
                                         <DraftAnalysisProvider>
                                             <ExtraDraftAnalysisProvider>
                                                 <DraftSuggestionsProvider>
-                                                    <BuildProvider>
-                                                        <LolClientProvider>
-                                                            <App />
-                                                            <Toaster
-                                                                position="bottom-right"
-                                                                toastOptions={{
-                                                                    duration:
-                                                                        Infinity,
-                                                                }}
-                                                            />
-                                                        </LolClientProvider>
-                                                    </BuildProvider>
+                                                    <DraftHistoryProvider>
+                                                        <BuildProvider>
+                                                            <LolClientProvider>
+                                                                <App />
+                                                                <Toaster
+                                                                    position="bottom-right"
+                                                                    toastOptions={{
+                                                                        duration:
+                                                                            Infinity,
+                                                                    }}
+                                                                />
+                                                            </LolClientProvider>
+                                                        </BuildProvider>
+                                                    </DraftHistoryProvider>
                                                 </DraftSuggestionsProvider>
                                             </ExtraDraftAnalysisProvider>
                                         </DraftAnalysisProvider>

@@ -5,12 +5,33 @@ import {
     PutObjectCommand,
     type PutObjectCommandInput,
 } from "@aws-sdk/client-s3";
-import { client } from "./client";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { getS3Client } from "./client";
 import {
     DATASET_VERSION,
     type Dataset,
 } from "@draftgap/core/src/models/dataset/Dataset";
+import { validateDatasetPayload } from "@draftgap/core/src/dataset/dataset-loader";
 import { bytesToHumanReadable } from "../utils";
+
+export const MIN_VALID_CHAMPIONS = 120;
+
+export function assertValidDatasetForPublish(
+    dataset: Dataset,
+    name: string,
+    minChampions = MIN_VALID_CHAMPIONS,
+) {
+    const raw = dataset as unknown as Partial<Dataset> | undefined;
+    if (!validateDatasetPayload(dataset, minChampions)) {
+        const count = raw?.championData
+            ? Object.keys(raw.championData).length
+            : 0;
+        throw new Error(
+            `Dataset sanity check failed for "${name}": version="${raw?.version ?? ""}", date="${raw?.date ?? ""}", champions=${count} (expected >= ${minChampions})`,
+        );
+    }
+}
 
 export async function getDataset({ name }: { name: string }) {
     const params = {
@@ -18,31 +39,43 @@ export async function getDataset({ name }: { name: string }) {
         Key: `datasets/v${DATASET_VERSION}/${name}.json`,
     } satisfies GetObjectCommandInput;
     const command = new GetObjectCommand(params);
-    const response = await client.send(command);
+    const response = await getS3Client().send(command);
     const body = await response.Body?.transformToString()!;
     return JSON.parse(body) as Dataset;
 }
 
 export async function storeDataset(
     dataset: Dataset,
-    { name }: { name: string },
+    { name, outputDir }: { name: string; outputDir?: string },
 ) {
+    assertValidDatasetForPublish(dataset, name);
+
+    const serializedBody = JSON.stringify(dataset);
+    const byteLength = Buffer.byteLength(serializedBody, "utf8");
+
+    if (outputDir) {
+        await mkdir(outputDir, { recursive: true });
+        const filePath = join(outputDir, `${name}.json`);
+        await writeFile(filePath, serializedBody, "utf8");
+        console.log(
+            `Wrote dataset ${filePath} of size ${bytesToHumanReadable(byteLength)}`,
+        );
+        return;
+    }
+
     const params = {
         Bucket: process.env.S3_BUCKET || "draftgap",
         Key: `datasets/v${DATASET_VERSION}/${name}.json`,
-        Body: JSON.stringify(dataset),
+        Body: serializedBody,
         ContentType: "application/json",
     } satisfies PutObjectCommandInput;
     const command = new PutObjectCommand(params);
-    await client.send(command);
+    await getS3Client().send(command);
 
-    const serialized = {
-        byteLength: params.Body.length,
-    };
     console.log(
         `Stored dataset ${params.Bucket}/${
             params.Key
-        } of size ${bytesToHumanReadable(serialized.byteLength)}`,
+        } of size ${bytesToHumanReadable(byteLength)}`,
     );
 
     const corsCommand = new PutBucketCorsCommand({
@@ -59,5 +92,5 @@ export async function storeDataset(
         },
     });
 
-    await client.send(corsCommand);
+    await getS3Client().send(corsCommand);
 }

@@ -7,19 +7,13 @@ import {
     DATASET_VERSION,
     Dataset,
 } from "@draftgap/core/src/models/dataset/Dataset";
+import {
+    DatasetName,
+    fetchDatasetWithFallback,
+} from "@draftgap/core/src/dataset/dataset-loader";
 import { createQuery } from "@tanstack/solid-query";
 
-type DatasetName = "30-days" | "current-patch";
-
-const fetchDataset = async (name: DatasetName) => {
-    const response = await fetch(
-        `https://bucket.draftgap.com/datasets/v${DATASET_VERSION}/${name}.json`,
-    );
-    if (!response.ok) {
-        throw new Error(`Failed to fetch dataset ${name}: ${response.status}`);
-    }
-    return (await response.json()) as Dataset;
-};
+const fetchDataset = (name: DatasetName) => fetchDatasetWithFallback(name);
 
 // Solid Query keeps query results in a Solid store, which deep-walks plain
 // objects with `unwrap` on every update. For the 30-days dataset that takes

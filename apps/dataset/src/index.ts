@@ -10,7 +10,7 @@ import type {
     RuneData,
     RunePathData,
 } from "@draftgap/core/src/models/dataset/RuneData";
-import { storeDataset } from "./storage/storage";
+import { assertValidDatasetForPublish, storeDataset } from "./storage/storage";
 import {
     getVersions,
     getChampions,
@@ -78,7 +78,25 @@ const STAT_SHARD_DATA = {
     },
 };
 
+function resolveOutputDir() {
+    const args = process.argv.slice(2);
+    const flagIndex = args.indexOf("--out");
+    if (flagIndex !== -1 && args[flagIndex + 1]) {
+        return args[flagIndex + 1];
+    }
+    const eqArg = args.find((arg) => arg.startsWith("--out="));
+    if (eqArg) {
+        return eqArg.slice("--out=".length);
+    }
+    return process.env.OUTPUT_DIR?.trim() || undefined;
+}
+
 async function main() {
+    const outputDir = resolveOutputDir();
+    if (outputDir) {
+        console.log("Local output directory:", outputDir);
+    }
+
     const currentVersion = (await getVersions())[0];
     console.log("Patch:", currentVersion);
 
@@ -117,8 +135,14 @@ async function main() {
 
     deleteDatasetMatchupSynergyData(datasetCurrentPatch);
 
-    await storeDataset(datasetCurrentPatch, { name: "current-patch" });
-    await storeDataset(dataset30days, { name: "30-days" });
+    assertValidDatasetForPublish(datasetCurrentPatch, "current-patch");
+    assertValidDatasetForPublish(dataset30days, "30-days");
+
+    await storeDataset(datasetCurrentPatch, {
+        name: "current-patch",
+        outputDir,
+    });
+    await storeDataset(dataset30days, { name: "30-days", outputDir });
 }
 
 function riotRunesToRuneData(runes: RiotRunePath[]) {
