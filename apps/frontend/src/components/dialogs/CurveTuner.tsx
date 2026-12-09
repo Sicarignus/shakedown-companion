@@ -5,14 +5,12 @@ import {
     getRoleTotals,
 } from "@draftgap/core/src/draft/calibration";
 import {
+    GLOBAL_LOGIT_TEMPERATURE,
     computeEffectiveBaseLogit,
     getChampionMatchPickratePct,
+    logitToCalibratedRating,
 } from "@draftgap/core/src/draft/scoring";
-import {
-    logit,
-    logitToRating,
-    sigmoid,
-} from "@draftgap/core/src/rating/ratings";
+import { logit, sigmoid } from "@draftgap/core/src/rating/ratings";
 import {
     CustomCurveConfig,
     metaFocusParams,
@@ -61,7 +59,7 @@ function solveWinrateForScore(
     tierAvgWinrate: number,
     params: MetaFocusParams,
 ) {
-    const targetLogit = logit(targetScore);
+    const targetLogit = logit(targetScore) / GLOBAL_LOGIT_TEMPERATURE;
     const games = Math.max(200, (prPct / 200) * roleTotalGames);
     let lo = 0.4;
     let hi = 0.68;
@@ -232,14 +230,14 @@ export function CurveTuner() {
                 tierAvg,
                 st.banRate ?? 0,
             );
-            const rating = logitToRating(baseLogit);
+            const rating = logitToCalibratedRating(baseLogit);
             points.push({
                 key,
                 name: championName(champ, config),
                 wr,
                 pr,
                 rating,
-                score: sigmoid(baseLogit),
+                score: sigmoid(baseLogit * GLOBAL_LOGIT_TEMPERATURE),
             });
         }
 

@@ -19,6 +19,7 @@ import {
     RoleTotals,
 } from "./calibration";
 import {
+    GLOBAL_LOGIT_TEMPERATURE,
     computeEffectiveBaseLogit,
     getChampionMatchPickratePct,
     getDuoRoleWeight,
@@ -28,9 +29,12 @@ import {
     getPairReliability,
     isDirectDuoPair,
     isDirectMatchupPair,
+    logitToCalibratedRating,
     PAIR_SMALL_SAMPLE_PRIOR,
 } from "./scoring";
 import { getStats } from "./utils";
+
+export { GLOBAL_LOGIT_TEMPERATURE };
 
 export type ScoreBreakdown = {
     base: number;
@@ -60,6 +64,8 @@ export type AnalyzeDraftConfig = {
     customCurve?: Partial<CustomCurveConfig>;
     blend30DaysBase: boolean;
     minPickratePct?: number;
+    /** Optional global logit temperature override (defaults to `GLOBAL_LOGIT_TEMPERATURE`). */
+    logitTemperature?: number;
 };
 
 function resolvePickrateAndBanRate(
@@ -104,6 +110,8 @@ export function analyzeDraft(
         config.metaFocus,
         config.customCurve,
     );
+    const temperature =
+        config.logitTemperature ?? GLOBAL_LOGIT_TEMPERATURE;
     const roleTotals = getRoleTotals(dataset);
     const roleTierAvgWinrates = getRoleTierAvgWinrates(dataset);
     const calibration = getPairCalibration(fullDataset);
@@ -124,6 +132,7 @@ export function analyzeDraft(
         roleTierAvgWinrates,
         calibration.blindPickRisk,
         enemy,
+        temperature,
     );
     const enemyChampionRating = analyzeChampions(
         dataset,
@@ -136,6 +145,7 @@ export function analyzeDraft(
         roleTierAvgWinrates,
         calibration.blindPickRisk,
         team,
+        temperature,
     );
 
     const allyDuoRating = analyzeDuos(
@@ -143,12 +153,14 @@ export function analyzeDraft(
         team,
         calibration,
         effectiveDamping,
+        temperature,
     );
     const enemyDuoRating = analyzeDuos(
         fullDataset,
         enemy,
         calibration,
         effectiveDamping,
+        temperature,
     );
     const matchupRating = analyzeMatchups(
         fullDataset,
@@ -156,6 +168,7 @@ export function analyzeDraft(
         enemy,
         calibration,
         effectiveDamping,
+        temperature,
     );
 
     const allyBlindPickRating = allyChampionRating.championResults.reduce(
@@ -246,6 +259,7 @@ export function analyzeChampions(
     roleTierAvgWinrates?: RoleTierAvgWinrates,
     blindPickRiskMap?: Map<string, Record<Role, number>>,
     opponentTeam?: Map<Role, string>,
+    temperature = GLOBAL_LOGIT_TEMPERATURE,
 ): AnalyzeChampionsResult {
     const tierAvgByRole = roleTierAvgWinrates ?? getRoleTierAvgWinrates(dataset);
     const championResults: AnalyzeChampionResult[] = [];
@@ -265,6 +279,7 @@ export function analyzeChampions(
             tierAvgByRole[role],
             blindPickRiskMap?.get(championKey)?.[role] ?? 0,
             isLaneMatched,
+            temperature,
         );
 
         championResults.push(championResult);
@@ -289,6 +304,7 @@ export function analyzeChampion(
     tierAvgWinrate?: number,
     rawBlindPickRisk = 0,
     isDirectLanePicked = false,
+    temperature = GLOBAL_LOGIT_TEMPERATURE,
 ): AnalyzeChampionResult {
     const championData = dataset.championData[championKey];
     const roleData =
@@ -320,7 +336,7 @@ export function analyzeChampion(
         effectiveTierAvg,
         banRate,
     );
-    const rating = logitToRating(baseLogit);
+    const rating = logitToCalibratedRating(baseLogit, temperature);
     const observedWinrate =
         roleData.games > 0
             ? roleData.wins / roleData.games
@@ -329,8 +345,9 @@ export function analyzeChampion(
               : effectiveTierAvg;
 
     const appliedRisk = isDirectLanePicked ? 0 : rawBlindPickRisk;
-    const blindPickRating = logitToRating(
+    const blindPickRating = logitToCalibratedRating(
         -params.blindPickRiskWeight * appliedRisk,
+        temperature,
     );
 
     return {
@@ -368,6 +385,7 @@ export function analyzeDuos(
     team: Map<Role, string>,
     calibration: PairCalibration,
     effectiveDamping: number,
+    temperature = GLOBAL_LOGIT_TEMPERATURE,
 ): AnalyzeDuosResult {
     const teamEntries = Array.from(team.entries()).sort((a, b) => a[0] - b[0]);
 
@@ -437,7 +455,10 @@ export function analyzeDuos(
                 getPairReliability(games, isDirectDuoPair(role, role2));
             const dampedRatingLogit =
                 calibratedDeltaLogit * weight * effectiveDamping;
-            const rating = logitToRating(dampedRatingLogit);
+            const rating = logitToCalibratedRating(
+                dampedRatingLogit,
+                temperature,
+            );
 
             const { delta: rawDeltaLogit } = computePooledDuoDeltaLogit(
                 duoStats.wins,
@@ -458,7 +479,10 @@ export function analyzeDuos(
                 roleB: role2,
                 championKeyB: championKey2,
                 rating,
-                rawRating: logitToRating(calibratedDeltaLogit),
+                rawRating: logitToCalibratedRating(
+                    calibratedDeltaLogit,
+                    temperature,
+                ),
                 weight,
                 wins: games > 0 ? sigmoid(centeredRawLogit) * games : 0,
                 games,
@@ -496,6 +520,7 @@ export function analyzeMatchups(
     enemy: Map<Role, string>,
     calibration: PairCalibration,
     effectiveDamping: number,
+    temperature = GLOBAL_LOGIT_TEMPERATURE,
 ): AnalyzeMatchupsResult {
     const matchupResults: AnalyzeMatchupResult[] = [];
     let totalRating = 0;
@@ -569,7 +594,10 @@ export function analyzeMatchups(
                 );
             const dampedRatingLogit =
                 calibratedDeltaLogit * weight * effectiveDamping;
-            const rating = logitToRating(dampedRatingLogit);
+            const rating = logitToCalibratedRating(
+                dampedRatingLogit,
+                temperature,
+            );
 
             const { delta: rawDeltaLogit } = computePooledMatchupDeltaLogit(
                 matchupStats.wins,
@@ -590,7 +618,10 @@ export function analyzeMatchups(
                 roleB: enemyRole,
                 championKeyB: enemyChampionKey,
                 rating,
-                rawRating: logitToRating(calibratedDeltaLogit),
+                rawRating: logitToCalibratedRating(
+                    calibratedDeltaLogit,
+                    temperature,
+                ),
                 weight,
                 wins: games > 0 ? sigmoid(centeredRawLogit) * games : 0,
                 games,

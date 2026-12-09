@@ -5,6 +5,7 @@ import { MetaFocusParams } from "../risk/risk-level";
 export const PAIR_RELIABILITY_K_LANE = 450;
 export const PAIR_RELIABILITY_K_CROSS = 1500;
 export const PAIR_SMALL_SAMPLE_PRIOR = 50;
+export const GLOBAL_LOGIT_TEMPERATURE = 0.55;
 
 const TRUST_SMOOTHING_LOGIT = 0.02;
 
@@ -203,7 +204,19 @@ export function computeEffectiveBaseLogit(
 }
 
 /**
- * Elo-scaled convenience wrapper over `computeEffectiveBaseLogit` for UI callers.
+ * Projects a raw model natural log-odds contribution onto the calibrated display
+ * rating scale using `GLOBAL_LOGIT_TEMPERATURE` (rank- and symmetry-invariant).
+ */
+export function logitToCalibratedRating(
+    rawLogit: number,
+    temperature = GLOBAL_LOGIT_TEMPERATURE,
+) {
+    if (!Number.isFinite(rawLogit)) return 0;
+    return logitToRating(rawLogit * temperature);
+}
+
+/**
+ * Calibrated Elo-scaled convenience wrapper over `computeEffectiveBaseLogit` for UI callers.
  */
 export function computeEffectiveBaseRating(
     wins: number,
@@ -215,8 +228,9 @@ export function computeEffectiveBaseRating(
     blend30DaysBase: boolean,
     tierAvgWinrate = 0.5,
     banRate = 0,
+    temperature = GLOBAL_LOGIT_TEMPERATURE,
 ) {
-    return logitToRating(
+    return logitToCalibratedRating(
         computeEffectiveBaseLogit(
             wins,
             games,
@@ -228,5 +242,6 @@ export function computeEffectiveBaseRating(
             tierAvgWinrate,
             banRate,
         ),
+        temperature,
     );
 }

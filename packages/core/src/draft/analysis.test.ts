@@ -3,11 +3,18 @@ import { analyzeDraft, AnalyzeDraftConfig } from "./analysis";
 import { getPairCalibration, getRoleTierAvgWinrates } from "./calibration";
 import {
     BLEND_30_DAYS_PRIOR_GAMES,
+    GLOBAL_LOGIT_TEMPERATURE,
     computeEffectiveBaseLogit,
     getEffectiveInteractionDamping,
     getEffectivePickratePct,
     getPairReliability,
 } from "./scoring";
+import {
+    buildLaneBoardRows,
+    computeSmoothedScalingCurve,
+    extractDraftInsights,
+    ratingToDeltaScore,
+} from "./analysis-view";
 import {
     filterSuggestionsByPickrate,
     getSuggestions,
@@ -17,7 +24,7 @@ import {
 import { Dataset, removeRankBias } from "../models/dataset/Dataset";
 import { defaultChampionRoleData } from "../models/dataset/ChampionRoleData";
 import { Role } from "../models/Role";
-import { logit, sigmoid } from "../rating/ratings";
+import { logit, ratingToLogit, sigmoid } from "../rating/ratings";
 import { metaFocusParams } from "../risk/risk-level";
 import predictRoles, {
     getTeamComps,
@@ -185,7 +192,7 @@ describe("DraftGap statistical improvements", () => {
             (s) => s.championKey === "leeLike",
         );
         expect(suggestions[kaisaIdx]!.draftResult.winrate).toBeGreaterThan(0.5);
-        expect(suggestions[leeIdx]!.draftResult.winrate).toBeLessThan(0.49);
+        expect(suggestions[leeIdx]!.draftResult.winrate).toBeLessThan(0.495);
     });
 
     test("custom curve parameters override preset shape when metaFocus is custom", () => {
@@ -302,11 +309,11 @@ describe("DraftGap statistical improvements", () => {
             new Map(),
             { ...BALANCED_CONFIG, blend30DaysBase: true },
         );
-        // Verify exact mathematical damping: blended winrate pulls strongly down toward 50.7% instead of staying near 52%+
+        // Verify calibrated damping: blended winrate pulls strongly down toward ~50.23% from ~50.56% unblended
         expect(blendedSpike.draftScore).toBeLessThan(
-            unblendedSpike.draftScore - 0.5,
+            unblendedSpike.draftScore - 0.25,
         );
-        expect(blendedSpike.draftScore).toBeLessThan(51.2);
+        expect(blendedSpike.draftScore).toBeLessThan(50.4);
 
         // And suggestions list reflects the exact same 3000 pseudo-game blending: stable_staple outranks spiked Day-1 Yasuo Bot
         const suggestionsBlended = getSuggestions(
@@ -1811,5 +1818,197 @@ describe("Open-role suggestion filtering, hovers & conditional multi-role probab
         expect(
             offMetaHoverFiltered.map((s) => `${s.championKey}:${s.role}`),
         ).toEqual([`taliyah:${Role.Middle}`, `taliyah:${Role.Jungle}`]);
+    });
+
+    test("GLOBAL_LOGIT_TEMPERATURE = 0.55 preserves 100% rank invariance, strict symmetry, single-scaling across views, and breakdown additivity", () => {
+        expect(GLOBAL_LOGIT_TEMPERATURE).toBe(0.55);
+
+        const dataset = createSyntheticDataset({
+            fillerTop: { [Role.Top]: { games: 160000, winrate: 0.5 } },
+            fillerJgl: { [Role.Jungle]: { games: 160000, winrate: 0.5 } },
+            fillerMid: { [Role.Middle]: { games: 150000, winrate: 0.5 } },
+            fillerBot: { [Role.Bottom]: { games: 160000, winrate: 0.5 } },
+            fillerSup: { [Role.Support]: { games: 160000, winrate: 0.5 } },
+            aTop: { [Role.Top]: { games: 12000, winrate: 0.53 } },
+            aJgl: { [Role.Jungle]: { games: 10000, winrate: 0.51 } },
+            candMidA: { [Role.Middle]: { games: 14000, winrate: 0.535 } },
+            candMidB: { [Role.Middle]: { games: 9000, winrate: 0.525 } },
+            candMidC: { [Role.Middle]: { games: 6000, winrate: 0.49 } },
+            candMidD: { [Role.Middle]: { games: 11000, winrate: 0.508 } },
+            aBot: { [Role.Bottom]: { games: 15000, winrate: 0.515 } },
+            aSup: { [Role.Support]: { games: 15000, winrate: 0.505 } },
+            eTop: { [Role.Top]: { games: 12000, winrate: 0.495 } },
+            eJgl: { [Role.Jungle]: { games: 12000, winrate: 0.52 } },
+            eMid: { [Role.Middle]: { games: 14000, winrate: 0.51 } },
+            eBot: { [Role.Bottom]: { games: 15000, winrate: 0.505 } },
+            eSup: { [Role.Support]: { games: 15000, winrate: 0.495 } },
+        });
+
+        // Add realistic matchups & duos + 30-day time buckets
+        const setMu = (
+            a: string,
+            ra: Role,
+            b: string,
+            rb: Role,
+            games: number,
+            wrA: number,
+        ) => {
+            dataset.championData[a]!.statsByRole[ra].matchup[rb][b] = {
+                championKey: b,
+                games,
+                wins: games * wrA,
+            };
+            dataset.championData[b]!.statsByRole[rb].matchup[ra][a] = {
+                championKey: a,
+                games,
+                wins: games * (1 - wrA),
+            };
+        };
+        const setDuo = (
+            a: string,
+            ra: Role,
+            b: string,
+            rb: Role,
+            games: number,
+            wr: number,
+        ) => {
+            dataset.championData[a]!.statsByRole[ra].synergy[rb][b] = {
+                championKey: b,
+                games,
+                wins: games * wr,
+            };
+            dataset.championData[b]!.statsByRole[rb].synergy[ra][a] = {
+                championKey: a,
+                games,
+                wins: games * wr,
+            };
+        };
+
+        setMu("candMidB", Role.Middle, "eMid", Role.Middle, 8000, 0.56);
+        setMu("candMidA", Role.Middle, "eMid", Role.Middle, 8000, 0.48);
+        setMu("aTop", Role.Top, "eTop", Role.Top, 8000, 0.55);
+        setDuo("aTop", Role.Top, "aJgl", Role.Jungle, 7000, 0.54);
+        setDuo("aBot", Role.Bottom, "aSup", Role.Support, 9000, 0.53);
+        setDuo("candMidB", Role.Middle, "aJgl", Role.Jungle, 6000, 0.535);
+        setDuo("eBot", Role.Bottom, "eSup", Role.Support, 8000, 0.47);
+
+        for (const champ of Object.values(dataset.championData)) {
+            for (const role of [0, 1, 2, 3, 4] as Role[]) {
+                if (champ.statsByRole[role].games > 0) {
+                    champ.statsByRole[role].statsByTime = [
+                        { wins: 530, games: 1000 },
+                        { wins: 515, games: 1000 },
+                        { wins: 500, games: 1000 },
+                        { wins: 485, games: 1000 },
+                        { wins: 470, games: 1000 },
+                    ];
+                }
+            }
+        }
+
+        const partialAlly = new Map<Role, string>([
+            [Role.Top, "aTop"],
+            [Role.Jungle, "aJgl"],
+            [Role.Bottom, "aBot"],
+            [Role.Support, "aSup"],
+        ]);
+        const enemy = new Map<Role, string>([
+            [Role.Top, "eTop"],
+            [Role.Jungle, "eJgl"],
+            [Role.Middle, "eMid"],
+            [Role.Bottom, "eBot"],
+            [Role.Support, "eSup"],
+        ]);
+
+        // 1. 100% rank invariance between T = 0.55 (default) and T = 1.0
+        const sugCal = getSuggestions(
+            dataset,
+            dataset,
+            partialAlly,
+            enemy,
+            BALANCED_CONFIG,
+        );
+        const sugRaw = getSuggestions(
+            dataset,
+            dataset,
+            partialAlly,
+            enemy,
+            { ...BALANCED_CONFIG, logitTemperature: 1.0 },
+        );
+        expect(sugCal.length).toBeGreaterThan(4);
+        expect(
+            sugCal.map((s) => `${s.championKey}:${s.role}`),
+        ).toEqual(sugRaw.map((s) => `${s.championKey}:${s.role}`));
+
+        // 2. Single-scaling (exact 0.55x ratio in logit / Elo units across total, base, matchups, duos)
+        const fullAlly = new Map(partialAlly).set(Role.Middle, "candMidB");
+        const resCal = analyzeDraft(dataset, dataset, fullAlly, enemy, BALANCED_CONFIG);
+        const resRaw = analyzeDraft(dataset, dataset, fullAlly, enemy, {
+            ...BALANCED_CONFIG,
+            logitTemperature: 1.0,
+        });
+        expect(resCal.totalRating).toBeCloseTo(resRaw.totalRating * 0.55, 8);
+        expect(resCal.allyChampionRating.totalRating).toBeCloseTo(
+            resRaw.allyChampionRating.totalRating * 0.55,
+            8,
+        );
+        expect(resCal.matchupRating.totalRating).toBeCloseTo(
+            resRaw.matchupRating.totalRating * 0.55,
+            8,
+        );
+        expect(resCal.allyDuoRating.totalRating).toBeCloseTo(
+            resRaw.allyDuoRating.totalRating * 0.55,
+            8,
+        );
+        expect(ratingToLogit(resCal.totalRating)).toBeCloseTo(
+            ratingToLogit(resRaw.totalRating) * 0.55,
+            8,
+        );
+
+        // 3. Strict zero-sum symmetry + exact breakdown additivity under T = 0.55
+        const revCal = analyzeDraft(dataset, dataset, enemy, fullAlly, BALANCED_CONFIG);
+        expect(resCal.winrate + revCal.winrate).toBeCloseTo(1.0, 9);
+        expect(resCal.draftScore + revCal.draftScore).toBeCloseTo(100.0, 8);
+        expect(
+            50 +
+                resCal.breakdown.base +
+                resCal.breakdown.matchups +
+                resCal.breakdown.synergy +
+                resCal.breakdown.blindPick,
+        ).toBeCloseTo(resCal.draftScore, 8);
+
+        // 4. Lane Board, Insights, and Power Curve align with calibrated DraftResult (no double scaling)
+        const rows = buildLaneBoardRows(resCal, revCal);
+        const topRow = rows[0]!;
+        expect(topRow.lane1v1!.allyDelta).toBeCloseTo(
+            ratingToDeltaScore(
+                resCal.matchupRating.matchupResults.find(
+                    (m) => m.roleA === Role.Top && m.roleB === Role.Top,
+                )!.rating,
+            ),
+            8,
+        );
+        const insights = extractDraftInsights({
+            allyDraftAnalysis: resCal,
+            allyDamage: { physicalPct: 50, magicPct: 45, truePct: 5, hasData: true },
+            opponentDamage: { physicalPct: 50, magicPct: 45, truePct: 5, hasData: true },
+        });
+        expect(insights.topAllyEdge!.allyDelta).toBeCloseTo(
+            Math.max(
+                ...resCal.matchupRating.matchupResults.map((m) =>
+                    ratingToDeltaScore(m.rating),
+                ),
+            ),
+            8,
+        );
+        const curve = computeSmoothedScalingCurve(
+            fullAlly,
+            enemy,
+            dataset,
+            dataset,
+            resCal.draftScore,
+        );
+        expect(curve.actualDraftScorePct).toBeCloseTo(resCal.draftScore, 8);
+        expect(curve.meanAnchoredPct).toBeCloseTo(resCal.draftScore, 6);
     });
 });

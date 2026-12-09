@@ -162,36 +162,18 @@ function HistoryLaneCell(props: {
             }
         >
             {(cell) => (
-                <div
-                    ref={pickerRef}
-                    class={cn(
-                        "group relative flex items-center gap-2 rounded border px-2 py-1.5 min-w-0 min-h-[48px] transition-colors",
-                        rowTintClass(),
-                    )}
-                >
-                    <Show
-                        when={champ()}
-                        fallback={
-                            <div class="w-8 h-8 rounded-sm bg-neutral-800 border border-white/10 flex items-center justify-center text-xs text-neutral-400 shrink-0">
-                                ?
-                            </div>
-                        }
-                    >
-                        <ChampionIcon
-                            championKey={cell().item.championKey}
-                            size={34}
-                            class="shrink-0 ring-1 ring-white/10"
-                        />
-                    </Show>
-                    <div class="min-w-0 flex-1">
-                        <div class="text-sm uppercase tracking-wide text-neutral-100 leading-tight break-words">
-                            {displayName()}
-                        </div>
-                    </div>
+                <div ref={pickerRef} class="relative min-w-0">
                     <button
                         type="button"
-                        aria-label="Edit slot role"
-                        class="p-1 rounded opacity-70 group-hover:opacity-100 hover:bg-neutral-800 border border-transparent hover:border-white/15 transition shrink-0"
+                        aria-label={
+                            cell().item.role !== undefined
+                                ? `${displayName()} (${displayNameByRole[cell().item.role!]}) — click to swap role`
+                                : `${displayName()} — click to assign role`
+                        }
+                        class={cn(
+                            "group flex items-center gap-2 rounded border px-2 py-1.5 w-full min-w-0 min-h-[48px] text-left transition-colors cursor-pointer",
+                            rowTintClass(),
+                        )}
                         onClick={(e) => {
                             e.stopPropagation();
                             setRolePickerOpen((v) => !v);
@@ -205,17 +187,28 @@ function HistoryLaneCell(props: {
                         }}
                     >
                         <Show
-                            when={cell().item.role !== undefined}
+                            when={champ()}
                             fallback={
-                                <span class="text-[10px] font-body uppercase text-neutral-400 px-0.5">
+                                <div class="w-8 h-8 rounded-sm bg-neutral-800 border border-white/10 flex items-center justify-center text-xs text-neutral-400 shrink-0">
                                     ?
-                                </span>
+                                </div>
                             }
                         >
-                            <RoleIcon
-                                role={cell().item.role!}
-                                class="h-3.5 w-3.5 text-neutral-300"
+                            <ChampionIcon
+                                championKey={cell().item.championKey}
+                                size={34}
+                                class="shrink-0 ring-1 ring-white/10"
                             />
+                        </Show>
+                        <div class="min-w-0 flex-1">
+                            <div class="text-sm uppercase tracking-wide text-neutral-100 leading-tight break-words">
+                                {displayName()}
+                            </div>
+                        </div>
+                        <Show when={cell().item.role === undefined}>
+                            <span class="text-[10px] font-body uppercase text-neutral-400 px-1 rounded border border-white/10 bg-neutral-900 shrink-0">
+                                ?
+                            </span>
                         </Show>
                     </button>
                     <Show when={rolePickerOpen()}>
