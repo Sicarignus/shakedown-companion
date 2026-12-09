@@ -1,20 +1,58 @@
-import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
-import { useExtraDraftAnalysis } from "../../../contexts/ExtraDraftAnalysisContext";
-import { Chart } from "../../common/Chart";
-import { ChartConfiguration } from "chart.js";
+import type { ChartConfiguration } from "chart.js";
+import {
+    MAX_ANCHORED_WINRATE_PCT,
+    MIN_ANCHORED_WINRATE_PCT,
+    SmoothedScalingCurve,
+    formatSignedDelta,
+} from "@draftgap/core/src/draft/analysis-view";
+import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
-import { formatRating } from "../../../utils/rating";
+import { useUser } from "../../../contexts/UserContext";
+import { championName } from "../../../utils/i18n";
+import { Chart } from "../../common/Chart";
 
-export function ScalingChart() {
-    const { allyDraftExtraAnalysis, opponentDraftExtraAnalysis } =
-        useExtraDraftAnalysis();
+type Props = {
+    curve: SmoothedScalingCurve;
+};
+
+export function ScalingChart(props: Props) {
     const { dataset } = useDataset();
+    const { config } = useUser();
 
-    const labels = ["0-20", "20-25", "25-30", "30-35", "35+"];
+    const champLabel = (key: string) => {
+        const champ = dataset()?.championData[key];
+        return champ ? championName(champ, config) : key;
+    };
 
-    const allyRatings = () => allyDraftExtraAnalysis()?.ratingByTime ?? [];
-    const opponentRatings = () =>
-        opponentDraftExtraAnalysis()?.ratingByTime ?? [];
+    const yBounds = () => {
+        const values = props.curve.points.map((p) => p.anchoredWinratePct);
+        const rawMin = values.length > 0 ? Math.min(...values) : 50;
+        const rawMax = values.length > 0 ? Math.max(...values) : 50;
+
+        // Include 50% reference line whenever plotted values are close to neutral
+        const includeMidline = rawMin <= 58 && rawMax >= 42;
+        const baseMin = includeMidline ? Math.min(rawMin, 50) : rawMin;
+        const baseMax = includeMidline ? Math.max(rawMax, 50) : rawMax;
+
+        const min = Math.max(
+            MIN_ANCHORED_WINRATE_PCT,
+            Math.floor(baseMin - 1.5),
+        );
+        const max = Math.min(
+            MAX_ANCHORED_WINRATE_PCT,
+            Math.ceil(baseMax + 1.5),
+        );
+
+        if (max - min < 6) {
+            const center = (min + max) / 2;
+            return {
+                min: Math.max(MIN_ANCHORED_WINRATE_PCT, Math.floor(center - 3)),
+                max: Math.min(MAX_ANCHORED_WINRATE_PCT, Math.ceil(center + 3)),
+            };
+        }
+
+        return { min, max };
+    };
 
     return (
         <Chart
@@ -22,85 +60,166 @@ export function ScalingChart() {
                 {
                     type: "line",
                     data: {
-                        labels,
+                        labels: props.curve.points.map((p) => p.label),
                         datasets: [
                             {
-                                label: "ALLY".toUpperCase(),
-                                data: allyRatings().map(
-                                    (result) =>
-                                        Math.round(
-                                            ratingToWinrate(
-                                                result.totalRating,
-                                            ) * 10000,
-                                        ) / 100,
+                                label: "Anchored Win Chance",
+                                data: props.curve.points.map(
+                                    (p) =>
+                                        Math.round(p.anchoredWinratePct * 100) /
+                                        100,
                                 ),
-                                borderColor: "#3c82f6",
-                            },
-                            {
-                                label: "OPPONENT".toUpperCase(),
-                                data: opponentRatings().map(
-                                    (result) =>
-                                        Math.round(
-                                            ratingToWinrate(
-                                                result.totalRating,
-                                            ) * 10000,
-                                        ) / 100,
+                                borderColor: "#3b82f6",
+                                borderWidth: 3,
+                                pointRadius: 4.5,
+                                pointHoverRadius: 6.5,
+                                pointBackgroundColor: props.curve.points.map(
+                                    (p) =>
+                                        p.anchoredWinratePct >= 50
+                                            ? "#60a5fa"
+                                            : "#f87171",
                                 ),
-                                borderColor: "#ef4444",
+                                pointBorderColor: "#111114",
+                                pointBorderWidth: 1.5,
+                                tension: 0.25,
+                                fill: {
+                                    target: { value: 50 },
+                                    above: "rgba(59, 130, 246, 0.22)",
+                                    below: "rgba(239, 68, 68, 0.22)",
+                                },
+                                segment: {
+                                    borderColor(ctx) {
+                                        const avg =
+                                            ((ctx.p0.parsed.y ?? 50) +
+                                                (ctx.p1.parsed.y ?? 50)) /
+                                            2;
+                                        return avg >= 50
+                                            ? "#3b82f6"
+                                            : "#ef4444";
+                                    },
+                                },
                             },
                         ],
                     },
                     options: {
-                        pointStyle: false,
+                        interaction: {
+                            mode: "index",
+                            intersect: false,
+                        },
                         plugins: {
                             legend: {
                                 display: false,
                             },
                             tooltip: {
+                                backgroundColor: "#1f1f23",
+                                borderColor: "rgba(255, 255, 255, 0.14)",
+                                borderWidth: 1,
+                                titleFont: {
+                                    family: "OpenSans, sans-serif",
+                                    size: 12,
+                                    weight: "bold",
+                                },
+                                bodyFont: {
+                                    family: "OpenSans, sans-serif",
+                                    size: 11,
+                                },
                                 callbacks: {
+                                    title(items) {
+                                        const idx = items[0]?.dataIndex ?? 0;
+                                        const point = props.curve.points[idx];
+                                        if (!point) return "";
+                                        return `${point.label} min · ${point.anchoredWinratePct.toFixed(1)}% (${formatSignedDelta(point.allyAdvantageDeltaPct, 1)}% vs 50%)`;
+                                    },
                                     label(context) {
-                                        const ratings = [
-                                            allyRatings(),
-                                            opponentRatings(),
-                                        ][context.datasetIndex];
-                                        const result =
-                                            ratings[context.dataIndex];
+                                        const point =
+                                            props.curve.points[
+                                                context.dataIndex
+                                            ];
+                                        if (!point) return [];
 
-                                        const championString =
-                                            result.championResults
-                                                .sort((a, b) => a.role - b.role)
-                                                .map(
-                                                    (r) =>
-                                                        `${dataset()?.championData[
-                                                            r.championKey
-                                                        ]?.name.toUpperCase()} - ${formatRating(
-                                                            r.rating,
-                                                        )}`,
-                                                );
-
-                                        return [
-                                            ...championString,
-                                            "",
-                                            "TOTAL - " +
-                                                formatRating(
-                                                    result.totalRating,
-                                                ),
+                                        const lines = [
+                                            `Draft Score Anchor: ${props.curve.actualDraftScorePct.toFixed(2)}% · Tempo Shift: ${formatSignedDelta(point.tempoShiftPct, 1)}%`,
                                         ];
+
+                                        const topAlly = [...point.allyDrivers]
+                                            .sort(
+                                                (a, b) =>
+                                                    Math.abs(b.shapeDeltaPct) -
+                                                    Math.abs(a.shapeDeltaPct),
+                                            )
+                                            .slice(0, 3);
+                                        if (topAlly.length > 0) {
+                                            lines.push("");
+                                            lines.push(
+                                                `Ally tempo (${formatSignedDelta(point.allyTempoShiftPct, 1)}%):`,
+                                            );
+                                            for (const d of topAlly) {
+                                                lines.push(
+                                                    `  ${SHORT_ROLE_LABELS[d.role]} ${champLabel(d.championKey)}: ${formatSignedDelta(d.shapeDeltaPct, 1)}%`,
+                                                );
+                                            }
+                                        }
+
+                                        const topEnemy = [...point.enemyDrivers]
+                                            .sort(
+                                                (a, b) =>
+                                                    Math.abs(b.shapeDeltaPct) -
+                                                    Math.abs(a.shapeDeltaPct),
+                                            )
+                                            .slice(0, 3);
+                                        if (topEnemy.length > 0) {
+                                            lines.push(
+                                                `Enemy tempo (${formatSignedDelta(point.enemyTempoShiftPct, 1)}%):`,
+                                            );
+                                            for (const d of topEnemy) {
+                                                lines.push(
+                                                    `  ${SHORT_ROLE_LABELS[d.role]} ${champLabel(d.championKey)}: ${formatSignedDelta(d.shapeDeltaPct, 1)}%`,
+                                                );
+                                            }
+                                        }
+
+                                        return lines;
                                     },
                                 },
                             },
                         },
-                        borderCapStyle: "round",
-                        borderWidth: 4,
-                        tension: 0.1,
                         scales: {
+                            x: {
+                                ticks: {
+                                    color: "#a1a1aa",
+                                    font: {
+                                        family: "OpenSans, sans-serif",
+                                        size: 11,
+                                    },
+                                },
+                                grid: {
+                                    color: "rgba(255, 255, 255, 0.05)",
+                                },
+                            },
                             y: {
+                                min: yBounds().min,
+                                max: yBounds().max,
+                                ticks: {
+                                    color: "#a1a1aa",
+                                    font: {
+                                        family: "OpenSans, sans-serif",
+                                        size: 11,
+                                    },
+                                    callback(value) {
+                                        const num = Number(value);
+                                        if (!Number.isFinite(num)) return "";
+                                        return `${num.toFixed(0)}%`;
+                                    },
+                                },
                                 grid: {
                                     color(info) {
-                                        if (info.tick.value === 50)
-                                            return "#9b9b9b";
-
-                                        return "#404040";
+                                        if (info.tick.value === 50) {
+                                            return "rgba(255, 255, 255, 0.4)";
+                                        }
+                                        return "rgba(255, 255, 255, 0.06)";
+                                    },
+                                    lineWidth(info) {
+                                        return info.tick.value === 50 ? 1.5 : 1;
                                     },
                                 },
                             },

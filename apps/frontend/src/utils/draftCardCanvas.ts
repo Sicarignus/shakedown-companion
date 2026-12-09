@@ -1,10 +1,16 @@
 import type { ScoreBreakdown } from "@draftgap/core/src/draft/analysis";
+import { formatSignedDelta } from "@draftgap/core/src/draft/analysis-view";
 import type {
     DraftHistoryEntry,
     DraftHistoryResult,
     DraftHistorySlot,
 } from "@draftgap/core/src/draft/history";
-import { Role } from "@draftgap/core/src/models/Role";
+import {
+    ROLES,
+    Role,
+    SHORT_ROLE_LABELS,
+    alignTeamToCanonicalSlots,
+} from "@draftgap/core/src/models/Role";
 import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
 import type { DraftGapConfig } from "@draftgap/core/src/models/user/Config";
 import { copyPngToClipboard, savePngFile } from "../api/lcu-api";
@@ -27,14 +33,6 @@ export type DraftCardRenderInput = {
 const CARD_WIDTH = 960;
 const CARD_HEIGHT = 540;
 const CARD_SCALE = 2;
-
-const SHORT_ROLE_LABEL: Record<Role, string> = {
-    [Role.Top]: "TOP",
-    [Role.Jungle]: "JGL",
-    [Role.Middle]: "MID",
-    [Role.Bottom]: "BOT",
-    [Role.Support]: "SUP",
-};
 
 const bitmapCache = new Map<string, Promise<ImageBitmap | null>>();
 
@@ -78,16 +76,31 @@ function scoreColorHex(draftScore: number) {
     return "#ff9b00";
 }
 
-function formatDelta(value: number) {
-    const rounded = Math.abs(value) < 0.005 ? 0 : value;
-    const sign = rounded >= 0 ? "+" : "";
-    return `${sign}${rounded.toFixed(2)}`;
-}
-
 function deltaColorHex(value: number) {
     if (value >= 0.05) return "#60a5fa";
     if (value <= -0.05) return "#f87171";
     return "#d4d4d8";
+}
+
+function buildCanonicalCardRows(slots: readonly DraftHistorySlot[]) {
+    const { lanes, overflow } = alignTeamToCanonicalSlots(slots);
+    const rows: (DraftHistorySlot | undefined)[] = lanes.map((c) => c?.item);
+    if (overflow.length > 0) {
+        const lastKnownIdx = rows.reduce(
+            (max, s, idx) => (s ? idx : max),
+            -1,
+        );
+        const emptyIndices = ROLES.filter((i) => !rows[i]).sort((a, b) => {
+            const aAfter = a > lastKnownIdx ? 0 : 1;
+            const bAfter = b > lastKnownIdx ? 0 : 1;
+            if (aAfter !== bAfter) return aAfter - bAfter;
+            return a - b;
+        });
+        for (let i = 0; i < overflow.length && i < emptyIndices.length; i++) {
+            rows[emptyIndices[i]!] = overflow[i]!.item;
+        }
+    }
+    return rows;
 }
 
 function drawRoundedRect(
@@ -295,7 +308,7 @@ async function renderDraftCardCanvas(
         ctx.fillText(resultLabel, badgeX + badgeW / 2, badgeY + badgeH / 2 + 0.5);
     }
 
-    // Header right: Draft Score + Breakdown chips
+    // Header right: Draft Score + Signed Delta + Breakdown
     const rightX = CARD_WIDTH - padX;
     ctx.textAlign = "right";
     ctx.textBaseline = "top";
@@ -303,22 +316,48 @@ async function renderDraftCardCanvas(
     ctx.font = '600 11px "OpenSans", sans-serif';
     ctx.fillText("ALLY DRAFT SCORE", rightX, 28);
 
+    const scoreDeltaText = formatSignedDelta(input.draftScore - 50, 2);
+    ctx.font = '700 16px "OpenSans", sans-serif';
+    const deltaBadgeW = ctx.measureText(scoreDeltaText).width + 14;
+    const deltaBadgeX = rightX - deltaBadgeW;
+    const deltaBadgeY = 48;
+
+    drawRoundedRect(ctx, deltaBadgeX, deltaBadgeY, deltaBadgeW, 24, 5);
+    ctx.fillStyle = "#1e1e22";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = deltaColorHex(input.draftScore - 50);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+        scoreDeltaText,
+        deltaBadgeX + deltaBadgeW / 2,
+        deltaBadgeY + 12.5,
+    );
+
+    ctx.textAlign = "right";
+    ctx.textBaseline = "top";
     ctx.fillStyle = scoreColorHex(input.draftScore);
     ctx.font = '700 32px "Oswald", sans-serif';
-    ctx.fillText(`${input.draftScore.toFixed(2)}%`, rightX, 42);
+    ctx.fillText(`${input.draftScore.toFixed(2)}%`, deltaBadgeX - 10, 42);
 
-    // Breakdown pills row
+    // Compact signed breakdown pills row (e.g. Base +1.4 · MU -0.6 · Duo +4.4)
     const breakdownItems = [
-        { label: "BASE", value: input.breakdown.base },
-        { label: "MATCHUPS", value: input.breakdown.matchups },
-        { label: "SYNERGY", value: input.breakdown.synergy },
-        { label: "BLIND", value: input.breakdown.blindPick },
+        { label: "Base", value: input.breakdown.base },
+        { label: "MU", value: input.breakdown.matchups },
+        { label: "Duo", value: input.breakdown.synergy },
+        ...(Math.abs(input.breakdown.blindPick) >= 0.05
+            ? [{ label: "Blind", value: input.breakdown.blindPick }]
+            : []),
     ];
     let chipCursorX = rightX;
     ctx.font = '600 11px "OpenSans", sans-serif';
     for (let i = breakdownItems.length - 1; i >= 0; i--) {
         const item = breakdownItems[i]!;
-        const text = `${item.label} ${formatDelta(item.value)}`;
+        const text = `${item.label} ${formatSignedDelta(item.value, 1)}`;
         const tw = ctx.measureText(text).width + 14;
         const chipX = chipCursorX - tw;
         const chipY = 82;
@@ -344,28 +383,31 @@ async function renderDraftCardCanvas(
     ctx.lineTo(CARD_WIDTH - padX, 114);
     ctx.stroke();
 
-    // Two 5-player team columns
+    // Two 5-player team columns ordered canonically (TOP -> JGL -> MID -> BOT -> SUP)
+    const allyRows = buildCanonicalCardRows(input.allyTeam);
+    const enemyRows = buildCanonicalCardRows(input.opponentTeam);
+
     const colGap = 24;
     const colWidth = (CARD_WIDTH - padX * 2 - colGap) / 2;
     const teams: {
         title: string;
         accent: string;
         x: number;
-        slots: DraftHistorySlot[];
+        slots: (DraftHistorySlot | undefined)[];
         alignRight: boolean;
     }[] = [
         {
             title: "ALLY TEAM",
             accent: "#3b82f6",
             x: padX,
-            slots: input.allyTeam,
+            slots: allyRows,
             alignRight: false,
         },
         {
             title: "OPPONENT TEAM",
             accent: "#ef4444",
             x: padX + colWidth + colGap,
-            slots: input.opponentTeam,
+            slots: enemyRows,
             alignRight: true,
         },
     ];
@@ -409,12 +451,13 @@ async function renderDraftCardCanvas(
             ctx.fill();
 
             if (!slot) {
+                const laneFallback = SHORT_ROLE_LABELS[i as Role] ?? "EMPTY";
                 ctx.fillStyle = "#52525b";
                 ctx.font = '600 14px "Oswald", sans-serif';
                 ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
                 ctx.fillText(
-                    "— EMPTY —",
+                    `— ${laneFallback} —`,
                     team.x + colWidth / 2,
                     rowY + rowHeight / 2,
                 );
@@ -444,7 +487,7 @@ async function renderDraftCardCanvas(
 
             // Role pill
             const roleLabel =
-                slot.role !== undefined ? SHORT_ROLE_LABEL[slot.role] : "FLEX";
+                slot.role !== undefined ? SHORT_ROLE_LABELS[slot.role] : "FLEX";
             const pillW = 42;
             const pillH = 22;
             const pillX = team.alignRight

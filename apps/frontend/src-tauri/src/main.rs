@@ -207,6 +207,17 @@ async fn get_match_history(state: tauri::State<'_, AppState>) -> Result<Value, S
     .await
 }
 
+#[tauri::command]
+async fn get_match_details(
+    state: tauri::State<'_, AppState>,
+    game_id: u64,
+) -> Result<Value, String> {
+    if game_id == 0 {
+        return Ok(Value::Null);
+    }
+    get_lcu_response(&state, &format!("lol-match-history/v1/games/{game_id}")).await
+}
+
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity((input.len() * 3) / 4);
     let mut buf: u32 = 0;
@@ -591,6 +602,7 @@ fn main() {
             get_gameflow_session,
             get_eog_stats_block,
             get_match_history,
+            get_match_details,
             copy_png_to_clipboard,
             save_png_file,
             open_external_url

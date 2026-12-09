@@ -299,13 +299,21 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     const allyDamageDistribution = createMemo(() => {
         if (!isLoaded()) return undefined;
         if (!allyTeamComps().length) return undefined;
-        return getTeamDamageDistribution(dataset()!, allyTeamComp());
+        return getTeamDamageDistribution(
+            dataset()!,
+            allyTeamComp(),
+            dataset30Days(),
+        );
     });
 
     const opponentDamageDistribution = createMemo(() => {
         if (!isLoaded()) return undefined;
         if (!opponentTeamComps().length) return undefined;
-        return getTeamDamageDistribution(dataset()!, opponentTeamComp());
+        return getTeamDamageDistribution(
+            dataset()!,
+            opponentTeamComp(),
+            dataset30Days(),
+        );
     });
 
     function getTeamData(team: Team): Map<string, PickData> {

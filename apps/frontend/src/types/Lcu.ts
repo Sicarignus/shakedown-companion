@@ -122,10 +122,22 @@ export type LolSummonerRerollPoints = {
 
 // lol-gameflow/v1/session
 
+export type LolGameflowPlayerSelection = {
+    championId?: number;
+    spell1Id?: number;
+    spell2Id?: number;
+    selectedPosition?: string;
+    summonerId?: number;
+    puuid?: string;
+    teamId?: number;
+};
+
 export type LolGameflowSession = {
     phase?: string;
     gameData?: {
         gameId?: number;
+        teamOne?: LolGameflowPlayerSelection[];
+        teamTwo?: LolGameflowPlayerSelection[];
     };
 };
 
@@ -141,6 +153,11 @@ export type LolEogPlayer = {
     puuid?: string;
     teamId?: number;
     championId?: number;
+    spell1Id?: number;
+    spell2Id?: number;
+    detectedTeamPosition?: string;
+    selectedPosition?: string;
+    botPlayer?: boolean;
     stats?: LolEogStatsMap;
 };
 
@@ -163,6 +180,17 @@ export type LolEndOfGameStatsBlock = {
 export type LolMatchHistoryParticipant = {
     participantId?: number;
     championId?: number;
+    teamId?: number;
+    spell1Id?: number;
+    spell2Id?: number;
+    teamPosition?: string;
+    individualPosition?: string;
+    detectedTeamPosition?: string;
+    selectedPosition?: string;
+    timeline?: {
+        lane?: string;
+        role?: string;
+    };
     stats?: {
         win?: boolean;
     };
@@ -186,6 +214,12 @@ export type LolMatchHistoryResponse = {
     games?: {
         games?: LolMatchHistoryGame[];
     };
+};
+
+export type LolMatchDetails = {
+    gameId?: number;
+    participants?: LolMatchHistoryParticipant[];
+    participantIdentities?: LolMatchHistoryIdentity[];
 };
 
 

@@ -114,7 +114,9 @@ export default function SettingsDialog() {
                                 Bayesian smoothing toward 50%).
                                 <br />
                                 <strong>On:</strong> Mixes in 30-day base
-                                winrates to stabilize early Patch Day 1 data.
+                                winrates (up to 3,000 pseudo-games) to damp
+                                volatile Patch Day 1 spikes while letting large
+                                Day 3+ samples dominate.
                             </>
                         }
                     />

@@ -3,6 +3,7 @@ import {
     LolChampSelectChampSelectSession,
     LolEndOfGameStatsBlock,
     LolGameflowSession,
+    LolMatchDetails,
     LolMatchHistoryResponse,
     LolSummonerSummoner,
 } from "../types/Lcu";
@@ -31,6 +32,14 @@ export async function getEogStatsBlock(): Promise<LolEndOfGameStatsBlock | null>
 
 export async function getMatchHistory(): Promise<LolMatchHistoryResponse | null> {
     return (await invoke("get_match_history")) as LolMatchHistoryResponse | null;
+}
+
+export async function getMatchDetails(
+    gameId: number,
+): Promise<LolMatchDetails | null> {
+    return (await invoke("get_match_details", {
+        gameId,
+    })) as LolMatchDetails | null;
 }
 
 export async function copyPngToClipboard(

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { analyzeDraft, AnalyzeDraftConfig } from "./analysis";
 import { getPairCalibration, getRoleTierAvgWinrates } from "./calibration";
 import {
+    BLEND_30_DAYS_PRIOR_GAMES,
     computeEffectiveBaseLogit,
     getEffectiveInteractionDamping,
     getEffectivePickratePct,
@@ -270,6 +271,83 @@ describe("DraftGap statistical improvements", () => {
 
         expect(pureCurrent.winrate).toBeGreaterThan(0.5);
         expect(pureCurrent.winrate).toBeGreaterThan(blended.winrate);
+    });
+
+    test("Blend Last 30 Days uses 3000 pseudo-game prior to damp Day-1 spikes in both Draft Analysis and Suggestions", () => {
+        expect(BLEND_30_DAYS_PRIOR_GAMES).toBe(3000);
+
+        const day1Dataset = createSyntheticDataset({
+            filler: { [Role.Bottom]: { games: 50000, winrate: 0.5 } },
+            yasuo_spike: { [Role.Bottom]: { games: 553, winrate: 0.568 } },
+            stable_staple: { [Role.Bottom]: { games: 1500, winrate: 0.528 } },
+        });
+        const full30Days = createSyntheticDataset({
+            filler: { [Role.Bottom]: { games: 500000, winrate: 0.5 } },
+            yasuo_spike: { [Role.Bottom]: { games: 6000, winrate: 0.5 } },
+            stable_staple: { [Role.Bottom]: { games: 30000, winrate: 0.525 } },
+        });
+
+        // With blend disabled, Day-1 553-game 56.8% spike scores noticeably higher than with 3000-game 30d blend
+        const unblendedSpike = analyzeDraft(
+            day1Dataset,
+            full30Days,
+            new Map([[Role.Bottom, "yasuo_spike"]]),
+            new Map(),
+            BALANCED_CONFIG,
+        );
+        const blendedSpike = analyzeDraft(
+            day1Dataset,
+            full30Days,
+            new Map([[Role.Bottom, "yasuo_spike"]]),
+            new Map(),
+            { ...BALANCED_CONFIG, blend30DaysBase: true },
+        );
+        // Verify exact mathematical damping: blended winrate pulls strongly down toward 50.7% instead of staying near 52%+
+        expect(blendedSpike.draftScore).toBeLessThan(
+            unblendedSpike.draftScore - 0.5,
+        );
+        expect(blendedSpike.draftScore).toBeLessThan(51.2);
+
+        // And suggestions list reflects the exact same 3000 pseudo-game blending: stable_staple outranks spiked Day-1 Yasuo Bot
+        const suggestionsBlended = getSuggestions(
+            day1Dataset,
+            full30Days,
+            new Map(),
+            new Map(),
+            { ...BALANCED_CONFIG, blend30DaysBase: true, minPickratePct: 0 },
+        );
+        const stapleIdx = suggestionsBlended.findIndex(
+            (s) => s.championKey === "stable_staple" && s.role === Role.Bottom,
+        );
+        const spikeIdx = suggestionsBlended.findIndex(
+            (s) => s.championKey === "yasuo_spike" && s.role === Role.Bottom,
+        );
+        expect(stapleIdx).toBeGreaterThanOrEqual(0);
+        expect(stapleIdx).toBeLessThan(spikeIdx);
+
+        // Verify exact logit weight directly matches 3000 pseudo-games cap even when 30d has 50,000 games
+        const params = metaFocusParams.balanced;
+        const atCap = computeEffectiveBaseLogit(
+            553 * 0.568,
+            553,
+            30000 * 0.5,
+            30000,
+            2.0,
+            params,
+            true,
+            0.5,
+        );
+        const manual3000 = computeEffectiveBaseLogit(
+            553 * 0.568 + 3000 * 0.5,
+            553 + 3000,
+            0,
+            0,
+            2.0,
+            params,
+            false,
+            0.5,
+        );
+        expect(atCap).toBeCloseTo(manual3000, 10);
     });
 
     test("zero-sum calibration removes asymmetric m2 matchup inflation", () => {

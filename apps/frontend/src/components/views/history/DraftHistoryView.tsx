@@ -1,4 +1,11 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import {
+    For,
+    Show,
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+} from "solid-js";
 import { Icon } from "solid-heroicons";
 import {
     arrowDownTray,
@@ -12,6 +19,15 @@ import {
     DraftHistorySlot,
     computeDraftHistoryStats,
 } from "@draftgap/core/src/draft/history";
+import { formatSignedDelta } from "@draftgap/core/src/draft/analysis-view";
+import {
+    CanonicalLaneCell,
+    ROLES,
+    Role,
+    SHORT_ROLE_LABELS,
+    alignTeamToCanonicalSlots,
+    displayNameByRole,
+} from "@draftgap/core/src/models/Role";
 import { winrateToRating } from "@draftgap/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftHistory } from "../../../contexts/DraftHistoryContext";
@@ -20,7 +36,7 @@ import { useMedia } from "../../../hooks/useMedia";
 import { tooltip } from "../../../directives/tooltip";
 import { formatPatch } from "../../../utils/strings";
 import { championName } from "../../../utils/i18n";
-import { getRatingClass } from "../../../utils/rating";
+import { getDeltaClass, getRatingClass } from "../../../utils/rating";
 import {
     copyDraftCardPng,
     entryToDraftCardInput,
@@ -73,50 +89,168 @@ function resultBadgeClasses(result: DraftHistoryResult) {
     return "bg-neutral-800 text-neutral-400 border-white/15 hover:bg-neutral-700 hover:text-neutral-200";
 }
 
-function HistorySlotRow(props: {
-    slot: DraftHistorySlot;
+function resultAccentBarClass(result: DraftHistoryResult) {
+    if (result === "win") return "bg-emerald-500";
+    if (result === "loss") return "bg-red-500";
+    if (result === "pending") return "bg-amber-400";
+    return "bg-neutral-600";
+}
+
+function formatHistoryBreakdownLine(entry: DraftHistoryEntry) {
+    const parts = [
+        `Base ${formatSignedDelta(entry.breakdown.base, 1)}`,
+        `MU ${formatSignedDelta(entry.breakdown.matchups, 1)}`,
+        `Duo ${formatSignedDelta(entry.breakdown.synergy, 1)}`,
+    ];
+    if (Math.abs(entry.breakdown.blindPick) >= 0.05) {
+        parts.push(`Blind ${formatSignedDelta(entry.breakdown.blindPick, 1)}`);
+    }
+    return parts.join(" · ");
+}
+
+function HistoryLaneCell(props: {
+    cell: CanonicalLaneCell<DraftHistorySlot> | undefined;
+    laneRole: Role;
     team: "ally" | "opponent";
+    onChangeRole: (slotIndex: number, role: Role) => void;
 }) {
     const { dataset } = useDataset();
     const { config } = useUser();
+    const [rolePickerOpen, setRolePickerOpen] = createSignal(false);
+    let pickerRef: HTMLDivElement | undefined;
 
-    const champ = () => dataset()?.championData[props.slot.championKey];
-    const displayName = () =>
-        champ() ? championName(champ()!, config) : props.slot.championKey;
+    createEffect(() => {
+        if (!rolePickerOpen()) return;
+        const onPointerDown = (e: PointerEvent) => {
+            if (
+                pickerRef &&
+                e.target instanceof Node &&
+                !pickerRef.contains(e.target)
+            ) {
+                setRolePickerOpen(false);
+            }
+        };
+        window.addEventListener("pointerdown", onPointerDown, true);
+        onCleanup(() =>
+            window.removeEventListener("pointerdown", onPointerDown, true),
+        );
+    });
+
+    const champ = () =>
+        props.cell
+            ? dataset()?.championData[props.cell.item.championKey]
+            : undefined;
+    const displayName = () => {
+        if (!props.cell) return "";
+        return champ()
+            ? championName(champ()!, config)
+            : props.cell.item.championKey;
+    };
+
+    const rowTintClass = () =>
+        props.team === "ally"
+            ? "bg-blue-500/[0.06] border-blue-500/20 hover:border-blue-400/40"
+            : "bg-red-500/[0.06] border-red-500/20 hover:border-red-400/40";
 
     return (
-        <div
-            class={cn(
-                "flex items-center gap-2 rounded border border-white/10 bg-[#141416] px-2 py-1 min-w-0",
-                props.team === "opponent" && "flex-row-reverse text-right",
-            )}
-        >
-            <Show
-                when={champ()}
-                fallback={
-                    <div class="w-8 h-8 rounded-sm bg-neutral-800 border border-white/10 flex items-center justify-center text-xs text-neutral-400 shrink-0">
-                        ?
-                    </div>
-                }
-            >
-                <ChampionIcon
-                    championKey={props.slot.championKey}
-                    size={32}
-                    class="shrink-0"
-                />
-            </Show>
-            <div class="min-w-0 flex-1">
-                <div class="text-sm uppercase tracking-wide text-neutral-100 truncate leading-tight">
-                    {displayName()}
+        <Show
+            when={props.cell}
+            fallback={
+                <div class="flex items-center justify-center rounded border border-dashed border-white/10 bg-[#121215]/70 px-2 py-2 min-h-[48px] text-[11px] font-body uppercase text-neutral-600">
+                    —
                 </div>
-            </div>
-            <Show when={props.slot.role !== undefined}>
-                <RoleIcon
-                    role={props.slot.role!}
-                    class="h-4 w-4 shrink-0 text-neutral-300 opacity-85"
-                />
-            </Show>
-        </div>
+            }
+        >
+            {(cell) => (
+                <div
+                    ref={pickerRef}
+                    class={cn(
+                        "group relative flex items-center gap-2 rounded border px-2 py-1.5 min-w-0 min-h-[48px] transition-colors",
+                        rowTintClass(),
+                    )}
+                >
+                    <Show
+                        when={champ()}
+                        fallback={
+                            <div class="w-8 h-8 rounded-sm bg-neutral-800 border border-white/10 flex items-center justify-center text-xs text-neutral-400 shrink-0">
+                                ?
+                            </div>
+                        }
+                    >
+                        <ChampionIcon
+                            championKey={cell().item.championKey}
+                            size={34}
+                            class="shrink-0 ring-1 ring-white/10"
+                        />
+                    </Show>
+                    <div class="min-w-0 flex-1">
+                        <div class="text-sm uppercase tracking-wide text-neutral-100 leading-tight break-words">
+                            {displayName()}
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        aria-label="Edit slot role"
+                        class="p-1 rounded opacity-70 group-hover:opacity-100 hover:bg-neutral-800 border border-transparent hover:border-white/15 transition shrink-0"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setRolePickerOpen((v) => !v);
+                        }}
+                        // @ts-ignore
+                        use:tooltip={{
+                            content: () =>
+                                cell().item.role !== undefined
+                                    ? `${displayNameByRole[cell().item.role!]} — click to swap role`
+                                    : `Assign role (${SHORT_ROLE_LABELS[props.laneRole]})`,
+                        }}
+                    >
+                        <Show
+                            when={cell().item.role !== undefined}
+                            fallback={
+                                <span class="text-[10px] font-body uppercase text-neutral-400 px-0.5">
+                                    ?
+                                </span>
+                            }
+                        >
+                            <RoleIcon
+                                role={cell().item.role!}
+                                class="h-3.5 w-3.5 text-neutral-300"
+                            />
+                        </Show>
+                    </button>
+                    <Show when={rolePickerOpen()}>
+                        <div class="absolute top-full right-0 mt-1 z-30 flex items-center gap-1 rounded-md bg-neutral-900 border border-white/20 p-1 shadow-xl">
+                            <For each={ROLES}>
+                                {(role) => (
+                                    <button
+                                        type="button"
+                                        class={cn(
+                                            "p-1 rounded hover:bg-neutral-700 transition",
+                                            cell().item.role === role &&
+                                                "bg-neutral-700 ring-1 ring-white/30",
+                                        )}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setRolePickerOpen(false);
+                                            props.onChangeRole(
+                                                cell().originalIndex,
+                                                role,
+                                            );
+                                        }}
+                                        // @ts-ignore
+                                        use:tooltip={{
+                                            content: displayNameByRole[role],
+                                        }}
+                                    >
+                                        <RoleIcon role={role} class="h-4 w-4" />
+                                    </button>
+                                )}
+                            </For>
+                        </div>
+                    </Show>
+                </div>
+            )}
+        </Show>
     );
 }
 
@@ -128,13 +262,15 @@ function HistoryBansStrip(props: {
     const { config } = useUser();
 
     return (
-        <div
-            class={cn(
-                "flex items-center gap-1.5",
-                props.team === "opponent" && "justify-end",
-            )}
-        >
-            <span class="text-[11px] uppercase tracking-wider text-neutral-500 mr-1">
+        <div class="flex items-center gap-1.5">
+            <span
+                class={cn(
+                    "text-[11px] uppercase tracking-wider font-semibold mr-1",
+                    props.team === "ally"
+                        ? "text-blue-400/80"
+                        : "text-red-400/80",
+                )}
+            >
                 {props.team === "ally" ? "Ally Bans" : "Enemy Bans"}
             </span>
             <For each={[0, 1, 2, 3, 4]}>
@@ -144,7 +280,14 @@ function HistoryBansStrip(props: {
                         key() ? dataset()?.championData[key()!] : undefined;
                     return (
                         <div
-                            class="relative w-6 h-6 rounded-sm overflow-hidden border border-white/10 bg-[#141416] flex items-center justify-center"
+                            class={cn(
+                                "relative w-6 h-6 rounded-sm overflow-hidden border bg-[#141416] flex items-center justify-center",
+                                key()
+                                    ? props.team === "ally"
+                                        ? "border-blue-500/30"
+                                        : "border-red-500/30"
+                                    : "border-white/10",
+                            )}
                             // @ts-ignore
                             use:tooltip={{
                                 content: () =>
@@ -175,6 +318,290 @@ function HistoryBansStrip(props: {
     );
 }
 
+function HistoryCard(props: {
+    entry: DraftHistoryEntry;
+    busy: boolean;
+    onToggleResult: () => void;
+    onChangeRole: (
+        team: "ally" | "opponent",
+        slotIndex: number,
+        role: Role,
+    ) => void;
+    onLoad: () => void;
+    onCopyPng: () => void;
+    onSavePng: () => void;
+    onDelete: () => void;
+}) {
+    const allyAligned = createMemo(() =>
+        alignTeamToCanonicalSlots(props.entry.allyTeam),
+    );
+    const enemyAligned = createMemo(() =>
+        alignTeamToCanonicalSlots(props.entry.opponentTeam),
+    );
+    const scoreDelta = () => props.entry.draftScore - 50;
+
+    return (
+        <div class="relative bg-primary border border-neutral-700/80 rounded-lg pl-4 pr-4 py-3.5 flex flex-col gap-3">
+            <div
+                class={cn(
+                    "absolute inset-y-0 left-0 w-1 rounded-l-lg",
+                    resultAccentBarClass(props.entry.result),
+                )}
+            />
+
+            {/* Header Row */}
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        class={cn(
+                            "px-2.5 py-0.5 rounded border text-[11px] font-body font-bold uppercase tracking-wider transition",
+                            resultBadgeClasses(props.entry.result),
+                        )}
+                        onClick={() => props.onToggleResult()}
+                        // @ts-ignore
+                        use:tooltip={{
+                            content:
+                                "Click to toggle match result (WIN / LOSS / —)",
+                        }}
+                    >
+                        {resultBadgeLabel(props.entry.result)}
+                    </button>
+                    <span class="text-xs font-body text-neutral-400 tabular-nums">
+                        {formatEntryTimestamp(props.entry.createdAt)}
+                    </span>
+                    <span class="px-2 py-0.5 rounded bg-neutral-800 border border-white/10 text-[11px] font-body uppercase text-neutral-300">
+                        Patch {formatPatch(props.entry.patch)}
+                    </span>
+                    <span class="px-2 py-0.5 rounded bg-neutral-900 border border-white/10 text-[11px] font-body uppercase text-neutral-400">
+                        {props.entry.source === "auto" ? "Auto" : "Manual"}
+                    </span>
+                </div>
+
+                <div
+                    class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 justify-end cursor-default"
+                    // @ts-ignore
+                    use:tooltip={{
+                        content: () => (
+                            <ScoreBreakdownTooltip
+                                draftScore={props.entry.draftScore}
+                                breakdown={props.entry.breakdown}
+                                subtitle="Saved Draft Breakdown"
+                            />
+                        ),
+                    }}
+                >
+                    <div class="flex items-baseline gap-2">
+                        <span class="text-xs uppercase tracking-wider text-neutral-400">
+                            Draft Score
+                        </span>
+                        <span
+                            class={cn(
+                                "text-2xl font-semibold tabular-nums leading-none",
+                                getRatingClass(
+                                    winrateToRating(
+                                        props.entry.draftScore / 100,
+                                    ),
+                                ),
+                            )}
+                        >
+                            {props.entry.draftScore.toFixed(2)}%
+                        </span>
+                        <span
+                            class={cn(
+                                "text-xs font-body font-semibold tabular-nums px-1.5 py-0.5 rounded bg-[#141416] border border-white/10",
+                                getDeltaClass(scoreDelta(), 0.2),
+                            )}
+                        >
+                            {formatSignedDelta(scoreDelta())}
+                        </span>
+                    </div>
+                    <span class="text-[11px] font-body text-neutral-400 tabular-nums">
+                        {formatHistoryBreakdownLine(props.entry)}
+                    </span>
+                </div>
+            </div>
+
+            {/* 5-Column Canonical Team Comparison Grid (TOP | JGL | MID | BOT | SUP) */}
+            <div class="overflow-x-auto pb-0.5">
+                <div class="min-w-[660px] flex flex-col gap-1.5">
+                    {/* Role Header Row */}
+                    <div class="grid grid-cols-[44px_repeat(5,minmax(0,1fr))] gap-1.5 items-center">
+                        <div />
+                        <For each={ROLES}>
+                            {(role) => (
+                                <div class="flex items-center justify-center gap-1.5 py-0.5 text-[11px] font-body font-semibold uppercase tracking-wider text-neutral-400">
+                                    <RoleIcon
+                                        role={role}
+                                        class="h-3.5 w-3.5 opacity-80"
+                                    />
+                                    <span>{SHORT_ROLE_LABELS[role]}</span>
+                                </div>
+                            )}
+                        </For>
+                    </div>
+
+                    {/* Ally Canonical Row */}
+                    <div class="grid grid-cols-[44px_repeat(5,minmax(0,1fr))] gap-1.5 items-stretch">
+                        <div class="flex items-center justify-center rounded border border-blue-500/25 bg-blue-500/10 text-[11px] font-header uppercase tracking-wider text-blue-300">
+                            Ally
+                        </div>
+                        <For each={ROLES}>
+                            {(role) => (
+                                <HistoryLaneCell
+                                    cell={allyAligned().lanes[role]}
+                                    laneRole={role}
+                                    team="ally"
+                                    onChangeRole={(slotIdx, newRole) =>
+                                        props.onChangeRole(
+                                            "ally",
+                                            slotIdx,
+                                            newRole,
+                                        )
+                                    }
+                                />
+                            )}
+                        </For>
+                    </div>
+
+                    {/* Enemy Canonical Row */}
+                    <div class="grid grid-cols-[44px_repeat(5,minmax(0,1fr))] gap-1.5 items-stretch">
+                        <div class="flex items-center justify-center rounded border border-red-500/25 bg-red-500/10 text-[11px] font-header uppercase tracking-wider text-red-300">
+                            Enemy
+                        </div>
+                        <For each={ROLES}>
+                            {(role) => (
+                                <HistoryLaneCell
+                                    cell={enemyAligned().lanes[role]}
+                                    laneRole={role}
+                                    team="opponent"
+                                    onChangeRole={(slotIdx, newRole) =>
+                                        props.onChangeRole(
+                                            "opponent",
+                                            slotIdx,
+                                            newRole,
+                                        )
+                                    }
+                                />
+                            )}
+                        </For>
+                    </div>
+
+                    <Show
+                        when={
+                            allyAligned().overflow.length > 0 ||
+                            enemyAligned().overflow.length > 0
+                        }
+                    >
+                        <div class="flex flex-wrap items-center gap-2 pt-1 text-xs font-body text-neutral-400">
+                            <span class="text-[11px] uppercase tracking-wider text-neutral-500">
+                                Unassigned / Extra:
+                            </span>
+                            <For each={allyAligned().overflow}>
+                                {(cell) => (
+                                    <div class="w-40">
+                                        <HistoryLaneCell
+                                            cell={cell}
+                                            laneRole={Role.Top}
+                                            team="ally"
+                                            onChangeRole={(slotIdx, newRole) =>
+                                                props.onChangeRole(
+                                                    "ally",
+                                                    slotIdx,
+                                                    newRole,
+                                                )
+                                            }
+                                        />
+                                    </div>
+                                )}
+                            </For>
+                            <For each={enemyAligned().overflow}>
+                                {(cell) => (
+                                    <div class="w-40">
+                                        <HistoryLaneCell
+                                            cell={cell}
+                                            laneRole={Role.Top}
+                                            team="opponent"
+                                            onChangeRole={(slotIdx, newRole) =>
+                                                props.onChangeRole(
+                                                    "opponent",
+                                                    slotIdx,
+                                                    newRole,
+                                                )
+                                            }
+                                        />
+                                    </div>
+                                )}
+                            </For>
+                        </div>
+                    </Show>
+                </div>
+            </div>
+
+            {/* Footer Row */}
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+                <div class="flex flex-wrap items-center gap-3">
+                    <HistoryBansStrip bans={props.entry.allyBans} team="ally" />
+                    <div class="hidden sm:block h-4 w-px bg-white/10" />
+                    <HistoryBansStrip
+                        bans={props.entry.opponentBans}
+                        team="opponent"
+                    />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 ml-auto">
+                    <button
+                        type="button"
+                        class={cn(
+                            buttonVariants({ variant: "secondary" }),
+                            "px-2.5 py-1 text-xs gap-1.5",
+                        )}
+                        onClick={() => props.onLoad()}
+                    >
+                        <Icon
+                            path={arrowTopRightOnSquare}
+                            class="w-3.5 h-3.5"
+                        />
+                        Load into Analysis
+                    </button>
+                    <button
+                        type="button"
+                        disabled={props.busy}
+                        class={cn(
+                            buttonVariants({ variant: "secondary" }),
+                            "px-2.5 py-1 text-xs gap-1.5 disabled:opacity-50",
+                        )}
+                        onClick={() => props.onCopyPng()}
+                    >
+                        <Icon path={clipboardDocument} class="w-3.5 h-3.5" />
+                        Copy PNG
+                    </button>
+                    <button
+                        type="button"
+                        disabled={props.busy}
+                        class={cn(
+                            buttonVariants({ variant: "secondary" }),
+                            "px-2.5 py-1 text-xs gap-1.5 disabled:opacity-50",
+                        )}
+                        onClick={() => props.onSavePng()}
+                    >
+                        <Icon path={arrowDownTray} class="w-3.5 h-3.5" />
+                        Save PNG
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Delete draft entry"
+                        class="p-1.5 rounded border border-white/10 bg-neutral-900 text-neutral-400 hover:text-red-300 hover:border-red-500/40 hover:bg-red-950/40 transition"
+                        onClick={() => props.onDelete()}
+                    >
+                        <Icon path={trash} class="w-4 h-4" />
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 export default function DraftHistoryView() {
     const { dataset } = useDataset();
     const { config } = useUser();
@@ -182,6 +609,7 @@ export default function DraftHistoryView() {
     const {
         entries,
         toggleEntryResult,
+        updateEntrySlotRole,
         deleteEntry,
         clearAllHistory,
         loadEntryIntoAnalysis,
@@ -225,7 +653,7 @@ export default function DraftHistoryView() {
     };
 
     return (
-        <div class="flex flex-col gap-4 max-w-6xl mx-auto">
+        <div class="flex flex-col gap-4 max-w-7xl mx-auto">
             <div class="flex flex-wrap items-center justify-between gap-3 bg-primary border border-neutral-700/80 rounded-lg px-4 py-3">
                 <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
                     <div>
@@ -354,186 +782,25 @@ export default function DraftHistoryView() {
                 <div class="flex flex-col gap-3">
                     <For each={entries()}>
                         {(entry) => (
-                            <div class="bg-primary border border-neutral-700/80 rounded-lg p-4 flex flex-col gap-3">
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="text-xs font-body text-neutral-400 tabular-nums">
-                                            {formatEntryTimestamp(
-                                                entry.createdAt,
-                                            )}
-                                        </span>
-                                        <span class="px-2 py-0.5 rounded bg-neutral-800 border border-white/10 text-[11px] font-body uppercase text-neutral-300">
-                                            Patch {formatPatch(entry.patch)}
-                                        </span>
-                                        <span class="px-2 py-0.5 rounded bg-neutral-900 border border-white/10 text-[11px] font-body uppercase text-neutral-400">
-                                            {entry.source === "auto"
-                                                ? "Auto"
-                                                : "Manual"}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            class={cn(
-                                                "px-2.5 py-0.5 rounded border text-[11px] font-body font-bold uppercase tracking-wider transition",
-                                                resultBadgeClasses(
-                                                    entry.result,
-                                                ),
-                                            )}
-                                            onClick={() =>
-                                                void toggleEntryResult(entry.id)
-                                            }
-                                            // @ts-ignore
-                                            use:tooltip={{
-                                                content:
-                                                    "Click to toggle match result (WIN / LOSS / —)",
-                                            }}
-                                        >
-                                            {resultBadgeLabel(entry.result)}
-                                        </button>
-                                    </div>
-
-                                    <div class="flex items-center gap-3">
-                                        <div
-                                            class="flex items-baseline gap-2 cursor-default"
-                                            // @ts-ignore
-                                            use:tooltip={{
-                                                content: () => (
-                                                    <ScoreBreakdownTooltip
-                                                        draftScore={
-                                                            entry.draftScore
-                                                        }
-                                                        breakdown={
-                                                            entry.breakdown
-                                                        }
-                                                        subtitle="Saved Draft Breakdown"
-                                                    />
-                                                ),
-                                            }}
-                                        >
-                                            <span class="text-xs uppercase tracking-wider text-neutral-400">
-                                                Draft Score
-                                            </span>
-                                            <span
-                                                class={cn(
-                                                    "text-2xl font-semibold tabular-nums leading-none",
-                                                    getRatingClass(
-                                                        winrateToRating(
-                                                            entry.draftScore /
-                                                                100,
-                                                        ),
-                                                    ),
-                                                )}
-                                            >
-                                                {entry.draftScore.toFixed(2)}%
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                    <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                                        <For each={entry.allyTeam}>
-                                            {(slot) => (
-                                                <HistorySlotRow
-                                                    slot={slot}
-                                                    team="ally"
-                                                />
-                                            )}
-                                        </For>
-                                    </div>
-                                    <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                                        <For each={entry.opponentTeam}>
-                                            {(slot) => (
-                                                <HistorySlotRow
-                                                    slot={slot}
-                                                    team="opponent"
-                                                />
-                                            )}
-                                        </For>
-                                    </div>
-                                </div>
-
-                                <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-                                    <div class="flex flex-wrap items-center gap-4">
-                                        <HistoryBansStrip
-                                            bans={entry.allyBans}
-                                            team="ally"
-                                        />
-                                        <HistoryBansStrip
-                                            bans={entry.opponentBans}
-                                            team="opponent"
-                                        />
-                                    </div>
-
-                                    <div class="flex flex-wrap items-center gap-2 ml-auto">
-                                        <button
-                                            type="button"
-                                            class={cn(
-                                                buttonVariants({
-                                                    variant: "secondary",
-                                                }),
-                                                "px-2.5 py-1 text-xs gap-1.5",
-                                            )}
-                                            onClick={() =>
-                                                loadEntryIntoAnalysis(entry)
-                                            }
-                                        >
-                                            <Icon
-                                                path={arrowTopRightOnSquare}
-                                                class="w-3.5 h-3.5"
-                                            />
-                                            Load into Analysis
-                                        </button>
-                                        <button
-                                            type="button"
-                                            disabled={busyEntryId() === entry.id}
-                                            class={cn(
-                                                buttonVariants({
-                                                    variant: "secondary",
-                                                }),
-                                                "px-2.5 py-1 text-xs gap-1.5 disabled:opacity-50",
-                                            )}
-                                            onClick={() =>
-                                                void handleCopyPng(entry)
-                                            }
-                                        >
-                                            <Icon
-                                                path={clipboardDocument}
-                                                class="w-3.5 h-3.5"
-                                            />
-                                            Copy PNG
-                                        </button>
-                                        <button
-                                            type="button"
-                                            disabled={busyEntryId() === entry.id}
-                                            class={cn(
-                                                buttonVariants({
-                                                    variant: "secondary",
-                                                }),
-                                                "px-2.5 py-1 text-xs gap-1.5 disabled:opacity-50",
-                                            )}
-                                            onClick={() =>
-                                                void handleSavePng(entry)
-                                            }
-                                        >
-                                            <Icon
-                                                path={arrowDownTray}
-                                                class="w-3.5 h-3.5"
-                                            />
-                                            Save PNG
-                                        </button>
-                                        <button
-                                            type="button"
-                                            aria-label="Delete draft entry"
-                                            class="p-1.5 rounded border border-white/10 bg-neutral-900 text-neutral-400 hover:text-red-300 hover:border-red-500/40 hover:bg-red-950/40 transition"
-                                            onClick={() =>
-                                                void deleteEntry(entry.id)
-                                            }
-                                        >
-                                            <Icon path={trash} class="w-4 h-4" />
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
+                            <HistoryCard
+                                entry={entry}
+                                busy={busyEntryId() === entry.id}
+                                onToggleResult={() =>
+                                    void toggleEntryResult(entry.id)
+                                }
+                                onChangeRole={(team, slotIdx, role) =>
+                                    void updateEntrySlotRole(
+                                        entry.id,
+                                        team,
+                                        slotIdx,
+                                        role,
+                                    )
+                                }
+                                onLoad={() => loadEntryIntoAnalysis(entry)}
+                                onCopyPng={() => void handleCopyPng(entry)}
+                                onSavePng={() => void handleSavePng(entry)}
+                                onDelete={() => void deleteEntry(entry.id)}
+                            />
                         )}
                     </For>
                 </div>

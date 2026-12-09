@@ -46,15 +46,10 @@ export function filterSuggestionsByPickrate<
     minPickratePct: number,
     options?: {
         hoveredSlotKeys?: ReadonlySet<string>;
-        showOffMeta?: boolean;
         searchActive?: boolean;
     },
 ) {
-    if (
-        minPickratePct <= 0 ||
-        options?.showOffMeta ||
-        options?.searchActive
-    ) {
+    if (minPickratePct <= 0 || options?.searchActive) {
         return [...suggestions];
     }
 

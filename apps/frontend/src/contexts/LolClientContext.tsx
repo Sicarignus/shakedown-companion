@@ -12,13 +12,17 @@ import {
     getCurrentSummoner,
     getEogStatsBlock,
     getGameflowSession,
+    getMatchDetails,
     getMatchHistory,
     getPickableChampionIds,
 } from "../api/lcu-api";
 import {
     extractEogMatchOutcome,
+    extractGameflowSmiteInfo,
     extractMatchHistoryOutcomes,
+    extractPostGamePlayers,
     isCompleteLocked5v5,
+    mapRiotPositionToRole,
 } from "@draftgap/core/src/draft/history";
 import { Role } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
@@ -103,8 +107,14 @@ export const createLolClientContext = () => {
         selectNextPick,
     } = useDraft();
     const { roleFilter, setRoleFilter, isRoleFilterAuto } = useDraftFilters();
-    const { saveAutoDraft, resolveMatchResult, getPendingEntries } =
-        useDraftHistory();
+    const {
+        saveAutoDraft,
+        resolveMatchResult,
+        reconcilePostGameRoles,
+        getPendingEntries,
+        getEntriesNeedingPostGameRoles,
+        clearLoadedEntry,
+    } = useDraftHistory();
 
     const [clientState, setClientState] = createSignal<ClientState>(
         ClientState.NotFound,
@@ -525,10 +535,27 @@ export const createLolClientContext = () => {
                                   ? activeChampSelectGameId
                                   : undefined;
 
+                        const allyKeys = new Set(
+                            allyTeam
+                                .map((p) => p.championKey)
+                                .filter((k): k is string => k !== undefined),
+                        );
+                        const enemyKeys = new Set(
+                            opponentTeam
+                                .map((p) => p.championKey)
+                                .filter((k): k is string => k !== undefined),
+                        );
+                        const smiteInfo = extractGameflowSmiteInfo(
+                            gameflow,
+                            allyKeys,
+                            enemyKeys,
+                            summonerIdentity,
+                        );
+
                         if (awaitingMatchStartCapture) {
                             awaitingMatchStartCapture = false;
                             if (isCompleteLocked5v5(allyTeam, opponentTeam)) {
-                                void saveAutoDraft(resolvedGameId);
+                                void saveAutoDraft(resolvedGameId, smiteInfo);
                                 awaitingGameIdAttach =
                                     resolvedGameId === undefined;
                             }
@@ -538,12 +565,12 @@ export const createLolClientContext = () => {
                         ) {
                             awaitingGameIdAttach = false;
                             if (isCompleteLocked5v5(allyTeam, opponentTeam)) {
-                                void saveAutoDraft(resolvedGameId);
+                                void saveAutoDraft(resolvedGameId, smiteInfo);
                             }
                         }
                     }
 
-                    // Resolve match outcome cleanly from EOG stats block once available
+                    // Resolve match outcome cleanly from EOG stats block + match details once available
                     const isEogPhase =
                         phase === "PreEndOfGame" ||
                         phase === "WaitingForStats" ||
@@ -551,9 +578,12 @@ export const createLolClientContext = () => {
                     if (isEogPhase) {
                         const eogKey = `${phase}:${flowGameId}`;
                         if (lastEogResolvedKey !== eogKey) {
-                            const pending = await getPendingEntries();
+                            const [pending, needRoles] = await Promise.all([
+                                getPendingEntries(),
+                                getEntriesNeedingPostGameRoles(),
+                            ]);
                             if (generation !== pollGeneration) return;
-                            if (pending.length > 0) {
+                            if (pending.length > 0 || needRoles.length > 0) {
                                 const eog = await getEogStatsBlock().catch(
                                     () => null,
                                 );
@@ -564,16 +594,34 @@ export const createLolClientContext = () => {
                                 );
                                 if (outcome) {
                                     lastEogResolvedKey = eogKey;
+                                    const details = await getMatchDetails(
+                                        outcome.gameId,
+                                    ).catch(() => null);
+                                    if (generation !== pollGeneration) return;
+                                    const postGamePlayers =
+                                        extractPostGamePlayers(eog, details);
+                                    const explicitCount =
+                                        postGamePlayers.filter(
+                                            (p) =>
+                                                mapRiotPositionToRole(
+                                                    p.detectedTeamPosition ??
+                                                        p.teamPosition ??
+                                                        p.individualPosition,
+                                                ) !== undefined,
+                                        ).length;
                                     await resolveMatchResult(
                                         outcome.gameId,
                                         outcome.result,
+                                        postGamePlayers,
+                                        summonerIdentity,
+                                        details !== null || explicitCount >= 8,
                                     );
                                 }
                             }
                         }
                     }
 
-                    // Fallback: reconcile pending gameIds via recent match history on launch/reconnect/lobby return
+                    // Fallback: reconcile pending gameIds & unverified post-game roles via match history
                     const shouldReconcileHistory =
                         phase !== "GameStart" &&
                         phase !== "InProgress" &&
@@ -589,18 +637,62 @@ export const createLolClientContext = () => {
                         lastHistoryReconcileAt = Date.now();
                         const pending = await getPendingEntries();
                         if (generation !== pollGeneration) return;
+
                         if (pending.some((e) => e.gameId !== undefined)) {
                             const history = await getMatchHistory().catch(
                                 () => null,
                             );
                             if (generation !== pollGeneration) return;
+                            const pendingGameIds = new Set(
+                                pending
+                                    .map((e) => e.gameId)
+                                    .filter((id): id is number => id !== undefined),
+                            );
                             const outcomes = extractMatchHistoryOutcomes(
                                 history,
                                 summonerIdentity,
                                 10,
                             );
                             for (const { gameId, result } of outcomes) {
-                                await resolveMatchResult(gameId, result);
+                                if (!pendingGameIds.has(gameId)) continue;
+                                const details = await getMatchDetails(
+                                    gameId,
+                                ).catch(() => null);
+                                if (generation !== pollGeneration) return;
+                                const postGamePlayers = extractPostGamePlayers(
+                                    null,
+                                    details,
+                                );
+                                await resolveMatchResult(
+                                    gameId,
+                                    result,
+                                    postGamePlayers,
+                                    summonerIdentity,
+                                    details !== null,
+                                );
+                            }
+                        }
+
+                        // Backfill roles cleanly if EOG settled result before /games/{gameId} indexed
+                        const stillNeedRoles = await getEntriesNeedingPostGameRoles();
+                        if (generation !== pollGeneration) return;
+                        for (const entry of stillNeedRoles.slice(0, 5)) {
+                            if (!entry.gameId) continue;
+                            const details = await getMatchDetails(
+                                entry.gameId,
+                            ).catch(() => null);
+                            if (generation !== pollGeneration) return;
+                            const postGamePlayers = extractPostGamePlayers(
+                                null,
+                                details,
+                            );
+                            if (postGamePlayers.length > 0) {
+                                await reconcilePostGameRoles(
+                                    entry.gameId,
+                                    postGamePlayers,
+                                    summonerIdentity,
+                                    details !== null,
+                                );
                             }
                         }
                     }
@@ -615,6 +707,7 @@ export const createLolClientContext = () => {
                         if (isNewChampSelect) {
                             void updateUnownedChampions();
                             resetAll();
+                            clearLoadedEntry();
                             lastSelectedBanActionId = undefined;
                             lastAutoFocusedPickActionId = undefined;
                             activeChampSelectGameId = 0;

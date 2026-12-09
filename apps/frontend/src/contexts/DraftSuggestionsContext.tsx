@@ -63,8 +63,8 @@ export function createDraftSuggestionsContext() {
     });
 
     // Compute open-role suggestion list (minPickratePct: 0) so DraftTable can
-    // instantly toggle "Show Off-Meta" or search sub-threshold picks while
-    // strictly excluding locked roles unless explicitly requested via RoleFilter.
+    // support searching sub-threshold picks while strictly excluding locked
+    // roles unless explicitly requested via RoleFilter.
     const allySuggestions = createMemo(() => {
         if (!isLoaded()) return [];
 

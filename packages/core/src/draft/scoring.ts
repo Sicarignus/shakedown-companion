@@ -127,11 +127,13 @@ export function getEffectiveInteractionDamping(
     return 1 - (1 - interactionDamping) * t;
 }
 
+export const BLEND_30_DAYS_PRIOR_GAMES = 3000;
+
 /**
  * Smooth, differentiable, strictly monotonic base-score curve in natural
  * log-odds space combining:
  * 1) Current-patch Bayesian shrinkage toward empirical `tierAvgWinrate`
- *    (optionally blended with 30d stats)
+ *    (optionally blended with 30d stats up to BLEND_30_DAYS_PRIOR_GAMES)
  * 2) C-infinity multiplicative pickrate trust on positive `bayesLogit` (with
  *    slope `wPR + (1 - wPR) * sigmoid(-x / tau)` via softplus integration so
  *    negative winrates retain slope ~1.0 without upward buffing or non-monotonic dips)
@@ -155,7 +157,7 @@ export function computeEffectiveBaseLogit(
 
     if (blend30DaysBase && fullGames > 0) {
         const fullWr = fullWins / fullGames;
-        const blendPrior = Math.min(1000, fullGames);
+        const blendPrior = Math.min(BLEND_30_DAYS_PRIOR_GAMES, fullGames);
         effectiveWins += blendPrior * fullWr;
         effectiveGames += blendPrior;
     }

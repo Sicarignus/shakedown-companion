@@ -34,6 +34,7 @@ import { FAQDialog } from "./components/dialogs/FAQDialog";
 import shakedownLogo from "./assets/shakedown-logo.png";
 import { useDraftAnalysis } from "./contexts/DraftAnalysisContext";
 import { useDraft } from "./contexts/DraftContext";
+import { useDraftHistory } from "./contexts/DraftHistoryContext";
 import { ChampionDraftAnalysisDialog } from "./components/dialogs/ChampionDraftAnalysisDialog";
 import { AnalyzeHoverToggle } from "./components/draft/AnalyzeHoverToggle";
 import { useMedia } from "./hooks/useMedia";
@@ -62,6 +63,7 @@ const App: Component = () => {
         allBans,
         resetAll,
     } = useDraft();
+    const { clearLoadedEntry } = useDraftHistory();
     const { hidePopover } = useTooltip();
     const isBanning = () => selection.type === "ban";
     const hasDraftEntries = () =>
@@ -239,6 +241,7 @@ const App: Component = () => {
                         )}
                         onClick={() => {
                             hidePopover();
+                            clearLoadedEntry();
                             resetAll();
                         }}
                         // @ts-ignore

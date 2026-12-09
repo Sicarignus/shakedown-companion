@@ -98,8 +98,6 @@ export default function DraftTable() {
         roleFilter,
         favouriteFilter,
         setFavouriteFilter,
-        showOffMeta,
-        setShowOffMeta,
     } = useDraftFilters();
     const {
         allySuggestions,
@@ -177,13 +175,6 @@ export default function DraftTable() {
             suggestion.role,
         );
 
-    const hiddenOffMetaCount = createMemo(() => {
-        if (effectiveMinPickratePct() <= 0 || hasActiveSearch()) return 0;
-        return baseFilteredSuggestions().filter(
-            (s) => isLowPickrate(s) && !isHoveredSuggestion(s),
-        ).length;
-    });
-
     const filteredSuggestions = createMemo(() => {
         let filtered = filterSuggestionsByPickrate(
             baseFilteredSuggestions(),
@@ -193,7 +184,6 @@ export default function DraftTable() {
                     selection.team !== "opponent"
                         ? allyHoveredSlots()
                         : undefined,
-                showOffMeta: showOffMeta(),
                 searchActive: hasActiveSearch(),
             },
         );
@@ -564,45 +554,10 @@ export default function DraftTable() {
 
     return (
         <div class="flex flex-col flex-1 min-h-0">
-            <Show when={effectiveMinPickratePct() > 0}>
-                <div class="flex items-center justify-between gap-2 mb-2 text-xs font-body text-neutral-400">
-                    <span>
-                        <Show
-                            when={hasActiveSearch()}
-                            fallback={
-                                <Show
-                                    when={showOffMeta()}
-                                    fallback={
-                                        <>
-                                            Showing ≥
-                                            {effectiveMinPickratePct()}% PR (
-                                            {hiddenOffMetaCount()} off-meta
-                                            hidden)
-                                        </>
-                                    }
-                                >
-                                    Showing all picks (including &lt;
-                                    {effectiveMinPickratePct()}% PR)
-                                </Show>
-                            }
-                        >
-                            Search active — including off-meta picks (&lt;
-                            {effectiveMinPickratePct()}% PR)
-                        </Show>
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => setShowOffMeta((v) => !v)}
-                        class="px-2.5 py-0.5 rounded border text-xs uppercase tracking-wide transition"
-                        classList={{
-                            "bg-neutral-700 border-white/25 text-white":
-                                showOffMeta(),
-                            "bg-primary border-neutral-700 text-neutral-300 hover:bg-neutral-800":
-                                !showOffMeta(),
-                        }}
-                    >
-                        {showOffMeta() ? "Hide Off-Meta" : "Show Off-Meta"}
-                    </button>
+            <Show when={effectiveMinPickratePct() > 0 && hasActiveSearch()}>
+                <div class="mb-2 text-xs font-body text-neutral-400">
+                    Search active — including off-meta picks (&lt;
+                    {effectiveMinPickratePct()}% PR)
                 </div>
             </Show>
             <Table

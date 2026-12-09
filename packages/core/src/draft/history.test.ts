@@ -1,19 +1,69 @@
 import { describe, expect, test } from "bun:test";
+import { defaultChampionRoleData } from "../models/dataset/ChampionRoleData";
+import { Dataset } from "../models/dataset/Dataset";
 import { Role } from "../models/Role";
+import { filterSuggestionsByPickrate } from "./suggestions";
 import {
     DraftHistoryEntry,
     MAX_DRAFT_HISTORY_ENTRIES,
+    SMITE_SPELL_ID,
     addDraftHistoryEntry,
     computeDraftHistoryStats,
     extractEogMatchOutcome,
+    extractGameflowSmiteInfo,
     extractLockedHistorySlots,
     extractMatchHistoryOutcomes,
+    extractPostGamePlayers,
     isCompleteLocked5v5,
     normalizeBanSlots,
     reconcileDraftHistoryResult,
+    resolvePostGameEntryRolesAndRecalculate,
+    resolveTeamRolesWithSmite,
     shouldClearBansOnPhaseTransition,
     toggleDraftHistoryResult,
+    updateHistorySlotRoleWithSwap,
 } from "./history";
+
+function createTestDataset(
+    specs: Record<
+        string,
+        Partial<Record<Role, { games: number; winrate: number }>>
+    >,
+): Dataset {
+    const championData: Dataset["championData"] = {};
+    for (const [key, byRole] of Object.entries(specs)) {
+        const statsByRole = Object.fromEntries(
+            [0, 1, 2, 3, 4].map((role) => {
+                const data = defaultChampionRoleData();
+                const spec = byRole[role as Role];
+                if (spec) {
+                    data.games = spec.games;
+                    data.wins = spec.games * spec.winrate;
+                }
+                return [role, data];
+            }),
+        ) as Dataset["championData"][string]["statsByRole"];
+
+        championData[key] = {
+            id: key,
+            key,
+            name: key,
+            i18n: {},
+            statsByRole,
+        };
+    }
+
+    return {
+        version: "16.24.1",
+        date: "2026-12-09",
+        championData,
+        itemData: {},
+        runeData: {},
+        runePathData: {},
+        statShardData: {},
+        summonerSpellData: {},
+    };
+}
 
 function make5v5Slots(prefix: string) {
     return [
@@ -299,5 +349,264 @@ describe("Draft History & Ban Persistence", () => {
             { gameId: 9913, result: "win" },
             { gameId: 9914, result: "loss" },
         ]);
+    });
+
+    test("extractGameflowSmiteInfo + resolveTeamRolesWithSmite pins Smite carrier to Jungle and re-solves remaining roles", () => {
+        const dataset = createTestDataset({
+            // Malphite = "54" (normally Top, rare Jungle)
+            "54": {
+                [Role.Top]: { games: 5000, winrate: 0.51 },
+                [Role.Jungle]: { games: 400, winrate: 0.54 },
+            },
+            // Twitch = "29" (usually Jungle or Top)
+            "29": {
+                [Role.Top]: { games: 800, winrate: 0.5 },
+                [Role.Jungle]: { games: 4000, winrate: 0.52 },
+                [Role.Bottom]: { games: 1500, winrate: 0.51 },
+            },
+            // Lulu = "117" (Support)
+            "117": {
+                [Role.Support]: { games: 6000, winrate: 0.51 },
+            },
+            // Yasuo = "157" (Middle)
+            "157": {
+                [Role.Middle]: { games: 6000, winrate: 0.5 },
+                [Role.Top]: { games: 900, winrate: 0.49 },
+            },
+            // Kog'Maw = "96" (Bottom)
+            "96": {
+                [Role.Bottom]: { games: 5500, winrate: 0.52 },
+                [Role.Middle]: { games: 300, winrate: 0.46 },
+            },
+        });
+
+        const gameflow = {
+            gameData: {
+                gameId: 55501,
+                teamOne: [
+                    { championId: 54, spell1Id: SMITE_SPELL_ID, spell2Id: 4, summonerId: 10 },
+                    { championId: 29, spell1Id: 4, spell2Id: 14 },
+                    { championId: 117, spell1Id: 4, spell2Id: 7 },
+                    { championId: 157, spell1Id: 4, spell2Id: 12 },
+                    { championId: 96, spell1Id: 4, spell2Id: 21 },
+                ],
+                teamTwo: [
+                    { championId: 86, spell1Id: 4, spell2Id: 12 },
+                    { championId: 64, spell1Id: SMITE_SPELL_ID, spell2Id: 4 },
+                    { championId: 103, spell1Id: 4, spell2Id: 14 },
+                    { championId: 222, spell1Id: 4, spell2Id: 7 },
+                    { championId: 412, spell1Id: 4, spell2Id: 3 },
+                ],
+            },
+        };
+
+        const smiteInfo = extractGameflowSmiteInfo(
+            gameflow,
+            new Set(["54", "29", "117", "157", "96"]),
+            new Set(["86", "64", "103", "222", "412"]),
+            { summonerId: 10 },
+        );
+        expect([...smiteInfo.allySmiteKeys]).toEqual(["54"]);
+        expect([...smiteInfo.opponentSmiteKeys]).toEqual(["64"]);
+
+        // 1. Unassigned slots: Malphite must become Jungle and Twitch resolves to Top
+        const resolvedEnemyStyle = resolveTeamRolesWithSmite(
+            [
+                { championKey: "54" },
+                { championKey: "29" },
+                { championKey: "117" },
+                { championKey: "157" },
+                { championKey: "96" },
+            ],
+            dataset,
+            dataset,
+            smiteInfo.allySmiteKeys,
+        );
+        expect(resolvedEnemyStyle).toEqual([
+            { championKey: "54", role: Role.Jungle },
+            { championKey: "29", role: Role.Top },
+            { championKey: "117", role: Role.Support },
+            { championKey: "157", role: Role.Middle },
+            { championKey: "96", role: Role.Bottom },
+        ]);
+
+        // 2. Stale pre-swap Jungle assignment on Twitch clears when Malphite takes Smite
+        const resolvedPostSwap = resolveTeamRolesWithSmite(
+            [
+                { championKey: "54", role: Role.Top, roleOverridden: false },
+                { championKey: "29", role: Role.Jungle, roleOverridden: false },
+                { championKey: "117", role: Role.Support, roleOverridden: false },
+                { championKey: "157", role: Role.Middle, roleOverridden: false },
+                { championKey: "96", role: Role.Bottom, roleOverridden: false },
+            ],
+            dataset,
+            dataset,
+            smiteInfo.allySmiteKeys,
+        );
+        expect(resolvedPostSwap.find((s) => s.championKey === "54")?.role).toBe(Role.Jungle);
+        expect(resolvedPostSwap.find((s) => s.championKey === "29")?.role).toBe(Role.Top);
+
+        // 3. Explicit manual override on Malphite stays respected
+        const resolvedManual = resolveTeamRolesWithSmite(
+            [
+                { championKey: "54", role: Role.Top, roleOverridden: true },
+                { championKey: "29", role: Role.Jungle, roleOverridden: false },
+                { championKey: "117", role: Role.Support, roleOverridden: false },
+                { championKey: "157", role: Role.Middle, roleOverridden: false },
+                { championKey: "96", role: Role.Bottom, roleOverridden: false },
+            ],
+            dataset,
+            dataset,
+            smiteInfo.allySmiteKeys,
+        );
+        expect(resolvedManual.find((s) => s.championKey === "54")?.role).toBe(Role.Top);
+        expect(resolvedManual.find((s) => s.championKey === "29")?.role).toBe(Role.Jungle);
+    });
+
+    test("extractPostGamePlayers + resolvePostGameEntryRolesAndRecalculate updates roles and recalculates Draft Score", () => {
+        const dataset = createTestDataset({
+            // Ally team (standard roles)
+            "1": { [Role.Top]: { games: 5000, winrate: 0.5 } },
+            "2": { [Role.Jungle]: { games: 5000, winrate: 0.5 } },
+            "3": { [Role.Middle]: { games: 5000, winrate: 0.5 } },
+            "4": { [Role.Bottom]: { games: 5000, winrate: 0.5 } },
+            "5": { [Role.Support]: { games: 5000, winrate: 0.5 } },
+            // Opponent team where Champ Select mispredicted Kog'Maw Mid vs actual Bottom
+            "54": {
+                [Role.Top]: { games: 5000, winrate: 0.46 },
+                [Role.Jungle]: { games: 500, winrate: 0.56 },
+            },
+            "29": {
+                [Role.Top]: { games: 800, winrate: 0.45 },
+                [Role.Middle]: { games: 1200, winrate: 0.51 },
+                [Role.Bottom]: { games: 3500, winrate: 0.52 },
+            },
+            "157": {
+                [Role.Middle]: { games: 6000, winrate: 0.48 },
+                [Role.Top]: { games: 2000, winrate: 0.47 },
+            },
+            "96": {
+                [Role.Bottom]: { games: 5500, winrate: 0.57 },
+                [Role.Middle]: { games: 400, winrate: 0.42 },
+            },
+            "117": {
+                [Role.Support]: { games: 6000, winrate: 0.52 },
+            },
+        });
+
+        const staleEntry = makeHistoryEntry({
+            gameId: 77889,
+            allyTeam: [
+                { championKey: "1", role: Role.Top },
+                { championKey: "2", role: Role.Jungle },
+                { championKey: "3", role: Role.Middle },
+                { championKey: "4", role: Role.Bottom },
+                { championKey: "5", role: Role.Support },
+            ],
+            opponentTeam: [
+                { championKey: "54", role: Role.Top },
+                { championKey: "29", role: Role.Jungle },
+                { championKey: "96", role: Role.Middle }, // Wrong prediction
+                { championKey: "157", role: Role.Bottom }, // Wrong prediction
+                { championKey: "117", role: Role.Support },
+            ],
+            draftScore: 49.0,
+            breakdown: { base: -0.05, matchups: 0, synergy: 0, blindPick: 0 },
+            result: "pending",
+        });
+
+        const eog = {
+            gameId: 77889,
+            teams: [
+                {
+                    teamId: 100,
+                    isPlayerTeam: true,
+                    players: [
+                        { championId: 1, summonerId: 42, detectedTeamPosition: "TOP" },
+                        { championId: 2, detectedTeamPosition: "JUNGLE" },
+                        { championId: 3, detectedTeamPosition: "MIDDLE" },
+                        { championId: 4, detectedTeamPosition: "BOTTOM" },
+                        { championId: 5, detectedTeamPosition: "UTILITY" },
+                    ],
+                },
+                {
+                    teamId: 200,
+                    isPlayerTeam: false,
+                    players: [
+                        { championId: 54 },
+                        { championId: 29 },
+                        { championId: 96 },
+                        { championId: 157 },
+                        { championId: 117 },
+                    ],
+                },
+            ],
+        };
+
+        const details = {
+            gameId: 77889,
+            participants: [
+                { championId: 54, teamId: 200, spell1Id: 4, spell2Id: SMITE_SPELL_ID }, // Smite -> Jungle
+                { championId: 96, teamId: 200, teamPosition: "BOTTOM" }, // Explicit -> Bottom
+                {
+                    championId: 117,
+                    teamId: 200,
+                    timeline: { lane: "BOTTOM", role: "DUO_SUPPORT" }, // Timeline -> Support
+                },
+                { championId: 157, teamId: 200 }, // Solved via getTeamComps -> Middle
+                { championId: 29, teamId: 200 }, // Solved uniquely -> Top
+            ],
+        };
+
+        const players = extractPostGamePlayers(eog, details);
+        const updated = resolvePostGameEntryRolesAndRecalculate(
+            staleEntry,
+            players,
+            dataset,
+            dataset,
+            {
+                metaFocus: "balanced",
+                blend30DaysBase: false,
+                minPickratePct: 0,
+            },
+            { summonerId: 42 },
+        );
+
+        expect(updated.roleSource).toBe("post_game");
+        expect(updated.opponentTeam).toEqual([
+            { championKey: "54", role: Role.Jungle },
+            { championKey: "29", role: Role.Top },
+            { championKey: "96", role: Role.Bottom },
+            { championKey: "157", role: Role.Middle },
+            { championKey: "117", role: Role.Support },
+        ]);
+        expect(new Set(updated.opponentTeam.map((s) => s.role)).size).toBe(5);
+        expect(updated.draftScore).not.toBe(staleEntry.draftScore);
+        expect(updated.breakdown.base).not.toBe(staleEntry.breakdown.base);
+    });
+
+    test("updateHistorySlotRoleWithSwap swaps roles cleanly on the same team", () => {
+        const initial = make5v5Slots("ally");
+        const swapped = updateHistorySlotRoleWithSwap(initial, 0, Role.Middle);
+        expect(swapped[0]?.role).toBe(Role.Middle);
+        expect(swapped[2]?.role).toBe(Role.Top);
+        expect(new Set(swapped.map((s) => s.role)).size).toBe(5);
+    });
+
+    test("filterSuggestionsByPickrate hides < minPickratePct unless actively searching", () => {
+        const items = [
+            { championKey: "1", role: Role.Middle, pickratePct: 3.5 },
+            { championKey: "2", role: Role.Middle, pickratePct: 0.2 },
+        ];
+        expect(
+            filterSuggestionsByPickrate(items, 1, {
+                searchActive: false,
+            }).map((x) => x.championKey),
+        ).toEqual(["1"]);
+        expect(
+            filterSuggestionsByPickrate(items, 1, {
+                searchActive: true,
+            }).map((x) => x.championKey),
+        ).toEqual(["1", "2"]);
     });
 });

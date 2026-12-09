@@ -13,7 +13,6 @@ export function createDraftFiltersContext() {
     const [isRoleFilterAuto, setIsRoleFilterAuto] = createSignal(false);
 
     const [favouriteFilter, setFavouriteFilter] = createSignal(false);
-    const [showOffMeta, setShowOffMeta] = createSignal(false);
 
     function setRoleFilter(role: Role | undefined, { auto = false } = {}) {
         batch(() => {
@@ -28,7 +27,6 @@ export function createDraftFiltersContext() {
             _setRoleFilter(undefined);
             setIsRoleFilterAuto(false);
             setFavouriteFilter(false);
-            setShowOffMeta(false);
         });
     }
 
@@ -40,8 +38,6 @@ export function createDraftFiltersContext() {
         isRoleFilterAuto,
         favouriteFilter,
         setFavouriteFilter,
-        showOffMeta,
-        setShowOffMeta,
         resetDraftFilters,
     };
 }

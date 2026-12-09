@@ -1,7 +1,20 @@
+import {
+    formatSignedDelta,
+    ratingToDeltaScore,
+} from "@draftgap/core/src/draft/analysis-view";
 import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
+
+export { formatSignedDelta, ratingToDeltaScore };
 
 export function formatRating(rating: number): string {
     return formatPercentage(ratingToWinrate(rating));
+}
+
+export function getDeltaClass(delta: number, neutralThreshold = 0.15) {
+    if (!Number.isFinite(delta) || Math.abs(delta) <= neutralThreshold) {
+        return "text-neutral-400";
+    }
+    return delta > 0 ? "text-blue-400" : "text-red-400";
 }
 
 export function formatPercentage(
