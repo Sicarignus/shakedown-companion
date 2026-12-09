@@ -1,6 +1,9 @@
 import "dotenv/config";
+import { existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { getChampionDataFromLolalytics } from "./lolalytics";
 import {
+    DATASET_VERSION,
     deleteDatasetMatchupSynergyData,
     type Dataset,
     removeRankBias,
@@ -78,23 +81,41 @@ const STAT_SHARD_DATA = {
     },
 };
 
-function resolveOutputDir() {
-    const args = process.argv.slice(2);
+export function resolveOutputDir(
+    args = process.argv.slice(2),
+    env: Record<string, string | undefined> = process.env,
+) {
+    let rawDir: string | undefined;
     const flagIndex = args.indexOf("--out");
     if (flagIndex !== -1 && args[flagIndex + 1]) {
-        return args[flagIndex + 1];
+        rawDir = args[flagIndex + 1];
+    } else {
+        const eqArg = args.find((arg) => arg.startsWith("--out="));
+        if (eqArg) {
+            rawDir = eqArg.slice("--out=".length);
+        } else {
+            rawDir = env.OUTPUT_DIR?.trim() || undefined;
+        }
     }
-    const eqArg = args.find((arg) => arg.startsWith("--out="));
-    if (eqArg) {
-        return eqArg.slice("--out=".length);
-    }
-    return process.env.OUTPUT_DIR?.trim() || undefined;
+
+    if (!rawDir) return undefined;
+    const baseCwd = env.INIT_CWD?.trim() || process.cwd();
+    return resolve(baseCwd, rawDir);
 }
 
 async function main() {
     const outputDir = resolveOutputDir();
     if (outputDir) {
         console.log("Local output directory:", outputDir);
+        console.log(
+            "Target dataset files:",
+            join(outputDir, `v${DATASET_VERSION}`, "current-patch.json"),
+            "and",
+            join(outputDir, `v${DATASET_VERSION}`, "30-days.json"),
+        );
+    }
+    if (process.argv.includes("--dry-run")) {
+        return;
     }
 
     const currentVersion = (await getVersions())[0];
@@ -143,6 +164,21 @@ async function main() {
         outputDir,
     });
     await storeDataset(dataset30days, { name: "30-days", outputDir });
+
+    if (outputDir) {
+        for (const name of ["current-patch", "30-days"]) {
+            const filePath = join(
+                outputDir,
+                `v${DATASET_VERSION}`,
+                `${name}.json`,
+            );
+            if (!existsSync(filePath) || statSync(filePath).size === 0) {
+                throw new Error(
+                    `Missing or empty dataset output file: ${filePath}`,
+                );
+            }
+        }
+    }
 }
 
 function riotRunesToRuneData(runes: RiotRunePath[]) {
@@ -281,4 +317,9 @@ async function getDataset(
     return dataset;
 }
 
-main();
+if (import.meta.main) {
+    main().catch((err) => {
+        console.error(err);
+        process.exit(1);
+    });
+}

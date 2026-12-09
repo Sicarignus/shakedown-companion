@@ -25,21 +25,23 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      - name: Scrape current-patch and 30-days datasets
+      - name: Scrape Lolalytics datasets
         env:
-          OUTPUT_DIR: ${{ github.workspace }}/datasets-out/v5
-        run: bun --cwd apps/dataset run start -- --out "$OUTPUT_DIR"
+          OUTPUT_DIR: ${{ github.workspace }}/datasets-out
+        run: bun run apps/dataset/src/index.ts --out "${{ github.workspace }}/datasets-out"
 
       - name: Verify scraped dataset sanity
         run: |
+          ls -la "${{ github.workspace }}/datasets-out/v5"
           bun -e '
             import { readFileSync } from "node:fs";
             import { validateDatasetPayload } from "./packages/core/src/dataset/dataset-loader.ts";
             for (const name of ["current-patch", "30-days"]) {
-              const raw = readFileSync(`./datasets-out/v5/${name}.json`, "utf8");
+              const filePath = `${process.env.GITHUB_WORKSPACE}/datasets-out/v5/${name}.json`;
+              const raw = readFileSync(filePath, "utf8");
               const parsed = JSON.parse(raw);
               if (!validateDatasetPayload(parsed, 120)) {
-                throw new Error(`Sanity validation failed for ${name}.json`);
+                throw new Error(`Sanity validation failed for ${filePath}`);
               }
               console.log(`${name}.json OK: version=${parsed.version}, date=${parsed.date}, champs=${Object.keys(parsed.championData).length}`);
             }

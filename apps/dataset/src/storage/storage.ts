@@ -5,7 +5,7 @@ import {
     PutObjectCommand,
     type PutObjectCommandInput,
 } from "@aws-sdk/client-s3";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getS3Client } from "./client";
 import {
@@ -54,13 +54,17 @@ export async function storeDataset(
     const byteLength = Buffer.byteLength(serializedBody, "utf8");
 
     if (outputDir) {
-        await mkdir(outputDir, { recursive: true });
-        const filePath = join(outputDir, `${name}.json`);
-        await writeFile(filePath, serializedBody, "utf8");
+        const versionDir = join(outputDir, `v${DATASET_VERSION}`);
+        mkdirSync(versionDir, { recursive: true });
+        const filePath = join(versionDir, `${name}.json`);
+        writeFileSync(filePath, serializedBody, "utf8");
+        if (!existsSync(filePath) || statSync(filePath).size === 0) {
+            throw new Error(`Failed to write dataset file at ${filePath}`);
+        }
         console.log(
             `Wrote dataset ${filePath} of size ${bytesToHumanReadable(byteLength)}`,
         );
-        return;
+        return filePath;
     }
 
     const params = {
