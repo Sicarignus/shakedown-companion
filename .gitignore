@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build artifacts & outputs
+dist/
+**/dist/
+src-tauri/target/
+**/src-tauri/target/
+*.exe
+.turbo/
+scratch/
+
+# Environment & secrets
+.env*
+!.env.example
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db

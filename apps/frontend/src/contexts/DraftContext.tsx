@@ -1,0 +1,583 @@
+import {
+    batch,
+    createContext,
+    createMemo,
+    createSignal,
+    JSXElement,
+    useContext,
+} from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
+import { Role } from "@draftgap/core/src/models/Role";
+import { Team } from "@draftgap/core/src/models/Team";
+import { useDraftView } from "./DraftViewContext";
+import { useDataset } from "./DatasetContext";
+import { useDraftFilters } from "./DraftFiltersContext";
+
+export type TeamPick = {
+    championKey: string | undefined;
+    role: Role | undefined;
+    hovered: boolean;
+    lcuRole?: Role;
+    roleOverridden?: boolean;
+};
+
+export const isSlotLocked = (pick: TeamPick | undefined) =>
+    pick !== undefined && pick.championKey !== undefined && !pick.hovered;
+
+export const getPickedChampionKey = (pick: TeamPick) =>
+    pick.hovered ? undefined : pick.championKey;
+
+export const getVisibleChampionKey = (
+    pick: TeamPick,
+    analyzeHovers: boolean,
+    team?: Team,
+) => (pick.hovered && (team === "opponent" || !analyzeHovers) ? undefined : pick.championKey);
+
+const emptyPick = (): TeamPick => ({
+    championKey: undefined,
+    role: undefined,
+    hovered: false,
+    lcuRole: undefined,
+    roleOverridden: false,
+});
+
+type TeamPicks = [TeamPick, TeamPick, TeamPick, TeamPick, TeamPick];
+
+export type SelectionType = "pick" | "ban";
+
+type Selection = {
+    type: SelectionType;
+    team: Team | undefined;
+    index: number;
+};
+
+const toTeamBans = (championKeys: (string | undefined)[] = []) =>
+    Array.from({ length: 5 }, (_, i) => championKeys[i]);
+
+export function createDraftContext() {
+    const { dataset } = useDataset();
+    const { setCurrentDraftView, currentDraftView } = useDraftView();
+    const { resetDraftFilters } = useDraftFilters();
+
+    const [allyTeam, setAllyTeam] = createStore<TeamPicks>([
+        emptyPick(),
+        emptyPick(),
+        emptyPick(),
+        emptyPick(),
+        emptyPick(),
+    ]);
+    const [opponentTeam, setOpponentTeam] = createStore<TeamPicks>([
+        emptyPick(),
+        emptyPick(),
+        emptyPick(),
+        emptyPick(),
+        emptyPick(),
+    ]);
+
+    const [bans, setBans] = createStore<Record<Team, (string | undefined)[]>>({
+        ally: toTeamBans(),
+        opponent: toTeamBans(),
+    });
+    const [dismissedClientKeys, setDismissedClientKeys] = createStore<
+        Record<Team, (string | undefined)[]>
+    >({
+        ally: toTeamBans(),
+        opponent: toTeamBans(),
+    });
+    const allBans = createMemo(
+        () =>
+            new Set(
+                [...bans.ally, ...bans.opponent].filter(
+                    (b): b is string => b !== undefined,
+                ),
+            ),
+    );
+    // If empty, assume all champions are owned
+    const [ownedChampions, setOwnedChampions] = createSignal<Set<string>>(
+        new Set(),
+    );
+
+    function getNextPick(team: Team) {
+        const picks = team === "ally" ? allyTeam : opponentTeam;
+
+        return picks.findIndex(
+            (pick) => getPickedChampionKey(pick) === undefined,
+        );
+    }
+
+    function getNextBan(team: Team) {
+        return bans[team].findIndex((ban) => ban === undefined);
+    }
+
+    function removeBan(championKey: string) {
+        for (const team of ["ally", "opponent"] as const) {
+            const index = bans[team].indexOf(championKey);
+            if (index !== -1) {
+                setBans(team, index, undefined);
+            }
+        }
+    }
+
+    function fixClashes(team: Team, championKey: string, index: number) {
+        for (const [slotTeam, teamPicks] of [
+            ["ally", allyTeam] as const,
+            ["opponent", opponentTeam] as const,
+        ]) {
+            for (let i = 0; i < teamPicks.length; i++) {
+                if (slotTeam === team && i === index) continue;
+                if (teamPicks[i].championKey === championKey) {
+                    resetChampion(slotTeam, i, { preserveLcuRole: true });
+                }
+            }
+        }
+    }
+
+    function fixRoleClashes(team: Team, role: Role, index: number) {
+        const teamPicks = team === "ally" ? allyTeam : opponentTeam;
+        const setTeam = team === "ally" ? setAllyTeam : setOpponentTeam;
+
+        for (let i = 0; i < teamPicks.length; i++) {
+            if (i === index) continue;
+            const other = teamPicks[i];
+            if (other.role === role) {
+                const fallbackRole =
+                    other.lcuRole !== undefined && other.lcuRole !== role
+                        ? other.lcuRole
+                        : undefined;
+                setTeam(i, {
+                    role: fallbackRole,
+                    roleOverridden: false,
+                });
+            }
+        }
+    }
+
+    function pickChampion(
+        team: "ally" | "opponent",
+        index: number,
+        championKey: string | undefined,
+        role: Role | undefined,
+        {
+            updateSelection = true,
+            resetFilters = true,
+            updateView = true,
+            preserveLcuRole = false,
+        } = {},
+    ) {
+        batch(() => {
+            if (
+                championKey &&
+                dataset()?.championData[championKey] === undefined
+            ) {
+                return;
+            }
+
+            const teamPicks = team === "ally" ? allyTeam : opponentTeam;
+            const setTeam = team === "ally" ? setAllyTeam : setOpponentTeam;
+            const current = teamPicks[index];
+
+            if (championKey !== undefined) {
+                fixClashes(team, championKey, index);
+                removeBan(championKey);
+                setDismissedClientKeys(team, index, undefined);
+            }
+            if (championKey !== undefined && role !== undefined) {
+                fixRoleClashes(team, role, index);
+            }
+
+            const nextLcuRole = preserveLcuRole ? current?.lcuRole : undefined;
+            const nextRole =
+                championKey === undefined
+                    ? preserveLcuRole
+                        ? current?.lcuRole
+                        : undefined
+                    : role;
+
+            setTeam(index, {
+                championKey,
+                role: nextRole,
+                hovered: false,
+                lcuRole: nextLcuRole,
+                roleOverridden: false,
+            });
+
+            if (updateSelection) {
+                let nextIndex = getNextPick(team);
+                if (nextIndex === -1) {
+                    const otherTeam = team === "ally" ? "opponent" : "ally";
+                    nextIndex = getNextPick(otherTeam);
+                    if (nextIndex !== -1) {
+                        select(otherTeam, nextIndex);
+                    } else {
+                        select(undefined, 0);
+                    }
+                } else {
+                    select(team, nextIndex);
+                }
+            }
+
+            if (
+                draftFinished() &&
+                updateView &&
+                currentDraftView().type === "draft"
+            ) {
+                setCurrentDraftView({
+                    type: "analysis",
+                });
+            }
+
+            if (resetFilters) {
+                resetDraftFilters();
+            }
+        });
+    }
+
+    function hoverChampion(
+        team: "ally" | "opponent",
+        index: number,
+        championKey: string | undefined,
+        role: Role | undefined,
+    ) {
+        if (team === "opponent") return;
+
+        batch(() => {
+            if (
+                championKey &&
+                dataset()?.championData[championKey] === undefined
+            ) {
+                return;
+            }
+
+            const setTeam = setAllyTeam;
+
+            if (championKey !== undefined) {
+                fixClashes(team, championKey, index);
+            }
+            if (championKey !== undefined && role !== undefined) {
+                fixRoleClashes(team, role, index);
+            }
+
+            setTeam(index, {
+                championKey,
+                role,
+                hovered: championKey !== undefined,
+                roleOverridden: false,
+            });
+        });
+    }
+
+    function syncLcuSlot(
+        team: Team,
+        index: number,
+        {
+            championKey,
+            hovered,
+            lcuRole,
+            updateView = true,
+        }: {
+            championKey: string | undefined;
+            hovered: boolean;
+            lcuRole: Role | undefined;
+            updateView?: boolean;
+        },
+    ) {
+        batch(() => {
+            if (
+                championKey &&
+                dataset()?.championData[championKey] === undefined
+            ) {
+                return;
+            }
+
+            const teamPicks = team === "ally" ? allyTeam : opponentTeam;
+            const setTeam = team === "ally" ? setAllyTeam : setOpponentTeam;
+            const current = teamPicks[index];
+            if (!current) return;
+
+            const effectiveChampionKey =
+                team === "opponent" && hovered ? undefined : championKey;
+            const isHovered = team === "ally" && hovered;
+            const isLocked = effectiveChampionKey !== undefined && !isHovered;
+            const keepManualRole =
+                Boolean(current.roleOverridden && current.role !== undefined) &&
+                (lcuRole !== undefined ||
+                    (effectiveChampionKey !== undefined &&
+                        current.championKey === effectiveChampionKey));
+
+            const effectiveRole = keepManualRole
+                ? current.role
+                : lcuRole !== undefined
+                  ? lcuRole
+                  : effectiveChampionKey !== undefined &&
+                      current.championKey === effectiveChampionKey
+                    ? current.role
+                    : undefined;
+
+            const effectiveOverridden =
+                keepManualRole &&
+                effectiveRole !== undefined &&
+                (lcuRole === undefined || effectiveRole !== lcuRole);
+
+            if (effectiveChampionKey !== undefined && !isHovered) {
+                fixClashes(team, effectiveChampionKey, index);
+                removeBan(effectiveChampionKey);
+                setDismissedClientKeys(team, index, undefined);
+            }
+
+            if (
+                effectiveRole !== undefined &&
+                (isLocked || lcuRole !== current.lcuRole)
+            ) {
+                fixRoleClashes(team, effectiveRole, index);
+            }
+
+            setTeam(index, {
+                championKey: effectiveChampionKey,
+                role: effectiveRole,
+                hovered: effectiveChampionKey !== undefined && isHovered,
+                lcuRole,
+                roleOverridden: effectiveOverridden,
+            });
+
+            if (
+                isLocked &&
+                updateView &&
+                draftFinished() &&
+                currentDraftView().type === "draft"
+            ) {
+                setCurrentDraftView({
+                    type: "analysis",
+                });
+            }
+        });
+    }
+
+    const resetChampion = (
+        team: "ally" | "opponent",
+        index: number,
+        { preserveLcuRole = false } = {},
+    ) => {
+        pickChampion(team, index, undefined, undefined, {
+            updateSelection: false,
+            resetFilters: false,
+            preserveLcuRole,
+        });
+    };
+
+    const clearSlot = (
+        team: Team,
+        index: number,
+        { selectSlot = false }: { selectSlot?: boolean } = {},
+    ) => {
+        batch(() => {
+            const current = (team === "ally" ? allyTeam : opponentTeam)[index];
+            if (current?.championKey !== undefined) {
+                setDismissedClientKeys(
+                    team,
+                    index,
+                    `${current.championKey}:${current.hovered ? "h" : "l"}`,
+                );
+            }
+            resetChampion(team, index, {
+                preserveLcuRole: current?.lcuRole !== undefined,
+            });
+            if (selectSlot) {
+                select(team, index, { resetFilters: false });
+            }
+        });
+    };
+
+    const setSlotRole = (team: Team, index: number, role: Role | undefined) => {
+        batch(() => {
+            const teamPicks = team === "ally" ? allyTeam : opponentTeam;
+            const setTeam = team === "ally" ? setAllyTeam : setOpponentTeam;
+            const current = teamPicks[index];
+            if (!current?.championKey) return;
+
+            if (role === undefined) {
+                const revertedRole = current.lcuRole;
+                if (revertedRole !== undefined) {
+                    fixRoleClashes(team, revertedRole, index);
+                }
+                setTeam(index, {
+                    role: revertedRole,
+                    roleOverridden: false,
+                });
+                return;
+            }
+
+            fixRoleClashes(team, role, index);
+            setTeam(index, {
+                role,
+                roleOverridden:
+                    current.lcuRole === undefined || role !== current.lcuRole,
+            });
+        });
+    };
+
+    function selectNextPick(
+        team: Team = "ally",
+        { resetFilters = true }: { resetFilters?: boolean } = {},
+    ) {
+        const otherTeam: Team = team === "ally" ? "opponent" : "ally";
+        for (const t of [team, otherTeam]) {
+            if (getNextPick(t) !== -1)
+                return select(t, undefined, { resetFilters });
+        }
+        select(undefined, 0, { resetFilters });
+    }
+
+    function selectNextEmptySlot(team: Team) {
+        const otherTeam: Team = team === "ally" ? "opponent" : "ally";
+        for (const t of [team, otherTeam]) {
+            if (getNextBan(t) !== -1)
+                return select(t, undefined, { type: "ban" });
+        }
+        selectNextPick();
+    }
+
+    function banChampion(team: Team, index: number, championKey: string) {
+        batch(() => {
+            removeBan(championKey);
+            setBans(team, index, championKey);
+            selectNextEmptySlot(team);
+        });
+    }
+
+    /** Bans a champion in the team's next empty ban slot, without changing the selection. */
+    function addBan(team: Team, championKey: string) {
+        batch(() => {
+            removeBan(championKey);
+            const index = getNextBan(team);
+            if (index === -1) return;
+            setBans(team, index, championKey);
+        });
+    }
+
+    const resetBan = (team: Team, index: number) =>
+        setBans(team, index, undefined);
+
+    const setTeamBans = (team: Team, championKeys: (string | undefined)[]) =>
+        setBans(team, reconcile(toTeamBans(championKeys)));
+
+    const resetTeam = (team: "ally" | "opponent") => {
+        batch(() => {
+            for (let i = 0; i < 5; i++) {
+                resetChampion(team, i);
+            }
+            setDismissedClientKeys(team, reconcile(toTeamBans()));
+            setBans(team, toTeamBans());
+
+            select(team, 0);
+        });
+    };
+
+    const resetAll = () => {
+        batch(() => {
+            resetTeam("ally");
+            resetTeam("opponent");
+            resetDraftFilters();
+            select("ally", 0);
+            setCurrentDraftView({ type: "draft" });
+        });
+    };
+
+    const [selection, setSelection] = createStore<Selection>({
+        type: "pick",
+        team: "ally",
+        index: 0,
+    });
+
+    const select = (
+        team: Team | undefined,
+        index?: number,
+        {
+            type = "pick",
+            resetFilters = true,
+        }: { type?: SelectionType; resetFilters?: boolean } = {},
+    ) => {
+        // Filled pick slots can be selected to replace their champion.
+        if (
+            type === "ban" &&
+            team !== undefined &&
+            index !== undefined &&
+            bans[team][index] !== undefined
+        ) {
+            return;
+        }
+
+        if (index === undefined && team !== undefined) {
+            index = type === "ban" ? getNextBan(team) : getNextPick(team);
+        }
+
+        setSelection({ type, team, index: index ?? 0 });
+        if (resetFilters) {
+            resetDraftFilters();
+        }
+
+        setCurrentDraftView({
+            type: "draft",
+        });
+    };
+
+    /** Champion in the selected pick slot, which a new pick would replace. */
+    const selectedChampionKey = () => {
+        if (selection.type !== "pick" || !selection.team) return undefined;
+        const picks = selection.team === "ally" ? allyTeam : opponentTeam;
+        return picks[selection.index]?.championKey;
+    };
+
+    const draftFinished = () =>
+        [...allyTeam, ...opponentTeam].every(
+            (s) => getPickedChampionKey(s) !== undefined,
+        );
+
+    return {
+        allyTeam,
+        opponentTeam,
+        bans,
+        allBans,
+        banChampion,
+        addBan,
+        getNextPick,
+        getNextBan,
+        resetBan,
+        setTeamBans,
+        ownedChampions,
+        setOwnedChampions,
+        pickChampion,
+        hoverChampion,
+        syncLcuSlot,
+        resetChampion,
+        clearSlot,
+        setSlotRole,
+        dismissedClientKeys,
+        setDismissedClientKeys,
+        resetTeam,
+        resetAll,
+        selection,
+        selectedChampionKey,
+        select,
+        selectNextPick,
+        draftFinished,
+    };
+}
+
+const DraftContext = createContext<ReturnType<typeof createDraftContext>>();
+
+export function DraftProvider(props: { children: JSXElement }) {
+    const ctx = createDraftContext();
+
+    return (
+        <DraftContext.Provider value={ctx}>
+            {props.children}
+        </DraftContext.Provider>
+    );
+}
+
+export const useDraft = () => {
+    const useCtx = useContext(DraftContext);
+    if (!useCtx) throw new Error("No DraftContext found");
+
+    return useCtx;
+};
