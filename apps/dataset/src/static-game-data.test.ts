@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
-import type { RiotChampionFull, RiotItem } from "./riot";
+import type { RiotChampionFull, RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
 import {
     buildItemHasteMap,
     buildItemMetaMap,
+    buildRuneTreesMap,
     buildStaticGameData,
+    buildStatShardsMap,
+    buildSummonerSpellsMap,
     extractCDragonSpellRecharge,
     extractRoleSkillOrder,
     mergeSkillOrders,
@@ -365,20 +368,23 @@ describe("static-game-data generation", () => {
             builds: {
                 "122": {
                     "0": {
-                        games: 1000,
-                        source: "current-patch",
-                        starters: [],
-                        boots: [],
-                        coreBuilds: [
-                            {
-                                label: "MOST_POPULAR",
-                                itemIds: ["3071", "3071", "3071"],
-                                games: 500,
-                                pickrate: 0.5,
-                                winrate: 0.52,
-                            },
-                        ],
-                        situational: [],
+                        currentPatch: {
+                            games: 1000,
+                            starters: [],
+                            boots: [],
+                            coreBuilds: [
+                                {
+                                    label: "MOST_POPULAR",
+                                    itemIds: ["3071", "3071", "3071"],
+                                    games: 500,
+                                    pickrate: 0.5,
+                                    winrate: 0.52,
+                                },
+                            ],
+                            situational: [],
+                            runePages: [],
+                            summoners: [],
+                        },
                     },
                 },
             },
@@ -407,5 +413,79 @@ describe("static-game-data generation", () => {
         });
         // Unreferenced unrelated items stay excluded to keep static-game-data.json compact
         expect(itemMeta["9999"]).toBeUndefined();
+    });
+
+    it("builds runeTrees, statShards, and CLASSIC-filtered summonerSpells metadata", () => {
+        const mockRunes: RiotRunePath[] = [
+            {
+                id: 8200,
+                key: "Sorcery",
+                name: "Sorcery",
+                icon: "perk-images/Styles/7202_Sorcery.png",
+                slots: [
+                    {
+                        runes: [
+                            {
+                                id: 8229,
+                                key: "ArcaneComet",
+                                name: "Arcane Comet",
+                                icon: "perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png",
+                                shortDesc: "",
+                                longDesc: "",
+                            },
+                        ],
+                    },
+                    { runes: [] },
+                    { runes: [] },
+                    { runes: [] },
+                ],
+            },
+        ];
+
+        const mockSums: Record<string, RiotSummonerSpell> = {
+            SummonerFlash: {
+                id: "SummonerFlash",
+                key: "4",
+                name: "Flash",
+                modes: ["CLASSIC", "ARAM"],
+                image: { full: "SummonerFlash.png" },
+            },
+            SummonerBarrier_Jade: {
+                id: "SummonerBarrier_Jade",
+                key: "721",
+                name: "Barrier",
+                modes: ["JADE"],
+                image: { full: "SummonerBarrier_Jade.png" },
+            },
+        };
+
+        const trees = buildRuneTreesMap(mockRunes);
+        expect(trees["8200"]?.name).toBe("Sorcery");
+        expect(trees["8200"]?.slots[0]?.[0]).toEqual({
+            id: 8229,
+            name: "Arcane Comet",
+            icon: "perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png",
+        });
+
+        const shards = buildStatShardsMap([
+            {
+                id: 5007,
+                name: "Ability Haste",
+                iconPath: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsCDRScalingIcon.png",
+            },
+        ]);
+        expect(shards["5007"]?.icon).toBe(
+            "perk-images/StatMods/StatModsCDRScalingIcon.png",
+        );
+        expect(Object.keys(shards).length).toBe(7);
+
+        const sums = buildSummonerSpellsMap(mockSums);
+        expect(sums["4"]).toEqual({
+            key: "4",
+            id: "SummonerFlash",
+            name: "Flash",
+            icon: "SummonerFlash.png",
+        });
+        expect(sums["721"]).toBeUndefined();
     });
 });

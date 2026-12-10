@@ -9,9 +9,14 @@ import {
 import { LOLALYTICS_ROLES, type LolalyticsRole } from "./roles";
 import { getLolalyticsQwikChampion } from "./qwik";
 import { getLolalyticsQwikChampion2 } from "./qwik-champion2";
-import type { RoleItemBuildData } from "@draftgap/core/src/builds/types";
-import type { RiotChampion, RiotItem } from "../riot";
-import { extractRoleItemBuild } from "../item-builds";
+import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
+import type {
+    RiotChampion,
+    RiotItem,
+    RiotRunePath,
+    RiotSummonerSpell,
+} from "../riot";
+import { extractRoleBuildSnapshot } from "../item-builds";
 import {
     type BasicSkillOrder,
     extractRoleSkillOrder,
@@ -22,7 +27,8 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     champion: RiotChampion,
     options?: {
         items?: Record<string, RiotItem>;
-        source?: "current-patch" | "30-days";
+        runes?: readonly RiotRunePath[];
+        summonerSpells?: Record<string, RiotSummonerSpell>;
     },
 ) {
     const championData = await getLolalyticsQwikChampion(version, champion.id);
@@ -65,7 +71,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     roleData = [[mainRole, [championData, champion2Data]], ...roleData];
 
     const skillOrders: Partial<Record<Role, BasicSkillOrder>> = {};
-    const roleBuilds: Partial<Record<string, RoleItemBuildData>> = {};
+    const roleSnapshots: Partial<Record<string, RoleBuildSnapshot>> = {};
 
     const model: ChampionData = {
         ...champion,
@@ -81,14 +87,15 @@ export async function getChampionWithSkillOrdersFromLolalytics(
                 if (extractedSkillOrder) {
                     skillOrders[roleKey] = extractedSkillOrder;
                 }
-                if (options?.items && options?.source) {
-                    const extractedBuild = extractRoleItemBuild(
+                if (options?.items) {
+                    const extractedSnapshot = extractRoleBuildSnapshot(
                         championData,
                         options.items,
-                        options.source,
+                        options.runes,
+                        options.summonerSpells,
                     );
-                    if (extractedBuild) {
-                        roleBuilds[String(roleKey)] = extractedBuild;
+                    if (extractedSnapshot) {
+                        roleSnapshots[String(roleKey)] = extractedSnapshot;
                     }
                 }
 
@@ -208,7 +215,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     return {
         championData: model,
         skillOrders,
-        roleBuilds,
+        roleSnapshots,
     };
 }
 

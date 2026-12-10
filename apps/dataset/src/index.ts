@@ -26,7 +26,7 @@ import {
     getSummonerSpells,
     type RiotSummonerSpell,
 } from "./riot";
-import type { RoleItemBuildData } from "@draftgap/core/src/builds/types";
+import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
 import {
     type BasicSkillOrder,
     generateStaticGameData,
@@ -162,7 +162,7 @@ async function main() {
     const {
         dataset: datasetCurrentPatch,
         skillOrders: currentSkillOrders,
-        roleBuilds: currentRoleBuilds,
+        roleSnapshots: currentRoleSnapshots,
     } = await getDataset(
         currentVersion,
         champions,
@@ -173,7 +173,7 @@ async function main() {
     const {
         dataset: dataset30days,
         skillOrders: thirtyDaySkillOrders,
-        roleBuilds: thirtyDayRoleBuilds,
+        roleSnapshots: thirtyDayRoleSnapshots,
     } = await getDataset("30", champions, runes, items, summonerSpells);
 
     deleteDatasetMatchupSynergyData(datasetCurrentPatch);
@@ -183,8 +183,8 @@ async function main() {
 
     const itemBuilds = buildItemBuildsDataset({
         ddragonVersion: currentVersion,
-        currentBuilds: currentRoleBuilds,
-        thirtyDayBuilds: thirtyDayRoleBuilds,
+        currentSnapshots: currentRoleSnapshots,
+        thirtyDaySnapshots: thirtyDayRoleSnapshots,
     });
 
     const mergedSkillOrders = mergeSkillOrders(
@@ -197,6 +197,8 @@ async function main() {
         items,
         skillOrders: mergedSkillOrders,
         itemBuilds,
+        runes,
+        summonerSpells,
     });
 
     await storeDataset(datasetCurrentPatch, {
@@ -332,12 +334,10 @@ async function getDataset(
         string,
         Partial<Record<string, BasicSkillOrder>>
     > = {};
-    const roleBuilds: Record<
+    const roleSnapshots: Record<
         string,
-        Partial<Record<string, RoleItemBuildData>>
+        Partial<Record<string, RoleBuildSnapshot>>
     > = {};
-    const source: "current-patch" | "30-days" =
-        version === "30" ? "30-days" : "current-patch";
 
     for (let i = 0; i < champions.length; i += BATCH_SIZE) {
         console.log(
@@ -354,7 +354,7 @@ async function getDataset(
                         await getChampionWithSkillOrdersFromLolalytics(
                             version,
                             champion,
-                            { items, source },
+                            { items, runes, summonerSpells },
                         ),
                     ] as const,
             ),
@@ -374,8 +374,8 @@ async function getDataset(
             if (Object.keys(result.skillOrders).length > 0) {
                 skillOrders[result.championData.key] = result.skillOrders;
             }
-            if (Object.keys(result.roleBuilds).length > 0) {
-                roleBuilds[result.championData.key] = result.roleBuilds;
+            if (Object.keys(result.roleSnapshots).length > 0) {
+                roleSnapshots[result.championData.key] = result.roleSnapshots;
             }
         }
     }
@@ -385,7 +385,7 @@ async function getDataset(
     return {
         dataset,
         skillOrders,
-        roleBuilds,
+        roleSnapshots,
     };
 }
 

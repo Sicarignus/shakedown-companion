@@ -138,31 +138,105 @@ describe("builds helpers", () => {
         ]);
     });
 
-    it("resolveRoleBuild selects requested role or falls back to highest-games role", () => {
+    it("resolveRoleBuild handles dual currentPatch/thirtyDays resolution and explicit use30DayStabilize toggle", () => {
+        const dummyCore = [
+            {
+                label: "MOST_POPULAR" as const,
+                itemIds: ["3068", "3075", "3110"] as [string, string, string],
+                games: 200,
+                pickrate: 0.4,
+                winrate: 0.52,
+            },
+        ];
+
         const builds: ItemBuildsDataset["builds"] = {
             "33": {
                 [String(Role.Top)]: {
-                    games: 450,
-                    source: "30-days",
-                    starters: [],
-                    boots: [],
-                    coreBuilds: [],
-                    situational: [],
+                    currentPatch: {
+                        games: 450,
+                        starters: [],
+                        boots: [],
+                        coreBuilds: dummyCore,
+                        situational: [],
+                        runePages: [],
+                        summoners: [],
+                    },
+                    thirtyDays: {
+                        games: 2400,
+                        starters: [],
+                        boots: [],
+                        coreBuilds: dummyCore,
+                        situational: [],
+                        runePages: [],
+                        summoners: [],
+                    },
                 },
                 [String(Role.Jungle)]: {
-                    games: 3600,
-                    source: "current-patch",
-                    starters: [],
-                    boots: [],
-                    coreBuilds: [],
-                    situational: [],
+                    currentPatch: {
+                        games: 3600,
+                        starters: [],
+                        boots: [],
+                        coreBuilds: dummyCore,
+                        situational: [],
+                        runePages: [],
+                        summoners: [],
+                    },
+                },
+                [String(Role.Support)]: {
+                    thirtyDays: {
+                        games: 800,
+                        starters: [],
+                        boots: [],
+                        coreBuilds: dummyCore,
+                        situational: [],
+                        runePages: [],
+                        summoners: [],
+                    },
                 },
             },
         };
 
-        expect(resolveRoleBuild(builds, "33", Role.Top)?.games).toBe(450);
-        expect(resolveRoleBuild(builds, "33", Role.Middle)?.games).toBe(3600);
-        expect(resolveRoleBuild(builds, "33", null)?.games).toBe(3600);
-        expect(resolveRoleBuild(builds, "999", Role.Top)).toBeUndefined();
+        // Top has < 600 games on currentPatch -> 30D stabilize falls back to thirtyDays
+        const topStabilized = resolveRoleBuild(builds, "33", Role.Top, {
+            use30DayStabilize: true,
+        });
+        expect(topStabilized?.snapshot.games).toBe(2400);
+        expect(topStabilized?.used30DayData).toBe(true);
+        expect(topStabilized?.source).toBe("30-days");
+        expect(topStabilized?.role).toBe(String(Role.Top));
+
+        // Disabling 30D stabilize uses strict currentPatch even when thin (< 600 games)
+        const topPatchOnly = resolveRoleBuild(builds, "33", Role.Top, {
+            use30DayStabilize: false,
+        });
+        expect(topPatchOnly?.snapshot.games).toBe(450);
+        expect(topPatchOnly?.used30DayData).toBe(false);
+        expect(topPatchOnly?.source).toBe("current-patch");
+
+        // Disabling 30D stabilize when currentPatch is absent NEVER substitutes thirtyDays
+        expect(
+            resolveRoleBuild(builds, "33", Role.Support, {
+                use30DayStabilize: false,
+            }),
+        ).toBeNull();
+        expect(
+            resolveRoleBuild(builds, "33", Role.Support, {
+                use30DayStabilize: true,
+            })?.used30DayData,
+        ).toBe(true);
+
+        // Jungle meets >= 600 threshold -> stays on currentPatch without 30D flag
+        const jglDefault = resolveRoleBuild(builds, "33", Role.Jungle);
+        expect(jglDefault?.snapshot.games).toBe(3600);
+        expect(jglDefault?.used30DayData).toBe(false);
+
+        // Missing/null role falls back to highest-games role
+        expect(resolveRoleBuild(builds, "33", null)?.role).toBe(
+            String(Role.Jungle),
+        );
+        expect(resolveRoleBuild(builds, "33", Role.Middle)?.role).toBe(
+            String(Role.Jungle),
+        );
+        expect(resolveRoleBuild(builds, "999", Role.Top)).toBeNull();
     });
 });

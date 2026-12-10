@@ -181,6 +181,7 @@ export default function AnalysisView() {
                 analysis={allyDraftAnalysis()}
                 loadedEntry={loadedEntry()}
                 damageAlert={insights().damageAlert}
+                blend30DaysActive={config.blend30DaysBase}
                 pngBusy={pngBusy()}
                 onUpdateLoaded={() => void updateLoadedDraftEntry()}
                 onSaveDraft={() => void saveManualDraft()}

@@ -222,33 +222,6 @@ export default function SettingsDialog() {
                 <Show when={showCurveTuner()}>
                     <CurveTuner />
                 </Show>
-                <div class="flex space-x-8 items-center justify-between mt-3">
-                    <SettingLabel
-                        label="Blend 30-day base winrate"
-                        tooltip={
-                            <>
-                                <strong>Off (Recommended):</strong> Base
-                                champion winrates, pickrates, and role
-                                predictions use only the current patch so buffs
-                                and nerfs take effect immediately (with
-                                Bayesian smoothing toward 50%).
-                                <br />
-                                <strong>On:</strong> Mixes in 30-day base
-                                winrates (up to 3,000 pseudo-games) to damp
-                                volatile Patch Day 1 spikes while letting large
-                                Day 3+ samples dominate.
-                            </>
-                        }
-                    />
-                    <Switch
-                        checked={config.blend30DaysBase}
-                        onChange={() =>
-                            setConfig({
-                                blend30DaysBase: !config.blend30DaysBase,
-                            })
-                        }
-                    />
-                </div>
                 <Show when={isDesktop}>
                     <div class="flex space-x-8 items-center justify-between mt-2">
                         <SettingLabel

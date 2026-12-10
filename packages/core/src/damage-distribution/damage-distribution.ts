@@ -81,6 +81,150 @@ export type TeamDamageBreakdown = {
     hasData: boolean;
 };
 
+function pickHighestGamesDamageProfile(
+    champ: Dataset["championData"][string] | undefined,
+) {
+    if (!champ) return undefined;
+    let bestProfile: ChampionDamageProfile | undefined;
+    let bestGames = -1;
+    for (const r of ROLES) {
+        const stats = champ.statsByRole[r];
+        if (!stats) continue;
+        if (sumDamageProfile(stats.damageProfile) > 0 && stats.games > bestGames) {
+            bestGames = stats.games;
+            bestProfile = stats.damageProfile;
+        }
+    }
+    return bestProfile;
+}
+
+function resolveBestRoleDamageProfile(
+    dataset: Dataset,
+    championKey: string,
+    fallbackDataset?: Dataset,
+) {
+    return (
+        pickHighestGamesDamageProfile(dataset.championData[championKey]) ??
+        pickHighestGamesDamageProfile(fallbackDataset?.championData[championKey])
+    );
+}
+
+export type TeamDamageWarning =
+    | "FULL_AD"
+    | "HEAVY_AD"
+    | "FULL_AP"
+    | "HEAVY_AP"
+    | null;
+
+export type TeamDamageProfileInput =
+    | string
+    | number
+    | { championKey: string | number; role?: Role | null };
+
+export type TeamDamageProfileSummary = {
+    physicalShare: number;
+    magicShare: number;
+    trueShare: number;
+    warning: TeamDamageWarning;
+    validChampions: number;
+};
+
+export function summarizeTeamDamageProfile(
+    championKeys: readonly TeamDamageProfileInput[] | Map<Role, string>,
+    dataset: Dataset,
+    fallbackDataset?: Dataset,
+): TeamDamageProfileSummary {
+    let physical = 0;
+    let magic = 0;
+    let trueDmg = 0;
+    let validChampions = 0;
+
+    const addProfile = (profile: ChampionDamageProfile | undefined) => {
+        const total = sumDamageProfile(profile);
+        if (!profile || total <= 0) return;
+        physical += Math.max(0, profile.physical) / total;
+        magic += Math.max(0, profile.magic) / total;
+        trueDmg += Math.max(0, profile.true) / total;
+        validChampions += 1;
+    };
+
+    if (championKeys instanceof Map) {
+        for (const [role, champKey] of championKeys.entries()) {
+            addProfile(
+                resolveChampionDamageProfile(
+                    dataset,
+                    champKey,
+                    role,
+                    fallbackDataset,
+                ),
+            );
+        }
+    } else {
+        for (const entry of championKeys) {
+            if (typeof entry === "string" || typeof entry === "number") {
+                addProfile(
+                    resolveBestRoleDamageProfile(
+                        dataset,
+                        String(entry),
+                        fallbackDataset,
+                    ),
+                );
+            } else if (entry.role !== undefined && entry.role !== null) {
+                addProfile(
+                    resolveChampionDamageProfile(
+                        dataset,
+                        String(entry.championKey),
+                        entry.role,
+                        fallbackDataset,
+                    ),
+                );
+            } else {
+                addProfile(
+                    resolveBestRoleDamageProfile(
+                        dataset,
+                        String(entry.championKey),
+                        fallbackDataset,
+                    ),
+                );
+            }
+        }
+    }
+
+    const total = physical + magic + trueDmg;
+    if (total <= 0) {
+        return {
+            physicalShare: 0,
+            magicShare: 0,
+            trueShare: 0,
+            warning: null,
+            validChampions: 0,
+        };
+    }
+
+    const physicalShare = physical / total;
+    const magicShare = magic / total;
+    const trueShare = trueDmg / total;
+
+    let warning: TeamDamageWarning = null;
+    if (physicalShare >= 0.82) {
+        warning = "FULL_AD";
+    } else if (physicalShare >= 0.72) {
+        warning = "HEAVY_AD";
+    } else if (magicShare >= 0.82) {
+        warning = "FULL_AP";
+    } else if (magicShare >= 0.72) {
+        warning = "HEAVY_AP";
+    }
+
+    return {
+        physicalShare,
+        magicShare,
+        trueShare,
+        warning,
+        validChampions,
+    };
+}
+
 export function getTeamDamageBreakdown(
     dataset: Dataset,
     team: Map<Role, string>,

@@ -7,7 +7,11 @@ import {
     DATASET_VERSION,
     Dataset,
 } from "@draftgap/core/src/models/dataset/Dataset";
-import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
+import type {
+    ItemBuildsDataset,
+    RoleBuildSnapshot,
+    RoleItemBuildData,
+} from "@draftgap/core/src/builds/types";
 import type { StaticGameData } from "@draftgap/core/src/cooldowns/types";
 import {
     DatasetName,
@@ -105,12 +109,72 @@ class ItemBuildsRef {
     constructor(readonly value: ItemBuildsDataset) {}
 }
 
+function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
+    if (!raw || typeof raw !== "object") return undefined;
+    const obj = raw as Partial<RoleBuildSnapshot>;
+    if (typeof obj.games !== "number" || obj.games <= 0) return undefined;
+    return {
+        games: obj.games,
+        starters: Array.isArray(obj.starters) ? obj.starters : [],
+        boots: Array.isArray(obj.boots) ? obj.boots : [],
+        coreBuilds: Array.isArray(obj.coreBuilds) ? obj.coreBuilds : [],
+        situational: Array.isArray(obj.situational) ? obj.situational : [],
+        runePages: Array.isArray(obj.runePages) ? obj.runePages : [],
+        summoners: Array.isArray(obj.summoners) ? obj.summoners : [],
+    };
+}
+
+function normalizeRoleBuildEntry(raw: unknown): RoleItemBuildData | undefined {
+    if (!raw || typeof raw !== "object") return undefined;
+    const obj = raw as Record<string, unknown>;
+
+    if ("currentPatch" in obj || "thirtyDays" in obj) {
+        const currentPatch = normalizeSnapshot(obj.currentPatch);
+        const thirtyDays = normalizeSnapshot(obj.thirtyDays);
+        if (!currentPatch && !thirtyDays) return undefined;
+        return {
+            ...(currentPatch ? { currentPatch } : {}),
+            ...(thirtyDays ? { thirtyDays } : {}),
+        };
+    }
+
+    // Backward-compatible adapter for legacy flat Stage 4 payloads
+    const legacySnap = normalizeSnapshot(obj);
+    if (!legacySnap) return undefined;
+    return obj.source === "30-days"
+        ? { thirtyDays: legacySnap }
+        : { currentPatch: legacySnap };
+}
+
+function normalizeItemBuildsDataset(data: ItemBuildsDataset): ItemBuildsDataset {
+    const normalizedBuilds: ItemBuildsDataset["builds"] = {};
+    for (const [champId, rawRoles] of Object.entries(data.builds ?? {})) {
+        if (!rawRoles || typeof rawRoles !== "object") continue;
+        const champOut: Partial<Record<string, RoleItemBuildData>> = {};
+        for (const [roleKey, rawEntry] of Object.entries(rawRoles)) {
+            const normalized = normalizeRoleBuildEntry(rawEntry);
+            if (normalized) {
+                champOut[roleKey] = normalized;
+            }
+        }
+        if (Object.keys(champOut).length > 0) {
+            normalizedBuilds[champId] = champOut;
+        }
+    }
+
+    return {
+        updatedAt: data.updatedAt,
+        ddragonVersion: data.ddragonVersion,
+        builds: normalizedBuilds,
+    };
+}
+
 // Module-level so the reference is stable and Solid Query memoizes the result.
 const selectDatasetRef = (dataset: Dataset) => new DatasetRef(dataset);
 const selectStaticGameDataRef = (data: StaticGameData) =>
     new StaticGameDataRef(data);
 const selectItemBuildsRef = (data: ItemBuildsDataset) =>
-    new ItemBuildsRef(data);
+    new ItemBuildsRef(normalizeItemBuildsDataset(data));
 
 function createDatasetQuery(name: DatasetName) {
     return createQuery(() => ({
@@ -126,7 +190,7 @@ function createDatasetQuery(name: DatasetName) {
 
 function createStaticGameDataQuery() {
     return createQuery(() => ({
-        queryKey: ["dataset", DATASET_VERSION, "static-game-data"],
+        queryKey: ["dataset", DATASET_VERSION, "static-game-data", "v2"],
         queryFn: () =>
             fetchAuxJsonWithFallback(
                 "static-game-data.json",
@@ -141,7 +205,7 @@ function createStaticGameDataQuery() {
 
 function createItemBuildsQuery() {
     return createQuery(() => ({
-        queryKey: ["dataset", DATASET_VERSION, "item-builds"],
+        queryKey: ["dataset", DATASET_VERSION, "item-builds", "v2"],
         queryFn: () =>
             fetchAuxJsonWithFallback(
                 "item-builds.json",

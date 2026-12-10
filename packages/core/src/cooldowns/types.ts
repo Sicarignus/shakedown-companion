@@ -1,4 +1,9 @@
-import type { StaticItemMeta } from "../builds/types";
+import type {
+    StaticItemMeta,
+    StaticRuneTree,
+    StaticStatShard,
+    StaticSummonerSpell,
+} from "../builds/types";
 import type { Role } from "../models/Role";
 
 export type SpellSlot = "Q" | "W" | "E" | "R";
@@ -37,6 +42,9 @@ export type StaticGameData = {
     items: Record<string, StaticItemHaste>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
     itemMeta?: Record<string, StaticItemMeta>;
+    runeTrees?: Record<string, StaticRuneTree>;
+    statShards?: Record<string, StaticStatShard>;
+    summonerSpells?: Record<string, StaticSummonerSpell>;
 };
 
 export type LiveGamePhase = "not_in_game" | "loading" | "in_game";

@@ -3,21 +3,33 @@ import type {
     CoreBuildEntry,
     ItemBuildsDataset,
     ItemStatEntry,
+    RoleBuildSnapshot,
     RoleItemBuildData,
+    RunePageEntry,
     StarterBuildEntry,
+    SummonerPairEntry,
 } from "@draftgap/core/src/builds/types";
 import { DATASET_VERSION } from "@draftgap/core/src/models/dataset/Dataset";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
-import type { RiotItem } from "./riot";
+import type { RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 import { getS3Client } from "./storage/client";
 import { bytesToHumanReadable } from "./utils";
 
-export const CURRENT_PATCH_MIN_ROLE_GAMES = 300;
+export const STABILIZE_MIN_PATCH_GAMES = 600;
+const MIN_PATCH_SNAPSHOT_GAMES = 15;
 const FALLBACK_MIN_ROLE_GAMES = 30;
 const MIN_CORE_ITEM_GOLD = 1500;
 const MIN_BOOTS_GOLD = 500;
+const MAX_CORE_BUILDS = 5;
+const MAX_RUNE_PAGES = 4;
+const MAX_SUMMONER_PAIRS = 3;
+
+const SHARD_ROW_OFFENSE = new Set([5008, 5005, 5007]);
+const SHARD_ROW_FLEX = new Set([5008, 5010, 5001]);
+const SHARD_ROW_DEFENSE = new Set([5011, 5013, 5001]);
+const DEFAULT_SHARDS: [number, number, number] = [5008, 5008, 5001];
 
 const KNOWN_SUPPORT_QUEST_ITEMS = new Set([
     "3865", // World Atlas
@@ -323,6 +335,34 @@ function hasLethalityTag(item: RiotItem | undefined) {
     return Boolean(item?.description && /\bLethality\b/i.test(item.description));
 }
 
+function isPureOffensiveApItem(item: RiotItem | undefined) {
+    const tags = item?.tags ?? [];
+    return (
+        tags.includes("SpellDamage") &&
+        !tags.includes("Health") &&
+        !tags.includes("Armor") &&
+        !tags.includes("SpellBlock") &&
+        !tags.includes("MagicResist")
+    );
+}
+
+function isPureDefenseOnlyItem(item: RiotItem | undefined) {
+    const tags = item?.tags ?? [];
+    const hasDefensive =
+        tags.includes("Health") ||
+        tags.includes("Armor") ||
+        tags.includes("SpellBlock") ||
+        tags.includes("MagicResist");
+    const hasOffensive =
+        tags.includes("SpellDamage") ||
+        tags.includes("Damage") ||
+        tags.includes("AttackSpeed") ||
+        tags.includes("CriticalStrike") ||
+        tags.includes("OnHit") ||
+        hasLethalityTag(item);
+    return hasDefensive && !hasOffensive;
+}
+
 function extractCoreBuilds(
     qwik: QwikLolalyticsData,
     slot1: readonly ItemStatEntry[],
@@ -406,16 +446,16 @@ function extractCoreBuilds(
             return source.slice(0, maxCount);
         };
 
-        const c1 = pickTopForSlot(slot1, 5);
-        const c2 = pickTopForSlot(slot2, 6);
-        const c3 = pickTopForSlot(slot3, 8);
+        const c1 = pickTopForSlot(slot1, 6);
+        const c2 = pickTopForSlot(slot2, 8);
+        const c3 = pickTopForSlot(slot3, 10);
 
         const s1Stats = weightedSlotWinrate(c1);
         const s2Stats = weightedSlotWinrate(c2);
         const s3Stats = weightedSlotWinrate(c3);
 
         const hasStrongPairEvidence = totalPairGames >= Math.max(40, totalGames * 0.08);
-        const minPairGamesRequired = Math.max(8, Math.round(totalGames * 0.005));
+        const minPairGamesRequired = Math.min(8, Math.max(3, Math.round(totalGames * 0.004)));
 
         const seenPaths = new Map<string, CandidateCorePath>();
 
@@ -433,10 +473,12 @@ function extractCoreBuilds(
                 }
 
                 const pairBasePr = pair
-                    ? Math.min(
-                          Math.max(a.pickrate, b.pickrate),
-                          Math.max(pair.games / totalGames, a.pickrate * b.pickrate),
-                      )
+                    ? hasStrongPairEvidence
+                        ? Math.min(Math.max(a.pickrate, b.pickrate), pair.games / totalGames)
+                        : Math.min(
+                              Math.max(a.pickrate, b.pickrate),
+                              Math.max(pair.games / totalGames, a.pickrate * b.pickrate),
+                          )
                     : a.pickrate * (b.pickrate / Math.max(0.1, s2Stats.totalPr));
 
                 const pairAvgWr =
@@ -447,6 +489,15 @@ function extractCoreBuilds(
                 const isPureLethalityPair =
                     hasLethalityTag(ddragonItems[a.itemId]) &&
                     hasLethalityTag(ddragonItems[b.itemId]);
+                const isPureApPair =
+                    isPureOffensiveApItem(ddragonItems[a.itemId]) &&
+                    isPureOffensiveApItem(ddragonItems[b.itemId]);
+
+                const eligibleThirds: Array<{
+                    c: ItemStatEntry;
+                    itemIds: [string, string, string];
+                    tripleEntry: { itemIds: [string, string, string]; games: number; wins: number } | undefined;
+                }> = [];
 
                 for (const c of c3) {
                     const itemIds: [string, string, string] = [
@@ -459,7 +510,7 @@ function extractCoreBuilds(
                     }
 
                     // Keep Lethality 1-2 paths from picking unrelated pure On-Hit AttackSpeed 3rd items
-                    // unless explicitly supported by a direct 3-item combination entry.
+                    // and pure offensive AP 1-2 paths from picking pure Tank 3rd items unless directly supported.
                     const tripleEntry = triples.get(itemIds.join("_"));
                     if (
                         isPureLethalityPair &&
@@ -469,10 +520,32 @@ function extractCoreBuilds(
                     ) {
                         continue;
                     }
+                    if (
+                        isPureApPair &&
+                        isPureDefenseOnlyItem(ddragonItems[c.itemId]) &&
+                        (!tripleEntry || tripleEntry.games < 20)
+                    ) {
+                        continue;
+                    }
+                    eligibleThirds.push({ c, itemIds, tripleEntry });
+                }
 
+                const compatibleS3Pr = eligibleThirds.reduce(
+                    (sum, entry) => sum + entry.c.pickrate,
+                    0,
+                );
+                const s3Denom = Math.max(
+                    0.04,
+                    isPureApPair || isPureLethalityPair
+                        ? compatibleS3Pr
+                        : Math.max(compatibleS3Pr, s3Stats.totalPr * 0.5),
+                );
+
+                for (const { c, itemIds, tripleEntry } of eligibleThirds) {
+                    const cConditionalShare = Math.min(0.65, c.pickrate / s3Denom);
                     const rawWeight = Math.min(
                         pairBasePr,
-                        pairBasePr * (c.pickrate / Math.max(0.1, s3Stats.totalPr)),
+                        pairBasePr * cConditionalShare,
                     );
 
                     let estGames = Math.round(
@@ -533,6 +606,12 @@ function extractCoreBuilds(
         totalGames >= 1000
             ? 50
             : Math.min(50, Math.max(15, Math.round(totalGames * 0.05)));
+    const minAltGames = Math.min(20, Math.max(8, Math.round(totalGames * 0.015)));
+    const slot1PrByFamily = new Map<string, number>();
+    for (const s of slot1) {
+        const fam = normalizeFamilyId(s.itemId);
+        slot1PrByFamily.set(fam, (slot1PrByFamily.get(fam) ?? 0) + s.pickrate);
+    }
 
     const sortedByPick = [...candidates].sort(
         (a, b) => b.rawWeight - a.rawWeight || b.games - a.games,
@@ -540,25 +619,31 @@ function extractCoreBuilds(
     const mostPopular = sortedByPick[0]!;
     const mostPopularWr = round4(mostPopular.winrate);
 
-    const qualified = candidates.filter((c) => {
+    const isRelevantBuild = (c: CandidateCorePath, forNewFirstItem: boolean) => {
+        if (c.games < minAltGames) return false;
         const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
-        return relPr >= 0.05 && c.games >= minSampleFloor;
-    });
+        if (relPr >= 0.02 || c.rawWeight >= 0.02) return true;
+        if (forNewFirstItem) {
+            const firstItemPr = slot1PrByFamily.get(normalizeFamilyId(c.itemIds[0])) ?? 0;
+            return firstItemPr >= 0.04 && relPr >= 0.008;
+        }
+        return false;
+    };
 
-    const highestWr = [...qualified]
-        .filter(
-            (c) =>
+    const highestWr = candidates
+        .filter((c) => {
+            const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
+            return (
+                relPr >= 0.05 &&
+                c.games >= minSampleFloor &&
                 c.canonicalKey !== mostPopular.canonicalKey &&
-                round4(c.winrate) > mostPopularWr,
-        )
+                round4(c.winrate) > mostPopularWr
+            );
+        })
         .sort((a, b) => b.winrate - a.winrate || b.rawWeight - a.rawWeight)[0];
 
-    const altQualifying = sortedByPick.filter((c) => {
-        if (c.canonicalKey === mostPopular.canonicalKey) return false;
-        if (highestWr && c.canonicalKey === highestWr.canonicalKey) return false;
-        const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
-        return relPr >= 0.04 || (c.games >= minSampleFloor && relPr >= 0.025);
-    });
+    const usedKeys = new Set<string>([mostPopular.canonicalKey]);
+    const usedFirstItems = new Set<string>([normalizeFamilyId(mostPopular.itemIds[0])]);
 
     const result: CoreBuildEntry[] = [
         {
@@ -571,6 +656,8 @@ function extractCoreBuilds(
     ];
 
     if (highestWr) {
+        usedKeys.add(highestWr.canonicalKey);
+        usedFirstItems.add(normalizeFamilyId(highestWr.itemIds[0]));
         result.push({
             label: "HIGHEST_WR",
             itemIds: highestWr.itemIds,
@@ -580,14 +667,47 @@ function extractCoreBuilds(
         });
     }
 
-    for (const alt of altQualifying) {
-        if (result.length >= 3) break;
+    // Forced 1st-item archetype diversity pass so genuine alternative styles
+    // (e.g. AP Malphite, Blackfire Ahri) aren't crowded out by #1 variants.
+    for (const candidate of sortedByPick) {
+        if (result.length >= MAX_CORE_BUILDS) break;
+        if (usedKeys.has(candidate.canonicalKey)) continue;
+        const firstFam = normalizeFamilyId(candidate.itemIds[0]);
+        if (usedFirstItems.has(firstFam)) continue;
+        if (!isRelevantBuild(candidate, true)) continue;
+
+        usedKeys.add(candidate.canonicalKey);
+        usedFirstItems.add(firstFam);
         result.push({
-            label: "ALT_POPULAR",
-            itemIds: alt.itemIds,
-            games: Math.max(1, alt.games),
-            pickrate: round4(alt.rawWeight),
-            winrate: round4(alt.winrate),
+            label: "ALT_STYLE",
+            itemIds: candidate.itemIds,
+            games: Math.max(1, candidate.games),
+            pickrate: round4(candidate.rawWeight),
+            winrate: round4(candidate.winrate),
+        });
+    }
+
+    // Fill remaining slots up to 5 with next strongest distinct builds.
+    for (const candidate of sortedByPick) {
+        if (result.length >= MAX_CORE_BUILDS) break;
+        if (usedKeys.has(candidate.canonicalKey)) continue;
+        const relPr = totalWeight > 0 ? candidate.rawWeight / totalWeight : 0;
+        const isDistinctFromPrimary =
+            normalizeFamilyId(candidate.itemIds[0]) !==
+            normalizeFamilyId(mostPopular.itemIds[0]);
+        const clearsVariantFloor = isDistinctFromPrimary
+            ? isRelevantBuild(candidate, true)
+            : candidate.games >= minAltGames &&
+              (relPr >= 0.035 || candidate.rawWeight >= 0.03);
+        if (!clearsVariantFloor) continue;
+
+        usedKeys.add(candidate.canonicalKey);
+        result.push({
+            label: isDistinctFromPrimary ? "ALT_STYLE" : "ALT_POPULAR",
+            itemIds: candidate.itemIds,
+            games: Math.max(1, candidate.games),
+            pickrate: round4(candidate.rawWeight),
+            winrate: round4(candidate.winrate),
         });
     }
 
@@ -684,11 +804,524 @@ function extractSituationalItems(
     return selected;
 }
 
-export function extractRoleItemBuild(
+type RuneTreeIndex = {
+    keystoneById: Map<number, { treeId: number }>;
+    minorById: Map<number, { treeId: number; slotIndex: number }>;
+    treesById: Map<number, RiotRunePath>;
+};
+
+function buildRuneTreeIndex(runes: readonly RiotRunePath[]): RuneTreeIndex {
+    const keystoneById = new Map<number, { treeId: number }>();
+    const minorById = new Map<number, { treeId: number; slotIndex: number }>();
+    const treesById = new Map<number, RiotRunePath>();
+
+    for (const tree of runes) {
+        treesById.set(tree.id, tree);
+        for (const ks of tree.slots[0]?.runes ?? []) {
+            keystoneById.set(ks.id, { treeId: tree.id });
+        }
+        for (let slotIndex = 1; slotIndex < tree.slots.length; slotIndex++) {
+            for (const rune of tree.slots[slotIndex]?.runes ?? []) {
+                minorById.set(rune.id, { treeId: tree.id, slotIndex });
+            }
+        }
+    }
+
+    return { keystoneById, minorById, treesById };
+}
+
+function pickTopShardForKeys(
+    stats: Record<string, Array<number[]>>,
+    keys: readonly string[],
+    fallback: number,
+) {
+    let bestId = fallback;
+    let bestGames = -1;
+    for (const rawKey of keys) {
+        const entry = stats[rawKey]?.[0];
+        if (!entry) continue;
+        const games = Math.max(0, Number(entry[2] ?? 0));
+        if (games > bestGames) {
+            bestGames = games;
+            bestId = Number(rawKey.replace(/f$/i, ""));
+        }
+    }
+    return bestId;
+}
+
+function extractTopStatShards(
+    stats: Record<string, Array<number[]>> | undefined,
+): [number, number, number] {
+    if (!stats) return [...DEFAULT_SHARDS];
+    return [
+        pickTopShardForKeys(stats, ["5008", "5005", "5007"], DEFAULT_SHARDS[0]),
+        pickTopShardForKeys(stats, ["5008f", "5010f", "5001f"], DEFAULT_SHARDS[1]),
+        pickTopShardForKeys(stats, ["5011", "5013", "5001"], DEFAULT_SHARDS[2]),
+    ];
+}
+
+function validateShards(
+    rawShards: readonly number[] | undefined,
+    fallback: readonly [number, number, number],
+) {
+    if (!rawShards || rawShards.length !== 3) return [...fallback];
+    const [s0, s1, s2] = rawShards.map((id) => Number(id));
+    if (
+        !SHARD_ROW_OFFENSE.has(s0!) ||
+        !SHARD_ROW_FLEX.has(s1!) ||
+        !SHARD_ROW_DEFENSE.has(s2!)
+    ) {
+        return [...fallback];
+    }
+    return [s0!, s1!, s2!];
+}
+
+type ValidatedSummaryRunePage = {
+    primaryStyleId: number;
+    subStyleId: number;
+    primaryPerks: number[];
+    secondaryPerks: number[];
+    statShards: number[];
+    games: number;
+    winrate: number;
+};
+
+function parseSummaryRunePage(
+    raw: QwikLolalyticsData["summary"]["pick"]["runes"] | undefined,
+    index: RuneTreeIndex,
+    fallbackShards: readonly [number, number, number],
+): ValidatedSummaryRunePage | undefined {
+    const pri = raw?.set?.pri;
+    const sec = raw?.set?.sec;
+    if (!pri || pri.length !== 4 || !sec || sec.length !== 2) return undefined;
+
+    const keystoneId = Number(pri[0]);
+    const ksInfo = index.keystoneById.get(keystoneId);
+    if (!ksInfo) return undefined;
+
+    for (let i = 1; i <= 3; i++) {
+        const info = index.minorById.get(Number(pri[i]));
+        if (!info || info.treeId !== ksInfo.treeId || info.slotIndex !== i) {
+            return undefined;
+        }
+    }
+
+    const secInfoA = index.minorById.get(Number(sec[0]));
+    const secInfoB = index.minorById.get(Number(sec[1]));
+    if (
+        !secInfoA ||
+        !secInfoB ||
+        secInfoA.treeId !== secInfoB.treeId ||
+        secInfoA.treeId === ksInfo.treeId ||
+        secInfoA.slotIndex === secInfoB.slotIndex
+    ) {
+        return undefined;
+    }
+
+    const games = Math.max(0, Math.round(Number(raw?.n ?? 0)));
+    const wrPct = Number(raw?.wr ?? 50);
+    if (games <= 0 || !Number.isFinite(wrPct)) return undefined;
+
+    return {
+        primaryStyleId: ksInfo.treeId,
+        subStyleId: secInfoA.treeId,
+        primaryPerks: pri.map((id) => Number(id)),
+        secondaryPerks: sec.map((id) => Number(id)),
+        statShards: validateShards(raw?.set?.mod, fallbackShards),
+        games,
+        winrate: clamp01(wrPct / 100),
+    };
+}
+
+export function extractRunePages(
+    qwik: QwikLolalyticsData,
+    runes: readonly RiotRunePath[] = [],
+    totalGames: number,
+): RunePageEntry[] {
+    if (runes.length === 0 || totalGames <= 0) return [];
+
+    const index = buildRuneTreeIndex(runes);
+    const stats = qwik.runes?.stats ?? {};
+    const defaultShards = extractTopStatShards(stats);
+    const minRuneGames = Math.min(20, Math.max(5, Math.round(totalGames * 0.015)));
+
+    type SecondaryTreeCandidate = {
+        treeId: number;
+        secondaryPerks: [number, number];
+        games: number;
+        winrate: number;
+    };
+
+    const secondaryTrees = new Map<number, SecondaryTreeCandidate>();
+    for (const tree of runes) {
+        const bestPerSlot: Array<{ id: number; games: number; wrPct: number; slotIndex: number }> = [];
+        let totalSecondarySlotGames = 0;
+
+        for (let slotIndex = 1; slotIndex <= 3; slotIndex++) {
+            let slotSum = 0;
+            let best: { id: number; games: number; wrPct: number; slotIndex: number } | undefined;
+
+            for (const rune of tree.slots[slotIndex]?.runes ?? []) {
+                const secEntry = stats[String(rune.id)]?.[1];
+                if (!secEntry) continue;
+                const games = Math.max(0, Math.round(Number(secEntry[2] ?? 0)));
+                const wrPct = Number(secEntry[1] ?? 50);
+                slotSum += games;
+                if (games > 0 && (!best || games > best.games)) {
+                    best = { id: rune.id, games, wrPct, slotIndex };
+                }
+            }
+
+            totalSecondarySlotGames += slotSum;
+            if (best) bestPerSlot.push(best);
+        }
+
+        if (bestPerSlot.length < 2) continue;
+        bestPerSlot.sort((a, b) => b.games - a.games);
+        const topA = bestPerSlot[0]!;
+        const topB = bestPerSlot[1]!;
+        // Secondary trees require 2 runes from different slots, so half the sum of secondary slot counts equals tree picks.
+        const estimatedTreeGames = Math.max(
+            topA.games,
+            Math.round(totalSecondarySlotGames / 2),
+        );
+        if (estimatedTreeGames < minRuneGames) continue;
+
+        const totalTopGames = topA.games + topB.games;
+        const avgWrPct =
+            totalTopGames > 0
+                ? (topA.wrPct * topA.games + topB.wrPct * topB.games) / totalTopGames
+                : 50;
+
+        secondaryTrees.set(tree.id, {
+            treeId: tree.id,
+            secondaryPerks: [topA.id, topB.id],
+            games: estimatedTreeGames,
+            winrate: clamp01(avgWrPct / 100),
+        });
+    }
+
+    type PrimaryKeystoneCandidate = {
+        keystoneId: number;
+        treeId: number;
+        primaryPerks: [number, number, number, number];
+        games: number;
+        winrate: number;
+    };
+
+    const keystones: PrimaryKeystoneCandidate[] = [];
+    for (const [keystoneId, ksInfo] of index.keystoneById.entries()) {
+        const entry = stats[String(keystoneId)]?.[0];
+        if (!entry) continue;
+        const prPct = Number(entry[0] ?? 0);
+        const wrPct = Number(entry[1] ?? 50);
+        const games = Math.max(0, Math.round(Number(entry[2] ?? 0)));
+        if (games < minRuneGames || (games / totalGames < 0.02 && prPct < 2)) {
+            continue;
+        }
+
+        const tree = index.treesById.get(ksInfo.treeId);
+        if (!tree) continue;
+
+        const minorIds: number[] = [];
+        for (let slotIndex = 1; slotIndex <= 3; slotIndex++) {
+            const slotRunes = tree.slots[slotIndex]?.runes ?? [];
+            let bestRuneId = slotRunes[0]?.id;
+            let bestSlotGames = -1;
+            for (const rune of slotRunes) {
+                const priEntry = stats[String(rune.id)]?.[0];
+                const slotGames = Math.max(0, Math.round(Number(priEntry?.[2] ?? 0)));
+                if (slotGames > bestSlotGames) {
+                    bestSlotGames = slotGames;
+                    bestRuneId = rune.id;
+                }
+            }
+            if (bestRuneId === undefined) break;
+            minorIds.push(bestRuneId);
+        }
+
+        if (minorIds.length !== 3) continue;
+        keystones.push({
+            keystoneId,
+            treeId: ksInfo.treeId,
+            primaryPerks: [keystoneId, minorIds[0]!, minorIds[1]!, minorIds[2]!],
+            games,
+            winrate: clamp01(wrPct / 100),
+        });
+    }
+
+    keystones.sort((a, b) => b.games - a.games);
+
+    const remainingPrimary = new Map<number, number>(
+        keystones.map((k) => [k.keystoneId, k.games]),
+    );
+    const remainingSecondary = new Map<number, number>(
+        Array.from(secondaryTrees.values()).map((s) => [s.treeId, s.games]),
+    );
+
+    const pages: RunePageEntry[] = [];
+    const seenKeys = new Set<string>();
+
+    const summaryPick = parseSummaryRunePage(
+        qwik.summary?.pick?.runes,
+        index,
+        defaultShards,
+    );
+    const summaryWin = parseSummaryRunePage(
+        qwik.summary?.win?.runes,
+        index,
+        defaultShards,
+    );
+
+    const consumeAllocation = (
+        keystoneId: number,
+        subStyleId: number,
+        allocatedGames: number,
+    ) => {
+        const remP = remainingPrimary.get(keystoneId);
+        if (remP !== undefined) {
+            remainingPrimary.set(keystoneId, Math.max(0, remP - allocatedGames));
+        }
+        const remS = remainingSecondary.get(subStyleId);
+        if (remS !== undefined) {
+            remainingSecondary.set(subStyleId, Math.max(0, remS - allocatedGames));
+        }
+    };
+
+    if (summaryPick) {
+        const keystoneId = summaryPick.primaryPerks[0]!;
+        const secCandidate = secondaryTrees.get(summaryPick.subStyleId);
+        const estimatedPageGames =
+            secCandidate && secCandidate.games > 0
+                ? Math.min(summaryPick.games, secCandidate.games)
+                : summaryPick.games;
+        const pageGames = Math.max(1, estimatedPageGames);
+        const key = `${keystoneId}_${summaryPick.subStyleId}`;
+        seenKeys.add(key);
+        consumeAllocation(keystoneId, summaryPick.subStyleId, pageGames);
+        pages.push({
+            primaryStyleId: summaryPick.primaryStyleId,
+            subStyleId: summaryPick.subStyleId,
+            primaryPerks: summaryPick.primaryPerks,
+            secondaryPerks: summaryPick.secondaryPerks,
+            statShards: summaryPick.statShards,
+            games: pageGames,
+            pickrate: round4(clamp01(pageGames / totalGames)),
+            winrate: round4(summaryPick.winrate),
+        });
+    }
+
+    if (summaryWin) {
+        const winKeystoneId = summaryWin.primaryPerks[0]!;
+        const winKey = `${winKeystoneId}_${summaryWin.subStyleId}`;
+        const ksCandidate = keystones.find((k) => k.keystoneId === winKeystoneId);
+        const secCandidate = secondaryTrees.get(summaryWin.subStyleId);
+        const sameKeystoneAsPick =
+            summaryPick !== undefined &&
+            winKeystoneId === summaryPick.primaryPerks[0];
+
+        if (
+            !seenKeys.has(winKey) &&
+            (keystones.length === 0 || ksCandidate !== undefined)
+        ) {
+            const remP = remainingPrimary.get(winKeystoneId) ?? summaryWin.games;
+            const remS = remainingSecondary.get(summaryWin.subStyleId) ?? summaryWin.games;
+            const estGames = sameKeystoneAsPick
+                ? Math.min(remP, remS)
+                : Math.min(summaryWin.games, secCandidate?.games ?? summaryWin.games);
+            const minWinPageGames = Math.max(minRuneGames, Math.round(totalGames * 0.02));
+
+            if (estGames >= minWinPageGames) {
+                const pageWr =
+                    sameKeystoneAsPick && secCandidate
+                        ? secCandidate.winrate
+                        : summaryWin.winrate;
+                seenKeys.add(winKey);
+                consumeAllocation(winKeystoneId, summaryWin.subStyleId, estGames);
+                pages.push({
+                    primaryStyleId: summaryWin.primaryStyleId,
+                    subStyleId: summaryWin.subStyleId,
+                    primaryPerks: summaryWin.primaryPerks,
+                    secondaryPerks: summaryWin.secondaryPerks,
+                    statShards: summaryWin.statShards,
+                    games: estGames,
+                    pickrate: round4(clamp01(estGames / totalGames)),
+                    winrate: round4(pageWr),
+                });
+            }
+        }
+    }
+
+    const sortedSecondaryTrees = Array.from(secondaryTrees.values()).sort(
+        (a, b) => b.games - a.games,
+    );
+
+    // Pair remaining keystones with their strongest remaining compatible secondary tree
+    for (const ks of keystones) {
+        if (pages.length >= MAX_RUNE_PAGES) break;
+        const remP = remainingPrimary.get(ks.keystoneId) ?? 0;
+        if (remP < minRuneGames || remP / totalGames < 0.02) continue;
+
+        const matchingSub = sortedSecondaryTrees
+            .filter((s) => s.treeId !== ks.treeId && !seenKeys.has(`${ks.keystoneId}_${s.treeId}`))
+            .sort(
+                (a, b) =>
+                    (remainingSecondary.get(b.treeId) ?? 0) -
+                    (remainingSecondary.get(a.treeId) ?? 0),
+            )[0];
+        if (!matchingSub) continue;
+
+        const remS = remainingSecondary.get(matchingSub.treeId) ?? matchingSub.games;
+        const estGames =
+            remS >= minRuneGames ? Math.min(remP, remS) : remP;
+        if (estGames < minRuneGames) continue;
+
+        const key = `${ks.keystoneId}_${matchingSub.treeId}`;
+        seenKeys.add(key);
+        consumeAllocation(ks.keystoneId, matchingSub.treeId, estGames);
+        pages.push({
+            primaryStyleId: ks.treeId,
+            subStyleId: matchingSub.treeId,
+            primaryPerks: ks.primaryPerks,
+            secondaryPerks: matchingSub.secondaryPerks,
+            statShards:
+                summaryPick && ks.keystoneId === summaryPick.primaryPerks[0]
+                    ? summaryPick.statShards
+                    : [...defaultShards],
+            games: estGames,
+            pickrate: round4(clamp01(estGames / totalGames)),
+            winrate: round4(ks.winrate),
+        });
+    }
+
+    // Add notable alternate secondary tree for top keystones when remaining share is meaningful (>= 3%)
+    const minAltSecGames = Math.max(minRuneGames, Math.round(totalGames * 0.03));
+    for (const ks of keystones) {
+        if (pages.length >= MAX_RUNE_PAGES) break;
+        const remP = remainingPrimary.get(ks.keystoneId) ?? 0;
+        if (remP < minAltSecGames) continue;
+
+        for (const sub of sortedSecondaryTrees) {
+            if (pages.length >= MAX_RUNE_PAGES) break;
+            if (sub.treeId === ks.treeId) continue;
+            const key = `${ks.keystoneId}_${sub.treeId}`;
+            if (seenKeys.has(key)) continue;
+
+            const remS = remainingSecondary.get(sub.treeId) ?? 0;
+            const estGames = Math.min(remP, remS);
+            if (estGames < minAltSecGames) continue;
+
+            seenKeys.add(key);
+            consumeAllocation(ks.keystoneId, sub.treeId, estGames);
+            pages.push({
+                primaryStyleId: ks.treeId,
+                subStyleId: sub.treeId,
+                primaryPerks: ks.primaryPerks,
+                secondaryPerks: sub.secondaryPerks,
+                statShards:
+                    summaryPick && ks.keystoneId === summaryPick.primaryPerks[0]
+                        ? summaryPick.statShards
+                        : [...defaultShards],
+                games: estGames,
+                pickrate: round4(clamp01(estGames / totalGames)),
+                winrate: round4((ks.winrate + sub.winrate) / 2),
+            });
+        }
+    }
+
+    pages.sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+    return pages.slice(0, MAX_RUNE_PAGES);
+}
+
+export function extractSummonerPairs(
+    qwik: QwikLolalyticsData,
+    summonerSpells: Record<string, RiotSummonerSpell> = {},
+    totalGames: number,
+): SummonerPairEntry[] {
+    if (totalGames <= 0) return [];
+
+    const validSpellKeys = new Set<string>();
+    for (const spell of Object.values(summonerSpells)) {
+        if (spell.modes && !spell.modes.includes("CLASSIC")) continue;
+        validSpellKeys.add(String(spell.key));
+    }
+    const validateKey = (id: string) =>
+        validSpellKeys.size === 0 || validSpellKeys.has(id);
+
+    const parsed: SummonerPairEntry[] = [];
+    const seen = new Set<string>();
+    const minPairGames = Math.min(20, Math.max(5, Math.round(totalGames * 0.015)));
+
+    for (const row of qwik.spells ?? []) {
+        const parts = String(row[0] ?? "")
+            .split("_")
+            .map((p) => p.trim())
+            .filter((p) => /^\d+$/.test(p) && validateKey(p));
+        if (parts.length !== 2) continue;
+
+        const canonicalKey = [...parts].sort().join("_");
+        if (seen.has(canonicalKey)) continue;
+
+        const wrPct = Number(row[1] ?? 50);
+        const prPct = Number(row[2] ?? 0);
+        const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
+        if (games <= 0 || !Number.isFinite(prPct)) continue;
+
+        seen.add(canonicalKey);
+        // Place Flash ("4") first when paired so UI renders Flash + Secondary consistently
+        const orderedPair: [string, string] =
+            parts[1] === "4" && parts[0] !== "4"
+                ? [parts[1], parts[0]!]
+                : [parts[0]!, parts[1]!];
+
+        parsed.push({
+            spellIds: orderedPair,
+            games,
+            pickrate: round4(clamp01(prPct / 100)),
+            winrate: round4(clamp01(wrPct / 100)),
+        });
+    }
+
+    if (parsed.length === 0 && qwik.summary?.pick?.sums?.ids?.length === 2) {
+        const ids = qwik.summary.pick.sums.ids.map((id) => String(id));
+        if (ids.every(validateKey)) {
+            const orderedPair: [string, string] =
+                ids[1] === "4" && ids[0] !== "4"
+                    ? [ids[1], ids[0]!]
+                    : [ids[0]!, ids[1]!];
+            const games = Math.max(1, Math.round(qwik.summary.pick.sums.n));
+            parsed.push({
+                spellIds: orderedPair,
+                games,
+                pickrate: round4(clamp01(games / totalGames)),
+                winrate: round4(clamp01((qwik.summary.pick.sums.wr ?? 50) / 100)),
+            });
+        }
+    }
+
+    parsed.sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+
+    const selected: SummonerPairEntry[] = [];
+    for (const entry of parsed) {
+        if (selected.length === 0) {
+            selected.push(entry);
+            continue;
+        }
+        if (selected.length >= MAX_SUMMONER_PAIRS) break;
+        if (entry.pickrate >= 0.02 && entry.games >= minPairGames) {
+            selected.push(entry);
+        }
+    }
+
+    return selected;
+}
+
+export function extractRoleBuildSnapshot(
     qwik: QwikLolalyticsData,
     ddragonItems: Record<string, RiotItem>,
-    source: "current-patch" | "30-days",
-) {
+    runes: readonly RiotRunePath[] = [],
+    summonerSpells: Record<string, RiotSummonerSpell> = {},
+): RoleBuildSnapshot | undefined {
     const totalGames = Math.max(0, Math.round(Number(qwik.header?.n ?? 0)));
     if (totalGames <= 0) return undefined;
 
@@ -742,30 +1375,34 @@ export function extractRoleItemBuild(
         extraSupportIds,
         totalGames,
     );
+    const runePages = extractRunePages(qwik, runes, totalGames);
+    const summoners = extractSummonerPairs(qwik, summonerSpells, totalGames);
 
     return {
         games: totalGames,
-        source,
         starters,
         boots,
         coreBuilds,
         situational,
+        runePages,
+        summoners,
     };
 }
 
 export function mergeRoleItemBuilds(
-    currentBuilds: Record<string, Partial<Record<string, RoleItemBuildData>>>,
-    thirtyDayBuilds: Record<string, Partial<Record<string, RoleItemBuildData>>>,
+    currentSnapshots: Record<string, Partial<Record<string, RoleBuildSnapshot>>>,
+    thirtyDaySnapshots: Record<string, Partial<Record<string, RoleBuildSnapshot>>>,
+    minPatchGames = STABILIZE_MIN_PATCH_GAMES,
 ): ItemBuildsDataset["builds"] {
     const merged: ItemBuildsDataset["builds"] = {};
     const allChampionIds = new Set([
-        ...Object.keys(thirtyDayBuilds),
-        ...Object.keys(currentBuilds),
+        ...Object.keys(thirtyDaySnapshots),
+        ...Object.keys(currentSnapshots),
     ]);
 
     for (const champId of allChampionIds) {
-        const currentRoles = currentBuilds[champId];
-        const thirtyRoles = thirtyDayBuilds[champId];
+        const currentRoles = currentSnapshots[champId];
+        const thirtyRoles = thirtyDaySnapshots[champId];
         const allRoles = new Set([
             ...Object.keys(thirtyRoles ?? {}),
             ...Object.keys(currentRoles ?? {}),
@@ -777,24 +1414,34 @@ export function mergeRoleItemBuilds(
             const current = currentRoles?.[roleKey];
             const thirty = thirtyRoles?.[roleKey];
 
-            if (
-                current &&
-                current.games >= CURRENT_PATCH_MIN_ROLE_GAMES &&
-                current.coreBuilds.length > 0
-            ) {
-                champMerged[roleKey] = current;
-            } else if (
-                thirty &&
+            const hasUsableCurrent =
+                current !== undefined &&
+                current.games >= MIN_PATCH_SNAPSHOT_GAMES &&
+                current.coreBuilds.length > 0;
+
+            const currentIsStrong =
+                current !== undefined &&
+                current.games >= minPatchGames &&
+                current.coreBuilds.length > 0 &&
+                current.runePages.length > 0;
+
+            const hasUsableThirty =
+                thirty !== undefined &&
                 thirty.games >= FALLBACK_MIN_ROLE_GAMES &&
-                thirty.coreBuilds.length > 0
-            ) {
-                champMerged[roleKey] = thirty;
-            } else if (
-                current &&
-                current.games >= FALLBACK_MIN_ROLE_GAMES &&
-                current.coreBuilds.length > 0
-            ) {
-                champMerged[roleKey] = current;
+                thirty.coreBuilds.length > 0;
+
+            if (!hasUsableCurrent && !hasUsableThirty) continue;
+
+            const roleEntry: RoleItemBuildData = {};
+            if (hasUsableCurrent) {
+                roleEntry.currentPatch = current;
+            }
+            if (!currentIsStrong && hasUsableThirty) {
+                roleEntry.thirtyDays = thirty;
+            }
+
+            if (roleEntry.currentPatch || roleEntry.thirtyDays) {
+                champMerged[roleKey] = roleEntry;
             }
         }
 
@@ -808,19 +1455,19 @@ export function mergeRoleItemBuilds(
 
 export function buildItemBuildsDataset({
     ddragonVersion,
-    currentBuilds,
-    thirtyDayBuilds,
+    currentSnapshots,
+    thirtyDaySnapshots,
     updatedAt = new Date().toISOString(),
 }: {
     ddragonVersion: string;
-    currentBuilds: Record<string, Partial<Record<string, RoleItemBuildData>>>;
-    thirtyDayBuilds: Record<string, Partial<Record<string, RoleItemBuildData>>>;
+    currentSnapshots: Record<string, Partial<Record<string, RoleBuildSnapshot>>>;
+    thirtyDaySnapshots: Record<string, Partial<Record<string, RoleBuildSnapshot>>>;
     updatedAt?: string;
 }): ItemBuildsDataset {
     return {
         updatedAt,
         ddragonVersion,
-        builds: mergeRoleItemBuilds(currentBuilds, thirtyDayBuilds),
+        builds: mergeRoleItemBuilds(currentSnapshots, thirtyDaySnapshots),
     };
 }
 

@@ -12,7 +12,11 @@ export type StarterBuildEntry = {
     winrate: number;
 };
 
-export type CoreBuildLabel = "MOST_POPULAR" | "HIGHEST_WR" | "ALT_POPULAR";
+export type CoreBuildLabel =
+    | "MOST_POPULAR"
+    | "HIGHEST_WR"
+    | "ALT_STYLE"
+    | "ALT_POPULAR";
 
 export type CoreBuildEntry = {
     label: CoreBuildLabel;
@@ -22,13 +26,70 @@ export type CoreBuildEntry = {
     winrate: number;
 };
 
-export type RoleItemBuildData = {
+export type RunePageEntry = {
+    primaryStyleId: number;
+    subStyleId: number;
+    primaryPerks: number[];
+    secondaryPerks: number[];
+    statShards: number[];
     games: number;
-    source: "current-patch" | "30-days";
+    pickrate: number;
+    winrate: number;
+};
+
+export type SummonerPairEntry = {
+    spellIds: [string, string];
+    games: number;
+    pickrate: number;
+    winrate: number;
+};
+
+export type RoleBuildSnapshot = {
+    games: number;
     starters: StarterBuildEntry[];
     boots: ItemStatEntry[];
     coreBuilds: CoreBuildEntry[];
     situational: ItemStatEntry[];
+    runePages: RunePageEntry[];
+    summoners: SummonerPairEntry[];
+};
+
+export type RoleItemBuildData = {
+    currentPatch?: RoleBuildSnapshot;
+    thirtyDays?: RoleBuildSnapshot;
+};
+
+export type ResolvedRoleBuild = {
+    snapshot: RoleBuildSnapshot;
+    role: string;
+    used30DayData: boolean;
+    source: "current-patch" | "30-days";
+};
+
+export type StaticRuneSlotEntry = {
+    id: number;
+    name: string;
+    icon: string;
+};
+
+export type StaticRuneTree = {
+    id: number;
+    name: string;
+    icon: string;
+    slots: StaticRuneSlotEntry[][];
+};
+
+export type StaticStatShard = {
+    id: number;
+    name: string;
+    icon: string;
+};
+
+export type StaticSummonerSpell = {
+    key: string;
+    id: string;
+    name: string;
+    icon: string;
 };
 
 export type ItemBuildsDataset = {

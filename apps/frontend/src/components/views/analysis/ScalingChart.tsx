@@ -13,6 +13,7 @@ import { Chart } from "../../common/Chart";
 
 type Props = {
     curve: SmoothedScalingCurve;
+    compact?: boolean;
 };
 
 export function ScalingChart(props: Props) {
@@ -70,9 +71,9 @@ export function ScalingChart(props: Props) {
                                         100,
                                 ),
                                 borderColor: "#3b82f6",
-                                borderWidth: 3,
-                                pointRadius: 4.5,
-                                pointHoverRadius: 6.5,
+                                borderWidth: props.compact ? 2.5 : 3,
+                                pointRadius: props.compact ? 3 : 4.5,
+                                pointHoverRadius: props.compact ? 5 : 6.5,
                                 pointBackgroundColor: props.curve.points.map(
                                     (p) =>
                                         p.anchoredWinratePct >= 50
@@ -189,7 +190,7 @@ export function ScalingChart(props: Props) {
                                     color: "#a1a1aa",
                                     font: {
                                         family: "OpenSans, sans-serif",
-                                        size: 11,
+                                        size: props.compact ? 10 : 11,
                                     },
                                 },
                                 grid: {
@@ -203,7 +204,7 @@ export function ScalingChart(props: Props) {
                                     color: "#a1a1aa",
                                     font: {
                                         family: "OpenSans, sans-serif",
-                                        size: 11,
+                                        size: props.compact ? 10 : 11,
                                     },
                                     callback(value) {
                                         const num = Number(value);

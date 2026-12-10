@@ -26,6 +26,7 @@ type Props = {
     analysis: DraftResult | undefined;
     loadedEntry: DraftHistoryEntry | undefined;
     damageAlert?: DamageProfileAlert;
+    blend30DaysActive?: boolean;
     pngBusy: boolean;
     onUpdateLoaded: () => void;
     onSaveDraft: () => void;
@@ -96,10 +97,27 @@ export function VerdictBanner(props: Props) {
         <section class="rounded-xl border border-neutral-700/80 bg-primary p-4 md:p-5 flex flex-col gap-4">
             {/* Top Utility Bar */}
             <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
-                <div class="flex items-center gap-2.5">
+                <div class="flex items-center gap-2.5 flex-wrap">
                     <h2 class="text-xl uppercase tracking-wider text-neutral-100 leading-none">
                         Draft Verdict
                     </h2>
+                    <Show when={props.blend30DaysActive}>
+                        <span
+                            class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/45 text-[11px] font-body font-semibold text-amber-200 uppercase cursor-default"
+                            // @ts-ignore
+                            use:tooltip={{
+                                content: (
+                                    <>
+                                        30D Stabilize is ON: draft winrates
+                                        blend 30-day data to damp small
+                                        current-patch samples.
+                                    </>
+                                ),
+                            }}
+                        >
+                            30D Blend
+                        </span>
+                    </Show>
                     <Show when={props.loadedEntry}>
                         <span class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-400/40 text-[11px] font-body text-blue-200 uppercase">
                             Editing Saved Draft

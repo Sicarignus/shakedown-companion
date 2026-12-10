@@ -118,8 +118,13 @@ export async function getItems(version: string) {
 }
 
 export type RiotSummonerSpell = {
+    id?: string;
     name: string;
     key: string;
+    modes?: string[];
+    image?: {
+        full: string;
+    };
 };
 
 export async function getSummonerSpells(version: string) {

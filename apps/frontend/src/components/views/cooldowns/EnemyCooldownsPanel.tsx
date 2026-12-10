@@ -141,7 +141,7 @@ function CompactSpellCell(props: {
         <div
             data-tooltip-delay="120"
             class={cn(
-                "group rounded-md bg-neutral-900/95 border px-2.5 py-2 min-w-0 flex flex-col justify-between gap-1.5 transition-colors",
+                "group rounded-md bg-neutral-900/95 border px-2 py-1.5 min-w-0 flex flex-col justify-between gap-1 transition-colors",
                 isOverridden()
                     ? "border-amber-500/45 bg-amber-500/[0.04]"
                     : "border-white/10 hover:border-white/20",
@@ -266,7 +266,7 @@ function CompactEnemyRow(props: {
         props.enemy.role !== null ? SHORT_ROLE_LABELS[props.enemy.role] : "ENM";
 
     return (
-        <div class="bg-[#16171b] border border-white/10 border-l-2 border-l-red-500/80 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
+        <div class="bg-[#16171b] border border-white/10 border-l-2 border-l-red-500/80 rounded-lg px-2.5 py-1.5 flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
             <div class="sm:w-36 xl:w-44 shrink-0 flex items-center gap-2.5 min-w-0">
                 <div class="relative w-[clamp(38px,3vw,48px)] h-[clamp(38px,3vw,48px)] rounded-md overflow-hidden border border-red-500/40 bg-neutral-950 shrink-0">
                     <img
@@ -341,8 +341,8 @@ export function EnemyCooldownsPanel() {
     const ddragonVersion = () => staticGameData()?.ddragonVersion ?? "";
 
     return (
-        <section class="flex flex-col min-w-0 min-h-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5">
-            <div class="flex items-center justify-between gap-2 mb-2.5 shrink-0">
+        <section class="flex flex-col min-w-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5 shrink-0">
+            <div class="flex items-center justify-between gap-2 mb-2 shrink-0">
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="w-1 h-5 rounded-full bg-red-500/85 shrink-0" />
                     <h2 class="text-base sm:text-lg font-semibold tracking-wide uppercase text-neutral-100 truncate">
@@ -405,7 +405,7 @@ export function EnemyCooldownsPanel() {
                         </div>
                     }
                 >
-                    <div class="flex-1 min-h-0 flex flex-col justify-between gap-2 min-[1100px]:overflow-y-auto">
+                    <div class="flex flex-col gap-1.5 min-w-0">
                         <For each={enemies()}>
                             {(enemy) => (
                                 <CompactEnemyRow

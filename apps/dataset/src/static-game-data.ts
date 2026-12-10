@@ -1,13 +1,22 @@
 import type {
     ItemBuildsDataset,
+    RoleBuildSnapshot,
     StaticItemMeta,
+    StaticRuneTree,
+    StaticStatShard,
+    StaticSummonerSpell,
 } from "@draftgap/core/src/builds/types";
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATASET_VERSION } from "@draftgap/core/src/models/dataset/Dataset";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
-import type { RiotChampionFull, RiotItem } from "./riot";
+import type {
+    RiotChampionFull,
+    RiotItem,
+    RiotRunePath,
+    RiotSummonerSpell,
+} from "./riot";
 import { getS3Client } from "./storage/client";
 import { bytesToHumanReadable } from "./utils";
 
@@ -47,6 +56,9 @@ export type StaticGameData = {
     items: Record<string, StaticItemHasteData>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
     itemMeta: Record<string, StaticItemMeta>;
+    runeTrees: Record<string, StaticRuneTree>;
+    statShards: Record<string, StaticStatShard>;
+    summonerSpells: Record<string, StaticSummonerSpell>;
 };
 
 export type CDragonSpell = {
@@ -355,6 +367,25 @@ export function resolveOrnnBaseItemId(
     return undefined;
 }
 
+function collectSnapshotItemIds(
+    snapshot: RoleBuildSnapshot | undefined,
+    ids: Set<string>,
+) {
+    if (!snapshot) return;
+    for (const starter of snapshot.starters) {
+        for (const id of starter.itemIds) ids.add(id);
+    }
+    for (const boot of snapshot.boots) {
+        ids.add(boot.itemId);
+    }
+    for (const core of snapshot.coreBuilds) {
+        for (const id of core.itemIds) ids.add(id);
+    }
+    for (const sit of snapshot.situational) {
+        ids.add(sit.itemId);
+    }
+}
+
 function collectReferencedBuildItemIds(itemBuilds?: ItemBuildsDataset) {
     const ids = new Set<string>();
     if (!itemBuilds) return ids;
@@ -362,18 +393,8 @@ function collectReferencedBuildItemIds(itemBuilds?: ItemBuildsDataset) {
     for (const champRoles of Object.values(itemBuilds.builds)) {
         for (const roleBuild of Object.values(champRoles ?? {})) {
             if (!roleBuild) continue;
-            for (const starter of roleBuild.starters) {
-                for (const id of starter.itemIds) ids.add(id);
-            }
-            for (const boot of roleBuild.boots) {
-                ids.add(boot.itemId);
-            }
-            for (const core of roleBuild.coreBuilds) {
-                for (const id of core.itemIds) ids.add(id);
-            }
-            for (const sit of roleBuild.situational) {
-                ids.add(sit.itemId);
-            }
+            collectSnapshotItemIds(roleBuild.currentPatch, ids);
+            collectSnapshotItemIds(roleBuild.thirtyDays, ids);
         }
     }
 
@@ -437,6 +458,131 @@ export function buildItemMetaMap(
     return itemMeta;
 }
 
+const CDRAGON_PERKS_URL =
+    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perks.json";
+
+export const DEFAULT_STAT_SHARDS: Record<string, StaticStatShard> = {
+    "5001": {
+        id: 5001,
+        name: "Health Scaling",
+        icon: "perk-images/StatMods/StatModsHealthPlusIcon.png",
+    },
+    "5005": {
+        id: 5005,
+        name: "Attack Speed",
+        icon: "perk-images/StatMods/StatModsAttackSpeedIcon.png",
+    },
+    "5007": {
+        id: 5007,
+        name: "Ability Haste",
+        icon: "perk-images/StatMods/StatModsCDRScalingIcon.png",
+    },
+    "5008": {
+        id: 5008,
+        name: "Adaptive Force",
+        icon: "perk-images/StatMods/StatModsAdaptiveForceIcon.png",
+    },
+    "5010": {
+        id: 5010,
+        name: "Move Speed",
+        icon: "perk-images/StatMods/StatModsMovementSpeedIcon.png",
+    },
+    "5011": {
+        id: 5011,
+        name: "Health",
+        icon: "perk-images/StatMods/StatModsHealthScalingIcon.png",
+    },
+    "5013": {
+        id: 5013,
+        name: "Tenacity and Slow Resist",
+        icon: "perk-images/StatMods/StatModsTenacityIcon.png",
+    },
+};
+
+export type CDragonPerkEntry = {
+    id?: number;
+    name?: string;
+    iconPath?: string;
+};
+
+export function buildRuneTreesMap(runes: readonly RiotRunePath[]) {
+    const runeTrees: Record<string, StaticRuneTree> = {};
+    for (const tree of runes) {
+        runeTrees[String(tree.id)] = {
+            id: tree.id,
+            name: tree.name,
+            icon: tree.icon,
+            slots: tree.slots.map((slot) =>
+                slot.runes.map((rune) => ({
+                    id: rune.id,
+                    name: rune.name,
+                    icon: rune.icon,
+                })),
+            ),
+        };
+    }
+    return runeTrees;
+}
+
+export function buildStatShardsMap(cdragonPerks?: readonly CDragonPerkEntry[]) {
+    const shards: Record<string, StaticStatShard> = { ...DEFAULT_STAT_SHARDS };
+    if (!cdragonPerks) return shards;
+
+    for (const perk of cdragonPerks) {
+        if (typeof perk.id !== "number") continue;
+        const key = String(perk.id);
+        const existing = shards[key];
+        if (!existing) continue;
+
+        let icon = existing.icon;
+        if (typeof perk.iconPath === "string") {
+            const lower = perk.iconPath.toLowerCase();
+            const markerIdx = lower.indexOf("perk-images/");
+            if (markerIdx >= 0) {
+                icon = perk.iconPath.slice(markerIdx);
+            }
+        }
+        shards[key] = {
+            id: perk.id,
+            name: perk.name?.trim() || existing.name,
+            icon,
+        };
+    }
+
+    return shards;
+}
+
+export function buildSummonerSpellsMap(
+    summonerSpells: Record<string, RiotSummonerSpell>,
+) {
+    const result: Record<string, StaticSummonerSpell> = {};
+    for (const [rawId, spell] of Object.entries(summonerSpells)) {
+        if (spell.modes && !spell.modes.includes("CLASSIC")) continue;
+        const numericKey = String(spell.key).trim();
+        if (!numericKey) continue;
+        const spellId = spell.id ?? rawId;
+        result[numericKey] = {
+            key: numericKey,
+            id: spellId,
+            name: spell.name,
+            icon: spell.image?.full ?? `${spellId}.png`,
+        };
+    }
+    return result;
+}
+
+async function fetchCDragonPerks() {
+    try {
+        const res = await fetch(CDRAGON_PERKS_URL, {
+            signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) return undefined;
+        return (await res.json()) as CDragonPerkEntry[];
+    } catch {
+        return undefined;
+    }
+}
+
 export function buildStaticGameData({
     ddragonVersion,
     championsFull,
@@ -444,6 +590,9 @@ export function buildStaticGameData({
     cdragonById,
     skillOrders,
     itemBuilds,
+    runes = [],
+    summonerSpells = {},
+    cdragonPerks,
     updatedAt = new Date().toISOString(),
 }: {
     ddragonVersion: string;
@@ -452,6 +601,9 @@ export function buildStaticGameData({
     cdragonById: Record<string, CDragonChampion | undefined>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
     itemBuilds?: ItemBuildsDataset;
+    runes?: readonly RiotRunePath[];
+    summonerSpells?: Record<string, RiotSummonerSpell>;
+    cdragonPerks?: readonly CDragonPerkEntry[];
     updatedAt?: string;
 }): StaticGameData {
     const champions: Record<string, StaticChampionData> = {};
@@ -507,6 +659,9 @@ export function buildStaticGameData({
 
     const itemHasteMap = buildItemHasteMap(items);
     const itemMeta = buildItemMetaMap(items, itemHasteMap, itemBuilds);
+    const runeTrees = buildRuneTreesMap(runes);
+    const statShards = buildStatShardsMap(cdragonPerks);
+    const mappedSummonerSpells = buildSummonerSpellsMap(summonerSpells);
 
     return {
         ddragonVersion,
@@ -515,6 +670,9 @@ export function buildStaticGameData({
         items: itemHasteMap,
         skillOrders,
         itemMeta,
+        runeTrees,
+        statShards,
+        summonerSpells: mappedSummonerSpells,
     };
 }
 
@@ -524,23 +682,30 @@ export async function generateStaticGameData({
     items,
     skillOrders,
     itemBuilds,
+    runes = [],
+    summonerSpells = {},
 }: {
     version: string;
     championsFull: readonly RiotChampionFull[];
     items: Record<string, RiotItem>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
     itemBuilds?: ItemBuildsDataset;
+    runes?: readonly RiotRunePath[];
+    summonerSpells?: Record<string, RiotSummonerSpell>;
 }) {
     console.log(
         `Fetching CommunityDragon spell metadata for ${championsFull.length} champions (concurrency=${CDRAGON_CONCURRENCY})...`,
     );
 
-    const cdragonEntries = await mapWithConcurrency(
-        championsFull,
-        CDRAGON_CONCURRENCY,
-        async (champ) =>
-            [champ.key, await fetchCDragonChampion(champ.key)] as const,
-    );
+    const [cdragonEntries, cdragonPerks] = await Promise.all([
+        mapWithConcurrency(
+            championsFull,
+            CDRAGON_CONCURRENCY,
+            async (champ) =>
+                [champ.key, await fetchCDragonChampion(champ.key)] as const,
+        ),
+        fetchCDragonPerks(),
+    ]);
     const cdragonById = Object.fromEntries(cdragonEntries);
 
     return buildStaticGameData({
@@ -550,6 +715,9 @@ export async function generateStaticGameData({
         cdragonById,
         skillOrders,
         itemBuilds,
+        runes,
+        summonerSpells,
+        cdragonPerks,
     });
 }
 

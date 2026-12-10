@@ -27,7 +27,7 @@ import { useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
 import { formatDistance } from "date-fns";
 import { ViewTabs } from "./components/common/ViewTabs";
-import { BuildsView } from "./components/views/builds/BuildsView";
+import { ChampSelectBuildsView } from "./components/views/cooldowns/ChampSelectBuildsView";
 import { useDraftView } from "./contexts/DraftViewContext";
 import { useUser } from "./contexts/UserContext";
 import { useDataset } from "./contexts/DatasetContext";
@@ -57,7 +57,7 @@ import { useTooltip } from "./contexts/TooltipContext";
 tooltip;
 
 const App: Component = () => {
-    const { config } = useUser();
+    const { config, setConfig } = useUser();
     const { currentDraftView, setCurrentDraftView } = useDraftView();
     const { dataset, dataset30Days, isLoaded, isError } = useDataset();
     const { analysisPick, setAnalysisPick, showAnalysisPick } =
@@ -299,7 +299,9 @@ const App: Component = () => {
                                                     "builds"
                                                 }
                                             >
-                                                <BuildsView />
+                                                <div class="py-4 px-4 xl:px-6 h-full overflow-y-auto overflow-x-hidden">
+                                                    <ChampSelectBuildsView />
+                                                </div>
                                             </Match>
                                         </Switch>
                                     </>
@@ -335,10 +337,8 @@ const App: Component = () => {
         [
             { label: "Draft", value: "draft" },
             { label: "Draft Analysis", value: "analysis" },
+            { label: "Builds", value: "builds" },
             { label: "Draft History", value: "history" },
-            ...(config.enableBetaFeatures
-                ? ([{ label: "Builds", value: "builds" }] as const)
-                : []),
         ] as const;
 
     return (
@@ -362,12 +362,60 @@ const App: Component = () => {
                         SHAKEDOWN
                     </h1>
                 </div>
-                <div class="flex items-center gap-4">
+                <div class="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
                     <div class="text-xs text-neutral-400 hidden md:flex flex-col text-right uppercase">
                         <span>Patch {formatPatch(dataset()?.version)}</span>
                         <span>Last updated {timeAgo()}</span>
                     </div>
                     <LolClientStatusBadge />
+                    <button
+                        type="button"
+                        aria-pressed={config.blend30DaysBase}
+                        onClick={() =>
+                            setConfig({
+                                blend30DaysBase: !config.blend30DaysBase,
+                            })
+                        }
+                        class={cn(
+                            "px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wide border inline-flex items-center gap-1.5 transition shrink-0",
+                            config.blend30DaysBase
+                                ? "bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/20"
+                                : "bg-neutral-900 border-white/15 text-neutral-400 hover:text-neutral-200 hover:border-white/25",
+                        )}
+                        // @ts-ignore
+                        use:tooltip={{
+                            content: () => (
+                                <div class="max-w-xs text-xs font-body text-neutral-200">
+                                    <Show
+                                        when={config.blend30DaysBase}
+                                        fallback={
+                                            <>
+                                                <strong>Current Patch Only</strong>{" "}
+                                                &mdash; draft stats, builds
+                                                &amp; runes strictly use the
+                                                current patch.
+                                            </>
+                                        }
+                                    >
+                                        Stabilizes draft winrates &amp; thin
+                                        early-patch builds/runes with 30-day
+                                        data. Affected stats show a{" "}
+                                        <strong>30D</strong> badge.
+                                    </Show>
+                                </div>
+                            ),
+                        }}
+                    >
+                        <span
+                            class={cn(
+                                "w-1.5 h-1.5 rounded-full shrink-0",
+                                config.blend30DaysBase
+                                    ? "bg-amber-400"
+                                    : "bg-neutral-500",
+                            )}
+                        />
+                        <span>30D Stabilize</span>
+                    </button>
                     <button
                         type="button"
                         disabled={!hasDraftEntries()}

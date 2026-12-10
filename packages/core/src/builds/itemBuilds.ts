@@ -3,6 +3,8 @@ import type {
     EvaluatedItemRecipe,
     EvaluatedRecipeComponent,
     ItemBuildsDataset,
+    ResolvedRoleBuild,
+    RoleItemBuildData,
     StaticItemMeta,
 } from "./types";
 
@@ -157,26 +159,99 @@ export function evaluateItemRecipe(
     };
 }
 
+const DEFAULT_MIN_PATCH_GAMES = 600;
+
+function resolveSnapshotFromEntry(
+    entry: RoleItemBuildData,
+    use30DayStabilize: boolean,
+    minPatchGames: number,
+): Omit<ResolvedRoleBuild, "role"> | null {
+    const current = entry.currentPatch;
+    const thirty = entry.thirtyDays;
+
+    if (!use30DayStabilize) {
+        if (current && current.games > 0) {
+            return {
+                snapshot: current,
+                used30DayData: false,
+                source: "current-patch",
+            };
+        }
+        return null;
+    }
+
+    if (
+        current &&
+        current.games >= minPatchGames &&
+        current.coreBuilds.length > 0
+    ) {
+        return {
+            snapshot: current,
+            used30DayData: false,
+            source: "current-patch",
+        };
+    }
+
+    if (thirty && thirty.games > 0) {
+        return {
+            snapshot: thirty,
+            used30DayData: true,
+            source: "30-days",
+        };
+    }
+
+    if (current && current.games > 0) {
+        return {
+            snapshot: current,
+            used30DayData: false,
+            source: "current-patch",
+        };
+    }
+
+    return null;
+}
+
 export function resolveRoleBuild(
     builds: ItemBuildsDataset["builds"],
     championId: string | number,
     preferredRole: Role | null,
-) {
+    options?: {
+        use30DayStabilize?: boolean;
+        minPatchGames?: number;
+    },
+): ResolvedRoleBuild | null {
+    const use30DayStabilize = options?.use30DayStabilize ?? true;
+    const minPatchGames = options?.minPatchGames ?? DEFAULT_MIN_PATCH_GAMES;
+
     const champBuilds = builds[String(championId)];
-    if (!champBuilds) return undefined;
+    if (!champBuilds) return null;
 
     if (preferredRole !== null) {
-        const exact = champBuilds[String(preferredRole)];
-        if (exact) return exact;
-    }
-
-    let bestRoleBuild = undefined;
-    for (const candidate of Object.values(champBuilds)) {
-        if (!candidate) continue;
-        if (!bestRoleBuild || candidate.games > bestRoleBuild.games) {
-            bestRoleBuild = candidate;
+        const requestedKey = String(preferredRole);
+        const exact = champBuilds[requestedKey];
+        if (exact) {
+            const resolved = resolveSnapshotFromEntry(
+                exact,
+                use30DayStabilize,
+                minPatchGames,
+            );
+            return resolved ? { ...resolved, role: requestedKey } : null;
         }
     }
 
-    return bestRoleBuild;
+    let best: ResolvedRoleBuild | null = null;
+    for (const [roleKey, candidate] of Object.entries(champBuilds)) {
+        if (!candidate) continue;
+        const resolved = resolveSnapshotFromEntry(
+            candidate,
+            use30DayStabilize,
+            minPatchGames,
+        );
+        if (!resolved) continue;
+        if (!best || resolved.snapshot.games > best.snapshot.games) {
+            best = { ...resolved, role: roleKey };
+        }
+    }
+
+    return best;
 }

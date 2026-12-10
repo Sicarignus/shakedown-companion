@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import {
-    extractRoleItemBuild,
+    extractRoleBuildSnapshot,
     mergeRoleItemBuilds,
 } from "./item-builds";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
-import type { RiotItem } from "./riot";
+import type { RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 
 const mockDdragonItems: Record<string, RiotItem> = {
     "1001": { name: "Boots", gold: { total: 300 }, tags: ["Boots"] },
@@ -17,6 +17,7 @@ const mockDdragonItems: Record<string, RiotItem> = {
     "3006": { name: "Berserker's Greaves", gold: { total: 1100 }, from: ["1001"], tags: ["Boots"] },
     "3009": { name: "Boots of Swiftness", gold: { total: 1000 }, from: ["1001"], tags: ["Boots"] },
     "3020": { name: "Sorcerer's Shoes", gold: { total: 1100 }, from: ["1001"], tags: ["Boots"] },
+    "3047": { name: "Plated Steelcaps", gold: { total: 1200 }, from: ["1001"], tags: ["Boots"] },
     "3158": { name: "Ionian Boots of Lucidity", gold: { total: 900 }, from: ["1001"], tags: ["Boots"] },
     "3041": { name: "Mejai's Soulstealer", gold: { total: 1500 } },
     "3087": { name: "Statikk Shiv", gold: { total: 2700 }, tags: ["AttackSpeed"] },
@@ -44,9 +45,145 @@ const mockDdragonItems: Record<string, RiotItem> = {
     "3190": { name: "Locket of the Iron Solari", gold: { total: 2200 } },
     "3109": { name: "Knight's Vow", gold: { total: 2300 } },
     "3050": { name: "Zeke's Convergence", gold: { total: 2200 } },
+    "3068": { name: "Sunfire Aegis", gold: { total: 2700 } },
     "3075": { name: "Thornmail", gold: { total: 2450 } },
     "3110": { name: "Frozen Heart", gold: { total: 2500 } },
+    "2504": { name: "Kaenic Rookern", gold: { total: 2900 } },
+    "6665": { name: "Jak'Sho, The Protean", gold: { total: 3200 } },
+    "3118": { name: "Malignance", gold: { total: 2700 } },
+    "2503": { name: "Blackfire Torch", gold: { total: 2800 } },
+    "6655": { name: "Luden's Companion", gold: { total: 2750 } },
+    "4645": { name: "Shadowflame", gold: { total: 3200 } },
+    "4646": { name: "Stormsurge", gold: { total: 2800 } },
+    "3100": { name: "Lich Bane", gold: { total: 2900 } },
     "3222": { name: "Mikael's Blessing", gold: { total: 2300 } },
+};
+
+const mockRunes: RiotRunePath[] = [
+    {
+        id: 8200,
+        key: "Sorcery",
+        name: "Sorcery",
+        icon: "perk-images/Styles/7202_Sorcery.png",
+        slots: [
+            {
+                runes: [
+                    { id: 8229, key: "ArcaneComet", name: "Arcane Comet", icon: "comet.png", shortDesc: "", longDesc: "" },
+                    { id: 8992, key: "DeathfireTouch", name: "Deathfire Touch", icon: "dft.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8226, key: "ManaflowBand", name: "Manaflow Band", icon: "manaflow.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8210, key: "Transcendence", name: "Transcendence", icon: "transcendence.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8237, key: "Scorch", name: "Scorch", icon: "scorch.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+        ],
+    },
+    {
+        id: 8400,
+        key: "Resolve",
+        name: "Resolve",
+        icon: "perk-images/Styles/7204_Resolve.png",
+        slots: [
+            {
+                runes: [
+                    { id: 8437, key: "Grasp", name: "Grasp", icon: "grasp.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8401, key: "ShieldBash", name: "Shield Bash", icon: "sb.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8429, key: "Conditioning", name: "Conditioning", icon: "cond.png", shortDesc: "", longDesc: "" },
+                    { id: 8444, key: "SecondWind", name: "Second Wind", icon: "sw.png", shortDesc: "", longDesc: "" },
+                    { id: 8473, key: "BonePlating", name: "Bone Plating", icon: "bp.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8451, key: "Overgrowth", name: "Overgrowth", icon: "og.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+        ],
+    },
+    {
+        id: 8100,
+        key: "Domination",
+        name: "Domination",
+        icon: "perk-images/Styles/7200_Domination.png",
+        slots: [
+            {
+                runes: [
+                    { id: 8112, key: "Electrocute", name: "Electrocute", icon: "elec.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8139, key: "TasteOfBlood", name: "Taste of Blood", icon: "tob.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8140, key: "GrislyMementos", name: "Grisly Mementos", icon: "gm.png", shortDesc: "", longDesc: "" },
+                    { id: 8137, key: "SixthSense", name: "Sixth Sense", icon: "ss.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8106, key: "UltimateHunter", name: "Ultimate Hunter", icon: "uh.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+        ],
+    },
+    {
+        id: 8300,
+        key: "Inspiration",
+        name: "Inspiration",
+        icon: "perk-images/Styles/7203_Whimsy.png",
+        slots: [
+            {
+                runes: [
+                    { id: 8369, key: "FirstStrike", name: "First Strike", icon: "fs.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8304, key: "MagicalFootwear", name: "Magical Footwear", icon: "boots.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8345, key: "BiscuitDelivery", name: "Biscuit Delivery", icon: "biscuit.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+            {
+                runes: [
+                    { id: 8347, key: "CosmicInsight", name: "Cosmic Insight", icon: "ci.png", shortDesc: "", longDesc: "" },
+                ],
+            },
+        ],
+    },
+];
+
+const mockSums: Record<string, RiotSummonerSpell> = {
+    SummonerFlash: { id: "SummonerFlash", key: "4", name: "Flash", modes: ["CLASSIC"] },
+    SummonerTeleport: { id: "SummonerTeleport", key: "12", name: "Teleport", modes: ["CLASSIC"] },
+    SummonerDot: { id: "SummonerDot", key: "14", name: "Ignite", modes: ["CLASSIC"] },
+    SummonerExhaust: { id: "SummonerExhaust", key: "3", name: "Exhaust", modes: ["CLASSIC"] },
+    SummonerBarrier: { id: "SummonerBarrier", key: "21", name: "Barrier", modes: ["CLASSIC"] },
 };
 
 describe("item-builds extraction", () => {
@@ -94,11 +231,10 @@ describe("item-builds extraction", () => {
             ],
         } as unknown as QwikLolalyticsData;
 
-        const build = extractRoleItemBuild(threshQwik, mockDdragonItems, "current-patch")!;
+        const build = extractRoleBuildSnapshot(threshQwik, mockDdragonItems)!;
         expect(build.starters[0]?.itemIds).toEqual(["3865", "2003", "2003"]);
         expect(build.boots.map((b) => b.itemId)).toEqual(["3009", "3158"]);
         expect(build.coreBuilds[0]?.label).toBe("MOST_POPULAR");
-        // No 3876 or 3869 support quest item in Core Item 1-3!
         for (const path of build.coreBuilds) {
             expect(path.itemIds).not.toContain("3876");
             expect(path.itemIds).not.toContain("3869");
@@ -119,7 +255,7 @@ describe("item-builds extraction", () => {
             builtBootSet3: [
                 ["6672_3006_3124", 51.5, 50.0, 10000],
                 ["3087_3006_3124", 52.0, 15.0, 3000],
-                ["3142_3009_3004", 49.5, 7.0, 1400], // Note: 3142 NEVER pairs with 3124!
+                ["3142_3009_3004", 49.5, 7.0, 1400],
             ],
             item1: [
                 [6672, 50.0, 65.0, 13000],
@@ -135,7 +271,7 @@ describe("item-builds extraction", () => {
                 [3115, 54.8, 25.0, 5000],
                 [3046, 57.5, 10.0, 2000],
                 [3814, 53.0, 7.0, 1400],
-                [3041, 83.3, 0.06, 12], // 12-game tiny Mejai troll MUST NEVER win HIGHEST_WR
+                [3041, 83.3, 0.06, 12],
             ],
             item4: [
                 [3157, 55.3, 24.0, 4800],
@@ -147,18 +283,15 @@ describe("item-builds extraction", () => {
             item5: [[3026, 58.0, 5.0, 1000]],
         } as unknown as QwikLolalyticsData;
 
-        const build = extractRoleItemBuild(adcQwik, mockDdragonItems, "current-patch")!;
+        const build = extractRoleBuildSnapshot(adcQwik, mockDdragonItems)!;
         expect(build.coreBuilds[0]?.label).toBe("MOST_POPULAR");
         expect(build.coreBuilds[0]?.itemIds).toEqual(["6672", "3124", "3302"]);
 
-        // 12-game Mejai's (3041) must NEVER appear in coreBuilds
         for (const path of build.coreBuilds) {
             expect(path.itemIds).not.toContain("3041");
-            // Never pair Lethality 3142 with On-Hit 3124
             expect(
                 !(path.itemIds.includes("3142") && path.itemIds.includes("3124")),
             ).toBe(true);
-            // Never pick both Last Whisper / Armor Pen items (3302 + 3036/3033)
             const penCount = path.itemIds.filter((id) =>
                 ["3302", "3036", "3033"].includes(id),
             ).length;
@@ -170,71 +303,63 @@ describe("item-builds extraction", () => {
         expect(highestWr!.games).toBeGreaterThanOrEqual(50);
     });
 
-    it("falls back to 30-days when current-patch role games are below 300 and keeps boots data-driven", () => {
-        const smallCurrent = {
-            header: { n: 125 },
-            startSet: [["1056_2003_2003", 50.0, 80.0, 100]],
-            boots: [[3009, 50.0, 60.0, 75]],
-            builtBootSet3: [],
-            item1: [[3087, 50.0, 80.0, 100]],
-            item2: [[3124, 51.0, 80.0, 100]],
-            item3: [[3302, 52.0, 80.0, 100]],
-            item4: [],
+    it("surfaces diverse 1st-item archetypes (Malphite AP & Ahri Blackfire) up to 5 without junk padding", () => {
+        const malphiteLikeQwik = {
+            header: { n: 20000 },
+            startSet: [
+                ["1056_2003_2003", 53.0, 70.0, 14000],
+                ["1055_2003", 52.0, 20.0, 4000],
+            ],
+            boots: [
+                [3047, 54.5, 55.0, 11000],
+                [3020, 51.0, 25.0, 5000],
+            ],
+            builtBootSet3: [
+                ["3047_3068_3075", 54.6, 20.0, 4000],
+                ["3047_3068_3110", 56.2, 16.0, 3200],
+                ["3118_3020_4646", 51.2, 10.0, 2000],
+                ["3068_3047_2504", 53.8, 9.0, 1800],
+            ],
+            item1: [
+                [3068, 54.0, 50.0, 10000], // Sunfire Tank
+                [3118, 51.2, 26.0, 5200],  // Malignance AP
+                [3041, 78.0, 0.04, 8],     // 8-game tiny Mejai junk -> must NEVER pad
+            ],
+            item2: [
+                [3075, 54.5, 35.0, 7000],
+                [3110, 56.0, 25.0, 5000],
+                [2504, 53.5, 15.0, 3000],
+                [4646, 51.5, 14.0, 2800],
+            ],
+            item3: [
+                [3110, 56.5, 30.0, 6000],
+                [2504, 54.0, 25.0, 5000],
+                [3075, 55.0, 20.0, 4000],
+                [4645, 51.8, 8.0, 1600],
+                [3157, 52.2, 7.0, 1400],
+            ],
+            item4: [[6665, 57.0, 15.0, 3000]],
             item5: [],
         } as unknown as QwikLolalyticsData;
 
-        const large30Days = {
-            header: { n: 2400 },
-            startSet: [["1056_2003_2003", 51.0, 85.0, 2040]],
-            boots: [
-                [3009, 51.5, 52.0, 1248],
-                [3020, 49.8, 22.0, 528],
-            ],
-            builtBootSet3: [],
-            item1: [[3087, 51.0, 75.0, 1800]],
-            item2: [[3124, 52.0, 70.0, 1680]],
-            item3: [[3302, 54.0, 50.0, 1200]],
-            item4: [[3157, 55.0, 20.0, 480]],
-            item5: [[3089, 56.0, 10.0, 240]],
-        } as unknown as QwikLolalyticsData;
-
-        const merged = mergeRoleItemBuilds(
-            {
-                "69": {
-                    "2": extractRoleItemBuild(
-                        smallCurrent,
-                        mockDdragonItems,
-                        "current-patch",
-                    )!,
-                },
-            },
-            {
-                "69": {
-                    "2": extractRoleItemBuild(
-                        large30Days,
-                        mockDdragonItems,
-                        "30-days",
-                    )!,
-                },
-            },
-        );
-
-        expect(merged["69"]?.["2"]?.source).toBe("30-days");
-        expect(merged["69"]?.["2"]?.games).toBe(2400);
-        // Data-driven boots (never hardcoded out for Cassiopeia)
-        expect(merged["69"]?.["2"]?.boots.map((b) => b.itemId)).toEqual([
-            "3009",
-            "3020",
-        ]);
+        const snap = extractRoleBuildSnapshot(malphiteLikeQwik, mockDdragonItems)!;
+        expect(snap.coreBuilds.length).toBeLessThanOrEqual(5);
+        expect(snap.coreBuilds[0]?.itemIds[0]).toBe("3068");
+        expect(snap.coreBuilds.some((b) => b.itemIds[0] === "3118")).toBe(true);
+        const malignanceBuild = snap.coreBuilds.find((b) => b.itemIds[0] === "3118")!;
+        expect(["ALT_STYLE", "HIGHEST_WR"]).toContain(malignanceBuild.label);
+        for (const build of snap.coreBuilds) {
+            expect(build.itemIds).not.toContain("3041");
+        }
     });
 
-    it("never labels a lower-WR build as HIGHEST_WR and preserves 2 distinct starter sets", () => {
+    it("never labels a lower-WR build as HIGHEST_WR, marks distinct 1st items ALT_STYLE, and preserves 2 starters", () => {
         const qwik = {
             header: { n: 10000 },
             startSet: [
                 ["1056_2003_2003", 52.0, 82.0, 8200],
-                ["1056_2003", 51.0, 6.0, 600], // potion-count variant of primary
-                ["1055_2003", 50.5, 3.5, 350], // distinct 2nd starter set
+                ["1056_2003", 51.0, 6.0, 600],
+                ["1055_2003", 50.5, 3.5, 350],
             ],
             supportItem: [[0, 52.0, 100, 10000]],
             boots: [[3020, 52.5, 85.0, 8500]],
@@ -244,7 +369,7 @@ describe("item-builds extraction", () => {
                 ["3142_3020_3004", 49.0, 10.0, 1000],
             ],
             item1: [
-                [3087, 56.0, 55.0, 5500], // highest WR AND highest PR
+                [3087, 56.0, 55.0, 5500],
                 [6672, 48.0, 25.0, 2500],
                 [3142, 47.0, 15.0, 1500],
             ],
@@ -260,17 +385,169 @@ describe("item-builds extraction", () => {
             item5: [],
         } as unknown as QwikLolalyticsData;
 
-        const build = extractRoleItemBuild(qwik, mockDdragonItems, "current-patch")!;
+        const build = extractRoleBuildSnapshot(qwik, mockDdragonItems)!;
         expect(build.starters).toHaveLength(2);
         expect(build.starters[0]?.itemIds).toEqual(["1056", "2003", "2003"]);
         expect(build.starters[1]?.itemIds).toEqual(["1055", "2003"]);
 
         expect(build.coreBuilds[0]?.label).toBe("MOST_POPULAR");
-        // Since MOST_POPULAR already has the highest WR, no build is labeled HIGHEST_WR
         expect(build.coreBuilds.some((b) => b.label === "HIGHEST_WR")).toBe(false);
-        expect(build.coreBuilds.slice(1).every((b) => b.label === "ALT_POPULAR")).toBe(
-            true,
+        const primaryItem1 = build.coreBuilds[0]?.itemIds[0];
+        for (const alt of build.coreBuilds.slice(1)) {
+            if (alt.itemIds[0] !== primaryItem1) {
+                expect(alt.label).toBe("ALT_STYLE");
+            } else {
+                expect(alt.label).toBe("ALT_POPULAR");
+            }
+        }
+    });
+
+    it("extracts DeepLoL rune pages (primary + secondary reconstruction) and summoner spell pairs", () => {
+        const malphiteRunesQwik = {
+            header: { n: 20000 },
+            summary: {
+                pick: {
+                    runes: {
+                        wr: 53.0,
+                        n: 14400,
+                        set: {
+                            pri: [8229, 8226, 8210, 8237],
+                            sec: [8451, 8444],
+                            mod: [5005, 5001, 5001],
+                        },
+                    },
+                },
+                win: {
+                    runes: {
+                        wr: 53.0,
+                        n: 14400,
+                        set: {
+                            pri: [8229, 8226, 8210, 8237],
+                            sec: [8451, 8444],
+                            mod: [5005, 5001, 5011],
+                        },
+                    },
+                },
+            },
+            runes: {
+                stats: {
+                    "8229": [[72.0, 53.0, 14400]],
+                    "8437": [[25.0, 52.8, 5000]],
+                    "8226": [[72.0, 53.0, 14400], [24.0, 53.1, 4800]],
+                    "8210": [[71.5, 53.0, 14300], [23.0, 52.9, 4600]],
+                    "8237": [[71.8, 53.1, 14360], [1.0, 48.0, 200]],
+                    "8401": [[24.0, 52.9, 4800], [1.0, 50.0, 200]],
+                    "8429": [[23.0, 52.9, 4600], [1.5, 54.0, 300]],
+                    "8444": [[1.5, 54.0, 300], [49.0, 53.4, 9800]],
+                    "8451": [[24.5, 52.8, 4900], [52.0, 53.5, 10400]],
+                    "8304": [[0.1, 50.0, 20], [15.0, 52.1, 3000]],
+                    "8345": [[0.1, 50.0, 20], [15.0, 52.3, 3000]],
+                    "8347": [[0.1, 50.0, 20], [2.0, 52.0, 400]],
+                    "5005": [[73.0, 53.1, 14600]],
+                    "5008": [[25.0, 52.7, 5000]],
+                    "5001f": [[71.0, 53.2, 14200]],
+                    "5008f": [[28.0, 52.2, 5600]],
+                    "5001": [[90.0, 53.0, 18000]],
+                    "5011": [[8.0, 53.2, 1600]],
+                },
+            },
+            spells: [
+                ["12_4", 52.7, 75.0, 15000],
+                ["14_4", 53.9, 23.0, 4600],
+                ["3_4", 48.0, 0.9, 180], // < 2% excluded
+            ],
+            startSet: [["1056_2003_2003", 53.0, 80.0, 16000]],
+            boots: [[3047, 54.0, 70.0, 14000]],
+            builtBootSet3: [],
+            item1: [[3068, 54.0, 70.0, 14000]],
+            item2: [[3075, 54.5, 60.0, 12000]],
+            item3: [[3110, 55.0, 50.0, 10000]],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const snap = extractRoleBuildSnapshot(
+            malphiteRunesQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+        )!;
+
+        expect(snap.summoners).toEqual([
+            { spellIds: ["4", "12"], games: 15000, pickrate: 0.75, winrate: 0.527 },
+            { spellIds: ["4", "14"], games: 4600, pickrate: 0.23, winrate: 0.539 },
+        ]);
+
+        expect(snap.runePages.length).toBeGreaterThanOrEqual(3);
+        expect(snap.runePages[0]?.primaryPerks).toEqual([8229, 8226, 8210, 8237]);
+        expect(snap.runePages[0]?.subStyleId).toBe(8400);
+        // Grasp page reconstructed alongside Comet
+        const graspPage = snap.runePages.find((p) => p.primaryPerks[0] === 8437);
+        expect(graspPage).toBeDefined();
+        expect(graspPage!.primaryPerks).toEqual([8437, 8401, 8429, 8451]);
+        expect(graspPage!.subStyleId).toBe(8200);
+        expect(graspPage!.secondaryPerks).toEqual([8226, 8210]);
+        expect(graspPage!.statShards).toEqual([5005, 5001, 5001]);
+    });
+
+    it("stores currentPatch & thirtyDays transparently based on >= 600 games and valid data", () => {
+        const strongQwik = {
+            header: { n: 2400 },
+            startSet: [["1056_2003_2003", 51.0, 85.0, 2040]],
+            boots: [[3009, 51.5, 52.0, 1248]],
+            builtBootSet3: [],
+            item1: [[3087, 51.0, 75.0, 1800]],
+            item2: [[3124, 52.0, 70.0, 1680]],
+            item3: [[3302, 54.0, 50.0, 1200]],
+            item4: [[3157, 55.0, 20.0, 480]],
+            item5: [[3089, 56.0, 10.0, 240]],
+            summary: {
+                pick: {
+                    runes: {
+                        wr: 51.0,
+                        n: 2000,
+                        set: { pri: [8229, 8226, 8210, 8237], sec: [8451, 8444], mod: [5008, 5008, 5001] },
+                    },
+                },
+            },
+            runes: { stats: { "8229": [[83.3, 51.0, 2000]] } },
+            spells: [["4_12", 51.0, 90.0, 2160]],
+        } as unknown as QwikLolalyticsData;
+
+        const thinQwik = {
+            ...strongQwik,
+            header: { n: 250 },
+            item1: [[3087, 50.0, 80.0, 200]],
+            item2: [[3124, 51.0, 80.0, 200]],
+            item3: [[3302, 52.0, 80.0, 200]],
+        } as unknown as QwikLolalyticsData;
+
+        const merged = mergeRoleItemBuilds(
+            {
+                "69": {
+                    "0": extractRoleBuildSnapshot(strongQwik, mockDdragonItems, mockRunes, mockSums)!,
+                    "2": extractRoleBuildSnapshot(thinQwik, mockDdragonItems, mockRunes, mockSums)!,
+                },
+            },
+            {
+                "69": {
+                    "0": extractRoleBuildSnapshot(strongQwik, mockDdragonItems, mockRunes, mockSums)!,
+                    "2": extractRoleBuildSnapshot(strongQwik, mockDdragonItems, mockRunes, mockSums)!,
+                    "4": extractRoleBuildSnapshot(strongQwik, mockDdragonItems, mockRunes, mockSums)!,
+                },
+            },
         );
-        expect(build.coreBuilds.length).toBeGreaterThanOrEqual(2);
+
+        // >= 600 currentPatch with runePages & coreBuilds omits thirtyDays
+        expect(merged["69"]?.["0"]?.currentPatch?.games).toBe(2400);
+        expect(merged["69"]?.["0"]?.thirtyDays).toBeUndefined();
+
+        // < 600 currentPatch retains BOTH currentPatch and thirtyDays
+        expect(merged["69"]?.["2"]?.currentPatch?.games).toBe(250);
+        expect(merged["69"]?.["2"]?.thirtyDays?.games).toBe(2400);
+
+        // Missing currentPatch keeps thirtyDays only
+        expect(merged["69"]?.["4"]?.currentPatch).toBeUndefined();
+        expect(merged["69"]?.["4"]?.thirtyDays?.games).toBe(2400);
     });
 });
