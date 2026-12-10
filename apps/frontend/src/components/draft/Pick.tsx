@@ -557,20 +557,7 @@ export function Pick(props: Props) {
                                         2,
                                     )}
                                     % WR
-                                    <Show when={slotAnalysis()}>
-                                        {(slot) => (
-                                            <span
-                                                class={`ml-1.5 ${getRatingClass(
-                                                    slot().totalRating,
-                                                )}`}
-                                            >
-                                                ·{" "}
-                                                {slot().draftScore.toFixed(2)}
-                                            </span>
-                                        )}
-                                    </Show>
-                                </span
-                                >
+                                </span>
                             </Show>
                         </div>
 

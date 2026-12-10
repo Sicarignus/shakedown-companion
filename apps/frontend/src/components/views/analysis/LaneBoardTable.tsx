@@ -29,10 +29,24 @@ type Props = {
     onClickChampion?: (team: Team, championKey: string) => void;
 };
 
+function toPerspectiveDelta(delta: number, team: Team) {
+    return team === "ally" ? delta : -delta;
+}
+
+function laneDeltaTextClass(
+    delta: number,
+    team: Team,
+    neutralThreshold = 0.15,
+) {
+    return getDeltaClass(toPerspectiveDelta(delta, team), neutralThreshold);
+}
+
 function MatchupBreakdownTooltip(props: {
     side: LaneBoardChampionSide;
+    team: Team;
     champLabel: (key: string) => string;
 }) {
+    const isAlly = () => props.team === "ally";
     const positives = () =>
         props.side.matchups.filter((m) => m.delta > 0.005).slice(0, 3);
     const negatives = () =>
@@ -50,7 +64,11 @@ function MatchupBreakdownTooltip(props: {
                 <span
                     class={cn(
                         "font-bold tabular-nums",
-                        getDeltaClass(props.side.matchup5v5Delta, 0.15),
+                        laneDeltaTextClass(
+                            props.side.matchup5v5Delta,
+                            props.team,
+                            0.15,
+                        ),
                     )}
                 >
                     {formatSignedDelta(props.side.matchup5v5Delta)}
@@ -65,7 +83,12 @@ function MatchupBreakdownTooltip(props: {
                 }
             >
                 <Show when={positives().length > 0}>
-                    <div class="text-[10px] uppercase tracking-wider text-blue-300 font-semibold">
+                    <div
+                        class={cn(
+                            "text-[10px] uppercase tracking-wider font-semibold",
+                            isAlly() ? "text-blue-300" : "text-red-300",
+                        )}
+                    >
                         Best Matchups
                     </div>
                     <For each={positives()}>
@@ -77,7 +100,16 @@ function MatchupBreakdownTooltip(props: {
                                         ({SHORT_ROLE_LABELS[m.opponentRole]})
                                     </span>
                                 </span>
-                                <span class="font-semibold tabular-nums text-blue-400">
+                                <span
+                                    class={cn(
+                                        "font-semibold tabular-nums",
+                                        laneDeltaTextClass(
+                                            m.delta,
+                                            props.team,
+                                            0.15,
+                                        ),
+                                    )}
+                                >
                                     {formatSignedDelta(m.delta)}
                                 </span>
                             </div>
@@ -85,7 +117,12 @@ function MatchupBreakdownTooltip(props: {
                     </For>
                 </Show>
                 <Show when={negatives().length > 0}>
-                    <div class="text-[10px] uppercase tracking-wider text-red-300 font-semibold mt-0.5">
+                    <div
+                        class={cn(
+                            "text-[10px] uppercase tracking-wider font-semibold mt-0.5",
+                            isAlly() ? "text-red-300" : "text-blue-300",
+                        )}
+                    >
                         Hardest Matchups
                     </div>
                     <For each={negatives()}>
@@ -97,7 +134,16 @@ function MatchupBreakdownTooltip(props: {
                                         ({SHORT_ROLE_LABELS[m.opponentRole]})
                                     </span>
                                 </span>
-                                <span class="font-semibold tabular-nums text-red-400">
+                                <span
+                                    class={cn(
+                                        "font-semibold tabular-nums",
+                                        laneDeltaTextClass(
+                                            m.delta,
+                                            props.team,
+                                            0.15,
+                                        ),
+                                    )}
+                                >
                                     {formatSignedDelta(m.delta)}
                                 </span>
                             </div>
@@ -109,34 +155,114 @@ function MatchupBreakdownTooltip(props: {
     );
 }
 
-function impactBadgeClasses(delta: number, isTopImpact: boolean) {
-    if (Math.abs(delta) <= 0.15) {
+function impactBadgeClasses(
+    delta: number,
+    team: Team,
+    isTopImpact: boolean,
+) {
+    const perspectiveDelta = toPerspectiveDelta(delta, team);
+    if (
+        !Number.isFinite(perspectiveDelta) ||
+        Math.abs(perspectiveDelta) <= 0.15
+    ) {
         return "bg-neutral-800/70 border-white/10 text-neutral-400";
     }
-    if (delta > 0) {
+    if (perspectiveDelta > 0) {
         return cn(
             "bg-blue-500/12 border-blue-400/35 text-blue-300",
-            isTopImpact && "ring-1 ring-blue-400/50 bg-blue-500/20 text-blue-200",
+            isTopImpact &&
+                "ring-1 ring-blue-400/50 bg-blue-500/20 text-blue-200",
         );
     }
-    return "bg-red-500/12 border-red-400/35 text-red-300";
+    return cn(
+        "bg-red-500/12 border-red-400/35 text-red-300",
+        isTopImpact && "ring-1 ring-red-400/50 bg-red-500/20 text-red-200",
+    );
 }
 
-function ImpactBadge(props: { side: LaneBoardChampionSide }) {
+function ImpactBadge(props: { side: LaneBoardChampionSide; team: Team }) {
     return (
         <div
             class={cn(
                 "shrink-0 min-w-[68px] text-center px-2.5 py-1.5 rounded-md border text-base font-body font-bold tabular-nums leading-none cursor-default",
-                impactBadgeClasses(props.side.netDelta, props.side.isTopImpact),
+                impactBadgeClasses(
+                    props.side.netDelta,
+                    props.team,
+                    props.side.isTopImpact,
+                ),
             )}
             // @ts-ignore
             use:tooltip={{
-                content: props.side.isTopImpact
-                    ? "Team's highest overall Draft Score impact"
-                    : "Net Draft Score impact (Base + 5v5 MU + Duo)",
+                content: () =>
+                    props.side.isTopImpact
+                        ? "Team's highest overall Draft Score impact"
+                        : "Net Draft Score impact (Base + 5v5 MU + Duo)",
             }}
         >
             {formatSignedDelta(props.side.netDelta)}
+        </div>
+    );
+}
+
+function MicroBreakdown(props: {
+    side: LaneBoardChampionSide;
+    team: Team;
+    champLabel: (key: string) => string;
+    align?: "left" | "right";
+}) {
+    return (
+        <div
+            class={cn(
+                "text-xs font-body text-neutral-300 tabular-nums whitespace-nowrap leading-snug mt-0.5",
+                props.align === "right" && "text-right",
+            )}
+        >
+            Base{" "}
+            <span
+                class={cn(
+                    "font-semibold",
+                    laneDeltaTextClass(props.side.baseDelta, props.team, 0.15),
+                )}
+            >
+                {formatSignedDelta(props.side.baseDelta, 1)}
+            </span>{" "}
+            <span class="text-neutral-500">·</span>{" "}
+            <span
+                class="underline decoration-dotted decoration-neutral-500 underline-offset-2 cursor-help hover:text-white transition-colors"
+                // @ts-ignore
+                use:tooltip={{
+                    content: () => (
+                        <MatchupBreakdownTooltip
+                            side={props.side}
+                            team={props.team}
+                            champLabel={props.champLabel}
+                        />
+                    ),
+                }}
+            >
+                5v5 MU{" "}
+                <span
+                    class={cn(
+                        "font-semibold",
+                        laneDeltaTextClass(
+                            props.side.matchup5v5Delta,
+                            props.team,
+                            0.15,
+                        ),
+                    )}
+                >
+                    {formatSignedDelta(props.side.matchup5v5Delta, 1)}
+                </span>
+            </span>{" "}
+            <span class="text-neutral-500">·</span> Duo{" "}
+            <span
+                class={cn(
+                    "font-semibold",
+                    laneDeltaTextClass(props.side.duoDelta, props.team, 0.15),
+                )}
+            >
+                {formatSignedDelta(props.side.duoDelta, 1)}
+            </span>
         </div>
     );
 }
@@ -191,8 +317,31 @@ export function LaneBoardTable(props: Props) {
 
     return (
         <section class="rounded-xl border border-neutral-700/80 bg-primary overflow-hidden">
+            {/* Card Header + Color Semantics Legend */}
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 bg-neutral-900/50">
+                <div class="flex flex-wrap items-baseline gap-2.5">
+                    <h3 class="text-lg uppercase tracking-wide text-neutral-100 leading-none">
+                        5v5 Lane Board
+                    </h3>
+                    <span class="text-xs font-body text-neutral-400">
+                        Per-champion Draft Score impact (+ helps that team)
+                    </span>
+                </div>
+                <div class="flex items-center gap-2 text-xs font-body text-neutral-400 shrink-0">
+                    <span class="inline-flex items-center gap-1.5 text-blue-300 font-medium">
+                        <span class="w-2 h-2 rounded-full bg-blue-400" />
+                        Blue = Ally edge
+                    </span>
+                    <span class="text-neutral-600">·</span>
+                    <span class="inline-flex items-center gap-1.5 text-red-300 font-medium">
+                        <span class="w-2 h-2 rounded-full bg-red-400" />
+                        Red = Enemy edge
+                    </span>
+                </div>
+            </div>
+
             <div class="overflow-x-auto">
-                <div class="min-w-[680px]">
+                <div class="min-w-[820px]">
                     {/* Header Row */}
                     <div class="grid grid-cols-[minmax(0,1fr)_128px_minmax(0,1fr)] items-center bg-neutral-900/90 border-b border-white/10 text-[11px] font-body font-semibold uppercase tracking-wider">
                         <div class="py-2.5 pl-4 pr-3 flex items-center justify-between text-blue-400">
@@ -323,48 +472,19 @@ export function LaneBoardTable(props: Props) {
                                                                     </Show>
                                                                 </div>
 
-                                                                <div class="text-[11px] font-body text-neutral-400/75 tabular-nums whitespace-nowrap">
-                                                                    Base{" "}
-                                                                    {formatSignedDelta(
-                                                                        ally()
-                                                                            .baseDelta,
-                                                                        1,
-                                                                    )}{" "}
-                                                                    ·{" "}
-                                                                    <span
-                                                                        class="underline decoration-dotted decoration-neutral-600 underline-offset-2 cursor-help hover:text-neutral-200 transition-colors"
-                                                                        // @ts-ignore
-                                                                        use:tooltip={{
-                                                                            content:
-                                                                                () => (
-                                                                                    <MatchupBreakdownTooltip
-                                                                                        side={ally()}
-                                                                                        champLabel={
-                                                                                            champName
-                                                                                        }
-                                                                                    />
-                                                                                ),
-                                                                        }}
-                                                                    >
-                                                                        5v5 MU{" "}
-                                                                        {formatSignedDelta(
-                                                                            ally()
-                                                                                .matchup5v5Delta,
-                                                                            1,
-                                                                        )}
-                                                                    </span>{" "}
-                                                                    · Duo{" "}
-                                                                    {formatSignedDelta(
-                                                                        ally()
-                                                                            .duoDelta,
-                                                                        1,
-                                                                    )}
-                                                                </div>
+                                                                <MicroBreakdown
+                                                                    side={ally()}
+                                                                    team="ally"
+                                                                    champLabel={
+                                                                        champName
+                                                                    }
+                                                                />
                                                             </div>
                                                         </div>
 
                                                         <ImpactBadge
                                                             side={ally()}
+                                                            team="ally"
                                                         />
                                                     </>
                                                 )}
@@ -448,6 +568,7 @@ export function LaneBoardTable(props: Props) {
                                                     <>
                                                         <ImpactBadge
                                                             side={enemy()}
+                                                            team="opponent"
                                                         />
 
                                                         <div class="flex items-center justify-end gap-3 min-w-0">
@@ -493,43 +614,14 @@ export function LaneBoardTable(props: Props) {
                                                                     </button>
                                                                 </div>
 
-                                                                <div class="text-[11px] font-body text-neutral-400/75 tabular-nums whitespace-nowrap text-right">
-                                                                    Base{" "}
-                                                                    {formatSignedDelta(
-                                                                        enemy()
-                                                                            .baseDelta,
-                                                                        1,
-                                                                    )}{" "}
-                                                                    ·{" "}
-                                                                    <span
-                                                                        class="underline decoration-dotted decoration-neutral-600 underline-offset-2 cursor-help hover:text-neutral-200 transition-colors"
-                                                                        // @ts-ignore
-                                                                        use:tooltip={{
-                                                                            content:
-                                                                                () => (
-                                                                                    <MatchupBreakdownTooltip
-                                                                                        side={enemy()}
-                                                                                        champLabel={
-                                                                                            champName
-                                                                                        }
-                                                                                    />
-                                                                                ),
-                                                                        }}
-                                                                    >
-                                                                        5v5 MU{" "}
-                                                                        {formatSignedDelta(
-                                                                            enemy()
-                                                                                .matchup5v5Delta,
-                                                                            1,
-                                                                        )}
-                                                                    </span>{" "}
-                                                                    · Duo{" "}
-                                                                    {formatSignedDelta(
-                                                                        enemy()
-                                                                            .duoDelta,
-                                                                        1,
-                                                                    )}
-                                                                </div>
+                                                                <MicroBreakdown
+                                                                    side={enemy()}
+                                                                    team="opponent"
+                                                                    champLabel={
+                                                                        champName
+                                                                    }
+                                                                    align="right"
+                                                                />
                                                             </div>
 
                                                             <button
