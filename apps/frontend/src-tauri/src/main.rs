@@ -3,6 +3,9 @@
     windows_subsystem = "windows"
 )]
 
+mod live_client;
+mod riot_api;
+
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -24,13 +27,13 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 #[cfg(target_os = "windows")]
 const DETACHED_PROCESS: u32 = 0x00000008;
 
-struct AppState {
+pub(crate) struct AppState {
     lcu_data: Mutex<Option<LcuData>>,
     client: Client,
 }
 
 #[derive(Serialize, Debug)]
-struct LcuData {
+pub(crate) struct LcuData {
     port: u16,
     password: String,
     username: String,
@@ -104,6 +107,13 @@ fn get_league_lcu_data() -> Result<LcuData, String> {
 
 async fn get_lcu_response(
     state: &tauri::State<'_, AppState>,
+    path: &str,
+) -> Result<serde_json::Value, String> {
+    fetch_lcu_response(state.inner(), path).await
+}
+
+pub(crate) async fn fetch_lcu_response(
+    state: &AppState,
     path: &str,
 ) -> Result<serde_json::Value, String> {
     let mut lcu_data_mutex = state.lcu_data.lock().await;
@@ -595,6 +605,12 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(riot_api::RiotApiState::new())
+        .manage(live_client::LiveGameState::new())
+        .setup(|app| {
+            live_client::spawn_live_game_poller(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_champ_select_session,
             get_current_summoner,
@@ -605,7 +621,11 @@ fn main() {
             get_match_details,
             copy_png_to_clipboard,
             save_png_file,
-            open_external_url
+            open_external_url,
+            live_client::get_live_game_snapshot,
+            riot_api::set_riot_api_key,
+            riot_api::get_riot_api_key_status,
+            riot_api::set_riot_platform
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
