@@ -20,7 +20,7 @@ import { TeamSidebar } from "./components/draft/TeamSidebar";
 import { MobileTeamStrip } from "./components/draft/MobileTeamStrip";
 import { arrowPath, cog_6Tooth, questionMarkCircle } from "solid-heroicons/solid";
 import AnalysisView from "./components/views/analysis/AnalysisView";
-import EnemyCooldownsView from "./components/views/cooldowns/EnemyCooldownsView";
+import IngameDashboardView from "./components/views/cooldowns/IngameDashboardView";
 import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
 import { useLolClient } from "./contexts/LolClientContext";
@@ -59,7 +59,7 @@ tooltip;
 const App: Component = () => {
     const { config } = useUser();
     const { currentDraftView, setCurrentDraftView } = useDraftView();
-    const { dataset, isLoaded, isError } = useDataset();
+    const { dataset, dataset30Days, isLoaded, isError } = useDataset();
     const { analysisPick, setAnalysisPick, showAnalysisPick } =
         useDraftAnalysis();
     const { startLolClientIntegration, stopLolClientIntegration } =
@@ -72,7 +72,7 @@ const App: Component = () => {
         allBans,
         resetAll,
         setSlotRole,
-        pickChampion,
+        hydrateLiveTeams,
     } = useDraft();
     const { snapshot, phase, inGameView, setInGameView } = useLiveGame();
     const { clearLoadedEntry } = useDraftHistory();
@@ -108,13 +108,18 @@ const App: Component = () => {
         const currentPhase = phase();
         const sig = livePositionSignature();
         const currDataset = dataset();
+        const currFullDataset = dataset30Days();
 
         if (currentPhase === "not_in_game" || !sig) {
             lastAppliedPositionSignature = "";
             return;
         }
 
-        if (!currDataset || sig === lastAppliedPositionSignature) {
+        if (
+            !currDataset ||
+            !currFullDataset ||
+            sig === lastAppliedPositionSignature
+        ) {
             return;
         }
 
@@ -123,6 +128,7 @@ const App: Component = () => {
             computeLoadingRoleSyncPlan(
                 currSnapshot,
                 currDataset,
+                currFullDataset,
                 allyTeam,
                 opponentTeam,
             ),
@@ -130,27 +136,13 @@ const App: Component = () => {
 
         lastAppliedPositionSignature = sig;
 
-        if (plan.initialPopulation.length > 0) {
-            batch(() => {
-                let allyIndex = 0;
-                let opponentIndex = 0;
-                for (const item of plan.initialPopulation) {
-                    const slotIndex =
-                        item.team === "ally" ? allyIndex++ : opponentIndex++;
-                    if (slotIndex >= 5) continue;
-                    pickChampion(
-                        item.team,
-                        slotIndex,
-                        item.championKey,
-                        item.role,
-                        {
-                            updateSelection: false,
-                            resetFilters: false,
-                            updateView: false,
-                        },
-                    );
-                }
-            });
+        if (plan.hydrateTeams) {
+            clearLoadedEntry();
+            hydrateLiveTeams(
+                plan.hydrateTeams.ally,
+                plan.hydrateTeams.opponent,
+                { clearBans: true },
+            );
             return;
         }
 
@@ -322,7 +314,7 @@ const App: Component = () => {
                                 <Switch>
                                     <Match when={inGameView() === "cooldowns"}>
                                         <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
-                                            <EnemyCooldownsView />
+                                            <IngameDashboardView />
                                         </div>
                                     </Match>
                                     <Match when={inGameView() === "analysis"}>

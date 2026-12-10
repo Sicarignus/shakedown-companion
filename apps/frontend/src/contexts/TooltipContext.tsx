@@ -78,6 +78,18 @@ function TooltipBubble(props: {
                         offset: [0, 8],
                     },
                 },
+                {
+                    name: "preventOverflow",
+                    options: {
+                        padding: 10,
+                    },
+                },
+                {
+                    name: "flip",
+                    options: {
+                        fallbackPlacements: ["top", "bottom", "left", "right"],
+                    },
+                },
             ],
         });
 

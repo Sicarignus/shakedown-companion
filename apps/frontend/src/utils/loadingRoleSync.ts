@@ -5,8 +5,9 @@ import type {
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
 import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
 import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import type { Role } from "@draftgap/core/src/models/Role";
+import { Role, ROLES } from "@draftgap/core/src/models/Role";
 import type { Team } from "@draftgap/core/src/models/Team";
+import { getTeamComps } from "@draftgap/core/src/role/role-predictor";
 import type { TeamPick } from "../contexts/DraftContext";
 
 const RAW_CHAMPION_PREFIX = /^game_character_displayname_/i;
@@ -75,34 +76,197 @@ export type LiveRoleCorrection = {
     role: Role;
 };
 
-export type LiveRoleAssignment = {
-    team: Team;
+export type LiveHydratedSlot = {
     championKey: string;
-    role: Role;
+    role: Role | undefined;
 };
+
+function getRolePredictionChampion(
+    championKey: string,
+    dataset: Dataset,
+    dataset30Days?: Dataset,
+) {
+    const currChamp = dataset.championData[championKey];
+    const fullChamp = dataset30Days?.championData[championKey];
+    const currGames = currChamp
+        ? ROLES.reduce<number>(
+              (sum, role) => sum + currChamp.statsByRole[role].games,
+              0,
+          )
+        : 0;
+    return currGames >= 200 || !fullChamp ? currChamp : fullChamp;
+}
+
+export function resolveLiveTeamSlots(
+    players: readonly LivePlayerData[],
+    dataset: Dataset,
+    dataset30Days?: Dataset,
+) {
+    const entries: {
+        championKey: string;
+        explicitRole: Role | undefined;
+    }[] = [];
+    const usedExplicitRoles = new Set<Role>();
+    const seenChampionKeys = new Set<string>();
+
+    for (const player of players) {
+        const championKey = resolveDatasetChampionKey(
+            player,
+            dataset.championData,
+        );
+        if (!championKey || seenChampionKeys.has(championKey)) continue;
+        seenChampionKeys.add(championKey);
+
+        const mapped = mapRiotPositionToRole(player.position);
+        const explicitRole =
+            mapped !== undefined && !usedExplicitRoles.has(mapped)
+                ? mapped
+                : undefined;
+        if (explicitRole !== undefined) {
+            usedExplicitRoles.add(explicitRole);
+        }
+
+        entries.push({ championKey, explicitRole });
+    }
+
+    const predictedRolesByKey = new Map<string, Role>();
+    const needsPrediction = entries.some((e) => e.explicitRole === undefined);
+    if (needsPrediction && entries.length > 0 && entries.length <= 5) {
+        const champInputs: (ChampionData & {
+            role?: Role;
+            hovered?: boolean;
+        })[] = [];
+        for (const e of entries) {
+            const champ = getRolePredictionChampion(
+                e.championKey,
+                dataset,
+                dataset30Days,
+            );
+            if (champ) {
+                champInputs.push({
+                    ...champ,
+                    role: e.explicitRole,
+                    hovered: false,
+                });
+            }
+        }
+
+        const topComp = getTeamComps(champInputs).at(0)?.[0];
+        if (topComp) {
+            for (const [role, champKey] of topComp.entries()) {
+                predictedRolesByKey.set(champKey, role);
+            }
+        }
+    }
+
+    const assignedRoles = new Set<Role>(usedExplicitRoles);
+    for (const role of predictedRolesByKey.values()) {
+        assignedRoles.add(role);
+    }
+
+    const resolved: LiveHydratedSlot[] = entries.slice(0, 5).map((e) => {
+        let role = e.explicitRole ?? predictedRolesByKey.get(e.championKey);
+        if (role === undefined) {
+            role = ROLES.find((r) => !assignedRoles.has(r));
+            if (role !== undefined) {
+                assignedRoles.add(role);
+            }
+        }
+        return {
+            championKey: e.championKey,
+            role,
+        };
+    });
+
+    resolved.sort((a, b) => (a.role ?? 99) - (b.role ?? 99));
+    return resolved;
+}
+
+function sameRosterKeys(
+    draftPicks: readonly TeamPick[],
+    liveSlots: readonly LiveHydratedSlot[],
+) {
+    const draftKeys = new Set(
+        draftPicks
+            .map((p) => (p.hovered ? undefined : p.championKey))
+            .filter((k): k is string => k !== undefined),
+    );
+    const liveKeys = new Set(liveSlots.map((s) => s.championKey));
+
+    if (draftKeys.size !== liveKeys.size) return false;
+    for (const key of liveKeys) {
+        if (!draftKeys.has(key)) return false;
+    }
+    return true;
+}
 
 export function computeLoadingRoleSyncPlan(
     snapshot: LiveGameSnapshot,
     dataset: Dataset,
+    dataset30Days: Dataset | undefined,
     allyTeam: readonly TeamPick[],
     opponentTeam: readonly TeamPick[],
 ) {
     const emptyPlan = {
         corrections: [] as LiveRoleCorrection[],
-        initialPopulation: [] as LiveRoleAssignment[],
+        hydrateTeams: undefined as
+            | {
+                  ally: LiveHydratedSlot[];
+                  opponent: LiveHydratedSlot[];
+              }
+            | undefined,
     };
 
     if (
         (snapshot.phase !== "loading" && snapshot.phase !== "in_game") ||
-        !snapshot.activePlayerTeam
+        !snapshot.activePlayerTeam ||
+        snapshot.players.length === 0
     ) {
         return emptyPlan;
     }
 
-    const validAssignments: LiveRoleAssignment[] = [];
+    const allyPlayers = snapshot.players.filter(
+        (p) => p.team === snapshot.activePlayerTeam,
+    );
+    const opponentPlayers = snapshot.players.filter(
+        (p) => p.team !== snapshot.activePlayerTeam,
+    );
+
+    const allyLiveSlots = resolveLiveTeamSlots(
+        allyPlayers,
+        dataset,
+        dataset30Days,
+    );
+    const opponentLiveSlots = resolveLiveTeamSlots(
+        opponentPlayers,
+        dataset,
+        dataset30Days,
+    );
+
+    if (allyLiveSlots.length === 0 && opponentLiveSlots.length === 0) {
+        return emptyPlan;
+    }
+
+    const matchesActiveDraft =
+        sameRosterKeys(allyTeam, allyLiveSlots) &&
+        sameRosterKeys(opponentTeam, opponentLiveSlots);
+
+    if (!matchesActiveDraft) {
+        return {
+            corrections: [] as LiveRoleCorrection[],
+            hydrateTeams: {
+                ally: allyLiveSlots,
+                opponent: opponentLiveSlots,
+            },
+        };
+    }
+
+    // Active draft roster already matches live game (e.g. synced in Champ Select):
+    // ONLY apply role corrections where Riot provides explicit non-empty positions.
+    const corrections: LiveRoleCorrection[] = [];
     for (const player of snapshot.players) {
-        const role = mapRiotPositionToRole(player.position);
-        if (role === undefined) continue;
+        const mappedRole = mapRiotPositionToRole(player.position);
+        if (mappedRole === undefined) continue;
 
         const championKey = resolveDatasetChampionKey(
             player,
@@ -112,46 +276,24 @@ export function computeLoadingRoleSyncPlan(
 
         const team: Team =
             player.team === snapshot.activePlayerTeam ? "ally" : "opponent";
-        validAssignments.push({ team, championKey, role });
-    }
-
-    if (validAssignments.length === 0) {
-        return emptyPlan;
-    }
-
-    const hasAnyPick =
-        allyTeam.some((p) => p.championKey !== undefined) ||
-        opponentTeam.some((p) => p.championKey !== undefined);
-
-    // If DraftContext is empty (e.g. app launched during loading screen),
-    // populate complete Summoner's Rift 5v5 teams cleanly as well.
-    if (!hasAnyPick && validAssignments.length >= 8) {
-        return {
-            corrections: [] as LiveRoleCorrection[],
-            initialPopulation: validAssignments,
-        };
-    }
-
-    const corrections: LiveRoleCorrection[] = [];
-    for (const assignment of validAssignments) {
-        const teamPicks = assignment.team === "ally" ? allyTeam : opponentTeam;
+        const teamPicks = team === "ally" ? allyTeam : opponentTeam;
         const index = teamPicks.findIndex(
-            (slot) => slot.championKey === assignment.championKey,
+            (slot) => slot.championKey === championKey,
         );
         if (index === -1) continue;
 
         const currentSlot = teamPicks[index];
-        if (currentSlot && currentSlot.role !== assignment.role) {
+        if (currentSlot && currentSlot.role !== mappedRole) {
             corrections.push({
-                team: assignment.team,
+                team,
                 index,
-                role: assignment.role,
+                role: mappedRole,
             });
         }
     }
 
     return {
         corrections,
-        initialPopulation: [] as LiveRoleAssignment[],
+        hydrateTeams: undefined,
     };
 }

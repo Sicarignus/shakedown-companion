@@ -483,6 +483,38 @@ export function createDraftContext() {
         });
     };
 
+    const hydrateLiveTeams = (
+        allySlots: { championKey: string; role: Role | undefined }[],
+        opponentSlots: { championKey: string; role: Role | undefined }[],
+        { clearBans = true }: { clearBans?: boolean } = {},
+    ) => {
+        const toPicks = (
+            slots: { championKey: string; role: Role | undefined }[],
+        ): TeamPicks =>
+            Array.from({ length: 5 }, (_, i) => {
+                const slot = slots[i];
+                if (!slot) return emptyPick();
+                return {
+                    championKey: slot.championKey,
+                    role: slot.role,
+                    hovered: false,
+                    lcuRole: slot.role,
+                    roleOverridden: false,
+                };
+            }) as TeamPicks;
+
+        batch(() => {
+            setAllyTeam(reconcile(toPicks(allySlots)));
+            setOpponentTeam(reconcile(toPicks(opponentSlots)));
+            setDismissedClientKeys("ally", reconcile(toTeamBans()));
+            setDismissedClientKeys("opponent", reconcile(toTeamBans()));
+            if (clearBans) {
+                setBans("ally", reconcile(toTeamBans()));
+                setBans("opponent", reconcile(toTeamBans()));
+            }
+        });
+    };
+
     const loadDraftFromHistory = (entry: DraftHistoryEntry) => {
         const toTeamPicks = (
             slots: DraftHistoryEntry["allyTeam"],
@@ -594,6 +626,7 @@ export function createDraftContext() {
         setDismissedClientKeys,
         resetTeam,
         resetAll,
+        hydrateLiveTeams,
         loadDraftFromHistory,
         selection,
         selectedChampionKey,

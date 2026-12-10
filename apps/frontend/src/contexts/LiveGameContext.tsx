@@ -13,6 +13,7 @@ import type {
     LiveGameSnapshot,
     SpellSlot,
 } from "@draftgap/core/src/cooldowns/types";
+import type { Role } from "@draftgap/core/src/models/Role";
 import {
     getLiveGameSnapshot,
     listenLiveGameUpdates,
@@ -45,6 +46,12 @@ function createLiveGameContext() {
         createSignal<InGameViewMode>("cooldowns");
     const [manualRankOverrides, setManualRankOverrides] =
         createSignal<ManualRankOverridesMap>({});
+    const [selectedAllyKey, setSelectedAllyKey] = createSignal<string | null>(
+        null,
+    );
+    const [allyRoleOverrides, setAllyRoleOverrides] = createSignal<
+        Record<string, Role>
+    >({});
 
     const phase = createMemo(() => snapshot().phase);
     const hasManualRankOverrides = createMemo(
@@ -60,9 +67,12 @@ function createLiveGameContext() {
             setSnapshot(next);
             if (next.phase === "in_game" && prevPhase !== "in_game") {
                 setInGameView("cooldowns");
+                setSelectedAllyKey(null);
             }
             if (next.phase === "not_in_game" && prevPhase !== "not_in_game") {
                 setManualRankOverrides({});
+                setSelectedAllyKey(null);
+                setAllyRoleOverrides({});
             }
         });
     };
@@ -127,6 +137,13 @@ function createLiveGameContext() {
         setManualRankOverrides({});
     };
 
+    const setAllyRoleOverride = (allyKey: string, role: Role) => {
+        setAllyRoleOverrides((prev) => ({
+            ...prev,
+            [allyKey]: role,
+        }));
+    };
+
     return {
         snapshot,
         phase,
@@ -137,6 +154,10 @@ function createLiveGameContext() {
         isSpellManuallyOverridden,
         setSpellRankOverride,
         resetManualRankOverrides,
+        selectedAllyKey,
+        setSelectedAllyKey,
+        allyRoleOverrides,
+        setAllyRoleOverride,
     };
 }
 
