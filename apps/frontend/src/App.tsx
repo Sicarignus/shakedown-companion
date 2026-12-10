@@ -1,12 +1,15 @@
 import { Icon } from "solid-heroicons";
 import {
     Component,
-    createEffect,
-    createSignal,
     For,
     Match,
     Show,
     Switch,
+    batch,
+    createEffect,
+    createMemo,
+    createSignal,
+    untrack,
 } from "solid-js";
 import DraftTable from "./components/draft/DraftTable";
 import BanTable from "./components/draft/BanTable";
@@ -17,6 +20,7 @@ import { TeamSidebar } from "./components/draft/TeamSidebar";
 import { MobileTeamStrip } from "./components/draft/MobileTeamStrip";
 import { arrowPath, cog_6Tooth, questionMarkCircle } from "solid-heroicons/solid";
 import AnalysisView from "./components/views/analysis/AnalysisView";
+import EnemyCooldownsView from "./components/views/cooldowns/EnemyCooldownsView";
 import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
 import { useLolClient } from "./contexts/LolClientContext";
@@ -34,6 +38,7 @@ import { FAQDialog } from "./components/dialogs/FAQDialog";
 import shakedownLogo from "./assets/shakedown-logo.png";
 import { useDraftAnalysis } from "./contexts/DraftAnalysisContext";
 import { useDraft } from "./contexts/DraftContext";
+import { useLiveGame } from "./contexts/LiveGameContext";
 import { useDraftHistory } from "./contexts/DraftHistoryContext";
 import { ChampionDraftAnalysisDialog } from "./components/dialogs/ChampionDraftAnalysisDialog";
 import { AnalyzeHoverToggle } from "./components/draft/AnalyzeHoverToggle";
@@ -41,6 +46,10 @@ import { useMedia } from "./hooks/useMedia";
 import { buttonVariants } from "./components/common/Button";
 import { cn } from "./utils/style";
 import { formatPatch } from "./utils/strings";
+import {
+    buildLivePositionSignature,
+    computeLoadingRoleSyncPlan,
+} from "./utils/loadingRoleSync";
 import { LanguageDropdownMenu } from "./components/LanguageMenu";
 import { tooltip } from "./directives/tooltip";
 import { useTooltip } from "./contexts/TooltipContext";
@@ -62,14 +71,101 @@ const App: Component = () => {
         opponentTeam,
         allBans,
         resetAll,
+        setSlotRole,
+        pickChampion,
     } = useDraft();
+    const { snapshot, phase, inGameView, setInGameView } = useLiveGame();
     const { clearLoadedEntry } = useDraftHistory();
     const { hidePopover } = useTooltip();
     const isBanning = () => selection.type === "ban";
+    const isInGame = () => phase() === "in_game";
+    const isFullWidthCooldowns = () =>
+        isInGame() && inGameView() === "cooldowns";
     const hasDraftEntries = () =>
         allyTeam.some((p) => p.championKey !== undefined) ||
         opponentTeam.some((p) => p.championKey !== undefined) ||
         allBans().size > 0;
+
+    let prevLifecyclePhase = phase();
+    createEffect(() => {
+        const currentPhase = phase();
+        if (
+            currentPhase === "loading" &&
+            prevLifecyclePhase !== "loading" &&
+            untrack(() => currentDraftView().type === "draft")
+        ) {
+            setCurrentDraftView({ type: "analysis" });
+        }
+        prevLifecyclePhase = currentPhase;
+    });
+
+    const livePositionSignature = createMemo(() =>
+        buildLivePositionSignature(snapshot()),
+    );
+    let lastAppliedPositionSignature = "";
+
+    createEffect(() => {
+        const currentPhase = phase();
+        const sig = livePositionSignature();
+        const currDataset = dataset();
+
+        if (currentPhase === "not_in_game" || !sig) {
+            lastAppliedPositionSignature = "";
+            return;
+        }
+
+        if (!currDataset || sig === lastAppliedPositionSignature) {
+            return;
+        }
+
+        const currSnapshot = untrack(snapshot);
+        const plan = untrack(() =>
+            computeLoadingRoleSyncPlan(
+                currSnapshot,
+                currDataset,
+                allyTeam,
+                opponentTeam,
+            ),
+        );
+
+        lastAppliedPositionSignature = sig;
+
+        if (plan.initialPopulation.length > 0) {
+            batch(() => {
+                let allyIndex = 0;
+                let opponentIndex = 0;
+                for (const item of plan.initialPopulation) {
+                    const slotIndex =
+                        item.team === "ally" ? allyIndex++ : opponentIndex++;
+                    if (slotIndex >= 5) continue;
+                    pickChampion(
+                        item.team,
+                        slotIndex,
+                        item.championKey,
+                        item.role,
+                        {
+                            updateSelection: false,
+                            resetFilters: false,
+                            updateView: false,
+                        },
+                    );
+                }
+            });
+            return;
+        }
+
+        if (plan.corrections.length > 0) {
+            batch(() => {
+                for (const correction of plan.corrections) {
+                    setSlotRole(
+                        correction.team,
+                        correction.index,
+                        correction.role,
+                    );
+                }
+            });
+        }
+    });
 
     createEffect(() => {
         if (config.disableLeagueClientIntegration) {
@@ -88,6 +184,11 @@ const App: Component = () => {
                   addSuffix: true,
               })
             : "";
+
+    const inGameTabs = [
+        { label: "Ingame Cooldowns", value: "cooldowns" },
+        { label: "Draft Analysis", value: "analysis" },
+    ] as const;
 
     const MainView = () => {
         return (
@@ -125,69 +226,112 @@ const App: Component = () => {
                                 ) => setAnalysisPick({ team, championKey })}
                             />
                         </Dialog>
-                        <div class="flex flex-col min-h-full flex-1">
-                            <ViewTabs
-                                tabs={viewTabs()}
-                                selected={currentDraftView().type}
-                                onChange={(type) =>
-                                    setCurrentDraftView({ type })
+                        <div
+                            class={cn(
+                                "flex flex-col flex-1",
+                                isFullWidthCooldowns()
+                                    ? "h-full min-h-0 overflow-hidden"
+                                    : "min-h-full",
+                            )}
+                        >
+                            <Show
+                                when={isInGame()}
+                                fallback={
+                                    <>
+                                        <ViewTabs
+                                            tabs={viewTabs()}
+                                            selected={currentDraftView().type}
+                                            onChange={(type) =>
+                                                setCurrentDraftView({ type })
+                                            }
+                                            class="hidden lg:block xl:px-8"
+                                        />
+                                        <Switch>
+                                            <Match
+                                                when={
+                                                    currentDraftView().type ==
+                                                    "draft"
+                                                }
+                                            >
+                                                <div class="py-3 lg:py-5 px-4 xl:px-8 h-full overflow-y-hidden flex flex-col">
+                                                    <MobileTeamStrip />
+                                                    <div class="mb-4 flex gap-4">
+                                                        <Search />
+                                                        <div class="hidden lg:flex">
+                                                            <TeamSelector />
+                                                        </div>
+                                                        <RoleFilter class="hidden lg:inline-flex" />
+                                                        <div class="hidden lg:inline-flex gap-3">
+                                                            <FilterMenu />
+                                                            <Show when={isDesktop}>
+                                                                <AnalyzeHoverToggle />
+                                                            </Show>
+                                                        </div>
+                                                    </div>
+                                                    <div class="flex justify-end mb-4 gap-4 lg:hidden">
+                                                        <RoleFilter class="w-full" />
+                                                        <FilterMenu />
+                                                        <AnalyzeHoverToggle />
+                                                    </div>
+                                                    <Show
+                                                        when={isBanning()}
+                                                        fallback={<DraftTable />}
+                                                    >
+                                                        <BanTable />
+                                                    </Show>
+                                                </div>
+                                            </Match>
+                                            <Match
+                                                when={
+                                                    currentDraftView().type ===
+                                                    "analysis"
+                                                }
+                                            >
+                                                <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
+                                                    <AnalysisView />
+                                                </div>
+                                            </Match>
+                                            <Match
+                                                when={
+                                                    currentDraftView().type ===
+                                                    "history"
+                                                }
+                                            >
+                                                <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
+                                                    <DraftHistoryView />
+                                                </div>
+                                            </Match>
+                                            <Match
+                                                when={
+                                                    currentDraftView().type ===
+                                                    "builds"
+                                                }
+                                            >
+                                                <BuildsView />
+                                            </Match>
+                                        </Switch>
+                                    </>
                                 }
-                                class="hidden lg:block xl:px-8"
-                            />
-                            <Switch>
-                                <Match
-                                    when={currentDraftView().type == "draft"}
-                                >
-                                    <div class="py-3 lg:py-5 px-4 xl:px-8 h-full overflow-y-hidden flex flex-col">
-                                        <MobileTeamStrip />
-                                        <div class="mb-4 flex gap-4">
-                                            <Search />
-                                            <div class="hidden lg:flex">
-                                                <TeamSelector />
-                                            </div>
-                                            <RoleFilter class="hidden lg:inline-flex" />
-                                            <div class="hidden lg:inline-flex gap-3">
-                                                <FilterMenu />
-                                                <Show when={isDesktop}>
-                                                    <AnalyzeHoverToggle />
-                                                </Show>
-                                            </div>
+                            >
+                                <ViewTabs
+                                    tabs={inGameTabs}
+                                    selected={inGameView()}
+                                    onChange={(view) => setInGameView(view)}
+                                    class="xl:px-6 shrink-0"
+                                />
+                                <Switch>
+                                    <Match when={inGameView() === "cooldowns"}>
+                                        <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
+                                            <EnemyCooldownsView />
                                         </div>
-                                        <div class="flex justify-end mb-4 gap-4 lg:hidden">
-                                            <RoleFilter class="w-full" />
-                                            <FilterMenu />
-                                            <AnalyzeHoverToggle />
+                                    </Match>
+                                    <Match when={inGameView() === "analysis"}>
+                                        <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
+                                            <AnalysisView />
                                         </div>
-                                        <Show
-                                            when={isBanning()}
-                                            fallback={<DraftTable />}
-                                        >
-                                            <BanTable />
-                                        </Show>
-                                    </div>
-                                </Match>
-                                <Match
-                                    when={
-                                        currentDraftView().type === "analysis"
-                                    }
-                                >
-                                    <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
-                                        <AnalysisView />
-                                    </div>
-                                </Match>
-                                <Match
-                                    when={currentDraftView().type === "history"}
-                                >
-                                    <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
-                                        <DraftHistoryView />
-                                    </div>
-                                </Match>
-                                <Match
-                                    when={currentDraftView().type === "builds"}
-                                >
-                                    <BuildsView />
-                                </Match>
-                            </Switch>
+                                    </Match>
+                                </Switch>
+                            </Show>
                         </div>
                     </Match>
                 </Switch>
@@ -302,46 +446,58 @@ const App: Component = () => {
             <Show
                 when={isMobileLayout()}
                 fallback={
-                    <main
-                        class="h-full grid overflow-hidden"
-                        style={{
-                            "grid-template-columns": "1fr 4fr 1fr",
-                            "grid-template-rows": "100%",
-                        }}
+                    <Show
+                        when={!isFullWidthCooldowns()}
+                        fallback={
+                            <main class="flex-1 min-h-0 h-full overflow-hidden flex flex-col">
+                                <MainView />
+                            </main>
+                        }
                     >
-                        <TeamSidebar team="ally" />
+                        <main
+                            class="h-full grid overflow-hidden"
+                            style={{
+                                "grid-template-columns": "1fr 4fr 1fr",
+                                "grid-template-rows": "100%",
+                            }}
+                        >
+                            <TeamSidebar team="ally" />
 
-                        <MainView />
+                            <MainView />
 
-                        <TeamSidebar team="opponent" />
-                    </main>
+                            <TeamSidebar team="opponent" />
+                        </main>
+                    </Show>
                 }
             >
-                <main class="h-full overflow-hidden">
+                <main class="h-full overflow-hidden flex flex-col">
                     <MainView />
                 </main>
-                <nav class="bg-primary border-t border-neutral-700 flex">
-                    <For each={viewTabs()}>
-                        {(tab) => (
-                            <button
-                                class="flex-1 py-3 uppercase font-semibold text-neutral-500"
-                                classList={{
-                                    "text-neutral-50!":
-                                        currentDraftView().type === tab.value,
-                                }}
-                                onClick={() =>
-                                    setCurrentDraftView({ type: tab.value })
-                                }
-                            >
-                                {tab.value === "analysis"
-                                    ? "Analysis"
-                                    : tab.value === "history"
-                                      ? "History"
-                                      : tab.label}
-                            </button>
-                        )}
-                    </For>
-                </nav>
+                <Show when={!isInGame()}>
+                    <nav class="bg-primary border-t border-neutral-700 flex">
+                        <For each={viewTabs()}>
+                            {(tab) => (
+                                <button
+                                    class="flex-1 py-3 uppercase font-semibold text-neutral-500"
+                                    classList={{
+                                        "text-neutral-50!":
+                                            currentDraftView().type ===
+                                            tab.value,
+                                    }}
+                                    onClick={() =>
+                                        setCurrentDraftView({ type: tab.value })
+                                    }
+                                >
+                                    {tab.value === "analysis"
+                                        ? "Analysis"
+                                        : tab.value === "history"
+                                          ? "History"
+                                          : tab.label}
+                                </button>
+                            )}
+                        </For>
+                    </nav>
+                </Show>
             </Show>
         </div>
     );
