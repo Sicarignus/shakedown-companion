@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getChampionDataFromLolalytics } from "./lolalytics";
+import { getChampionWithSkillOrdersFromLolalytics } from "./lolalytics";
 import {
     DATASET_VERSION,
     deleteDatasetMatchupSynergyData,
@@ -17,6 +17,7 @@ import { assertValidDatasetForPublish, storeDataset } from "./storage/storage";
 import {
     getVersions,
     getChampions,
+    getChampionsFull,
     getRunes,
     getItems,
     type RiotRunePath,
@@ -25,6 +26,12 @@ import {
     getSummonerSpells,
     type RiotSummonerSpell,
 } from "./riot";
+import {
+    type BasicSkillOrder,
+    generateStaticGameData,
+    mergeSkillOrders,
+    storeStaticGameData,
+} from "./static-game-data";
 import type { SummonerSpellData } from "@draftgap/core/src/models/dataset/SummonerSpellData";
 
 const BATCH_SIZE = 10;
@@ -110,8 +117,10 @@ async function main() {
         console.log(
             "Target dataset files:",
             join(outputDir, `v${DATASET_VERSION}`, "current-patch.json"),
-            "and",
+            ",",
             join(outputDir, `v${DATASET_VERSION}`, "30-days.json"),
+            "and",
+            join(outputDir, `v${DATASET_VERSION}`, "static-game-data.json"),
         );
     }
     if (process.argv.includes("--dry-run")) {
@@ -121,14 +130,21 @@ async function main() {
     const currentVersion = (await getVersions())[0];
     console.log("Patch:", currentVersion);
 
-    const [championsData, runes, items, summonerSpells, championsDataCn] =
-        await Promise.all([
-            getChampions(currentVersion),
-            getRunes(currentVersion),
-            getItems(currentVersion),
-            getSummonerSpells(currentVersion),
-            getChampions(currentVersion, "zh_CN"),
-        ]);
+    const [
+        championsData,
+        championsFull,
+        runes,
+        items,
+        summonerSpells,
+        championsDataCn,
+    ] = await Promise.all([
+        getChampions(currentVersion),
+        getChampionsFull(currentVersion),
+        getRunes(currentVersion),
+        getItems(currentVersion),
+        getSummonerSpells(currentVersion),
+        getChampions(currentVersion, "zh_CN"),
+    ]);
 
     const champions = championsData.map((c) => ({
         ...c,
@@ -139,34 +155,48 @@ async function main() {
         },
     }));
 
-    const datasetCurrentPatch = await getDataset(
+    const {
+        dataset: datasetCurrentPatch,
+        skillOrders: currentSkillOrders,
+    } = await getDataset(
         currentVersion,
         champions,
         runes,
         items,
         summonerSpells,
     );
-    const dataset30days = await getDataset(
-        "30",
-        champions,
-        runes,
-        items,
-        summonerSpells,
-    );
+    const { dataset: dataset30days, skillOrders: thirtyDaySkillOrders } =
+        await getDataset("30", champions, runes, items, summonerSpells);
 
     deleteDatasetMatchupSynergyData(datasetCurrentPatch);
 
     assertValidDatasetForPublish(datasetCurrentPatch, "current-patch");
     assertValidDatasetForPublish(dataset30days, "30-days");
 
+    const mergedSkillOrders = mergeSkillOrders(
+        currentSkillOrders,
+        thirtyDaySkillOrders,
+    );
+    const staticGameData = await generateStaticGameData({
+        version: currentVersion,
+        championsFull,
+        items,
+        skillOrders: mergedSkillOrders,
+    });
+
     await storeDataset(datasetCurrentPatch, {
         name: "current-patch",
         outputDir,
     });
     await storeDataset(dataset30days, { name: "30-days", outputDir });
+    await storeStaticGameData(staticGameData, { outputDir });
 
     if (outputDir) {
-        for (const name of ["current-patch", "30-days"]) {
+        for (const name of [
+            "current-patch",
+            "30-days",
+            "static-game-data",
+        ]) {
             const filePath = join(
                 outputDir,
                 `v${DATASET_VERSION}`,
@@ -281,6 +311,11 @@ async function getDataset(
             riotSummonerSpellsToSummonerSpellData(summonerSpells),
     };
 
+    const skillOrders: Record<
+        string,
+        Partial<Record<string, BasicSkillOrder>>
+    > = {};
+
     for (let i = 0; i < champions.length; i += BATCH_SIZE) {
         console.log(
             `Processing batch ${i / BATCH_SIZE} of ${Math.ceil(
@@ -293,13 +328,16 @@ async function getDataset(
                 async (champion) =>
                     [
                         champion,
-                        await getChampionDataFromLolalytics(version, champion),
+                        await getChampionWithSkillOrdersFromLolalytics(
+                            version,
+                            champion,
+                        ),
                     ] as const,
             ),
         );
 
-        for (const [c, champion] of championData) {
-            if (!champion) {
+        for (const [c, result] of championData) {
+            if (!result) {
                 console.log(
                     "Skipping champion " +
                         c.name +
@@ -308,13 +346,19 @@ async function getDataset(
                 continue;
             }
 
-            dataset.championData[champion.key] = champion;
+            dataset.championData[result.championData.key] = result.championData;
+            if (Object.keys(result.skillOrders).length > 0) {
+                skillOrders[result.championData.key] = result.skillOrders;
+            }
         }
     }
 
     removeRankBias(dataset);
 
-    return dataset;
+    return {
+        dataset,
+        skillOrders,
+    };
 }
 
 if (import.meta.main) {

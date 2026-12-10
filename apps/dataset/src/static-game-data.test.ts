@@ -1,0 +1,319 @@
+import { describe, expect, it } from "bun:test";
+import type { QwikLolalyticsData } from "./lolalytics/qwik";
+import type { RiotChampionFull, RiotItem } from "./riot";
+import {
+    buildItemHasteMap,
+    buildStaticGameData,
+    extractCDragonSpellRecharge,
+    extractRoleSkillOrder,
+    mergeSkillOrders,
+    parseBasicSkillOrder,
+    parseItemHaste,
+} from "./static-game-data";
+
+describe("static-game-data generation", () => {
+    it("parses global, basic, and ultimate haste from DDragon item HTML descriptions", () => {
+        expect(
+            parseItemHaste(
+                "<mainText><stats><attention>45</attention> Attack Damage<br><attention>450</attention> Health</stats><br><br><passive>Dragonforce</passive> <br>Gain 25 Basic Ability Haste.</mainText>",
+            ),
+        ).toEqual({
+            abilityHaste: 0,
+            basicAbilityHaste: 25,
+            ultimateHaste: 0,
+        });
+
+        expect(
+            parseItemHaste(
+                "<mainText><stats><attention>90</attention> Ability Power<br><attention>600</attention> Mana<br><attention>15</attention> Ability Haste</stats><br><br><passive>Scorn</passive><br>Gain 20 Ultimate Ability Haste.</mainText>",
+            ),
+        ).toEqual({
+            abilityHaste: 15,
+            basicAbilityHaste: 0,
+            ultimateHaste: 20,
+        });
+
+        expect(
+            parseItemHaste(
+                "<mainText><stats><attention>40</attention> Attack Damage<br><attention>20%</attention> Attack Speed<br><attention>450</attention> Health</stats><br><br><passive>Hexcharged</passive><br>Gain 30 Ultimate Ability Haste.</mainText>",
+            ),
+        ).toEqual({
+            abilityHaste: 0,
+            basicAbilityHaste: 0,
+            ultimateHaste: 30,
+        });
+
+        expect(
+            parseItemHaste(
+                "<mainText><stats><attention>10</attention> Ability Haste<br><attention>45</attention> Move Speed</stats><br><br><passive>Ionian Insight</passive><br>Gain 10 Summoner Spell Haste.</mainText>",
+            ),
+        ).toEqual({
+            abilityHaste: 10,
+            basicAbilityHaste: 0,
+            ultimateHaste: 0,
+        });
+
+        expect(
+            parseItemHaste(
+                "<mainText><stats><attention>60</attention> Ability Power<br><attention>15</attention> Ability Haste</stats><br><br><passive>Control</passive><br>Gain 20 Ability Haste for your abilities with Immobilizing effects.</mainText>",
+            ),
+        ).toEqual({
+            abilityHaste: 15,
+            basicAbilityHaste: 0,
+            ultimateHaste: 0,
+        });
+    });
+
+    it("filters buildItemHasteMap to items with any haste > 0", () => {
+        const items: Record<string, RiotItem> = {
+            "3161": {
+                name: "Spear of Shojin",
+                gold: { total: 3100 },
+                description:
+                    "<mainText><stats><attention>45</attention> Attack Damage</stats><br><passive>Dragonforce</passive><br>Gain 25 Basic Ability Haste.</mainText>",
+            },
+            "3031": {
+                name: "Infinity Edge",
+                gold: { total: 3600 },
+                description:
+                    "<mainText><stats><attention>70</attention> Attack Damage</stats></mainText>",
+            },
+        };
+
+        expect(buildItemHasteMap(items)).toEqual({
+            "3161": {
+                name: "Spear of Shojin",
+                abilityHaste: 0,
+                basicAbilityHaste: 25,
+                ultimateHaste: 0,
+            },
+        });
+    });
+
+    it("extracts CDragon ammo rechargeTime sliced to maxrank and ignores non-charge spells", () => {
+        expect(
+            extractCDragonSpellRecharge(
+                {
+                    spellKey: "w",
+                    ammo: {
+                        maxAmmo: [3, 3, 4, 4, 5, 5],
+                        ammoRechargeTime: [26, 22, 18, 14, 10, 10],
+                    },
+                },
+                5,
+                [0.5, 0.5, 0.5, 0.5, 0.5],
+            ),
+        ).toEqual([26, 22, 18, 14, 10]);
+
+        expect(
+            extractCDragonSpellRecharge(
+                {
+                    spellKey: "r",
+                    ammo: {
+                        maxAmmo: [3, 4, 5, 3, 3, 3],
+                        ammoRechargeTime: [35, 30, 25, 0, 0, 0],
+                    },
+                },
+                3,
+                [0.25, 0.25, 0.25],
+            ),
+        ).toEqual([35, 30, 25]);
+
+        // 1-based fallback safeguard
+        expect(
+            extractCDragonSpellRecharge(
+                {
+                    spellKey: "e",
+                    ammo: {
+                        maxAmmo: [2, 2, 2, 2, 2, 2],
+                        ammoRechargeTime: [0, 12, 11, 10, 9, 8],
+                    },
+                },
+                5,
+                [1, 1, 1, 1, 1],
+            ),
+        ).toEqual([12, 11, 10, 9, 8]);
+
+        // maxAmmo <= 1 (e.g. Taric Q) is excluded
+        expect(
+            extractCDragonSpellRecharge(
+                {
+                    spellKey: "q",
+                    ammo: {
+                        maxAmmo: [0, 0, 0, 0, 0, 0],
+                        ammoRechargeTime: [15, 15, 15, 15, 15, 15],
+                    },
+                },
+                5,
+                [3, 3, 3, 3, 3],
+            ),
+        ).toBeUndefined();
+
+        // Internal recast ammo shorter than cast cooldown (e.g. Warwick W) is excluded
+        expect(
+            extractCDragonSpellRecharge(
+                {
+                    spellKey: "w",
+                    ammo: {
+                        maxAmmo: [2, 2, 2, 2, 2, 2],
+                        ammoRechargeTime: [3, 3, 3, 3, 3, 3],
+                    },
+                },
+                5,
+                [80, 70, 60, 50, 40],
+            ),
+        ).toBeUndefined();
+    });
+
+    it("parses role skill max orders including Udyr R-inclusive builds", () => {
+        expect(parseBasicSkillOrder("QEW")).toEqual(["Q", "E", "W"]);
+        expect(parseBasicSkillOrder("RWQ")).toEqual(["W", "Q", "E"]);
+        expect(parseBasicSkillOrder("")).toBeUndefined();
+
+        const mockQwik = {
+            skillOrder: [
+                ["WEQ", 49, 40.3, 48],
+                ["WQE", 50, 41.2, 49],
+            ],
+            summary: {
+                pick: {
+                    skillpriority: { id: "QEW", n: 10, wr: 50 },
+                },
+            },
+        } as unknown as QwikLolalyticsData;
+
+        expect(extractRoleSkillOrder(mockQwik)).toEqual(["W", "Q", "E"]);
+    });
+
+    it("assembles StaticGameData with charge spells, maxrank slicing, and fallback skillOrders", () => {
+        const championsFull: RiotChampionFull[] = [
+            {
+                id: "MonkeyKing",
+                key: "62",
+                name: "Wukong",
+                spells: [
+                    {
+                        id: "MonkeyKingDoubleAttack",
+                        name: "Crushing Blow",
+                        maxrank: 5,
+                        cooldown: [8, 7.5, 7, 6.5, 6],
+                        image: { full: "MonkeyKingDoubleAttack.png" },
+                    },
+                    {
+                        id: "MonkeyKingDecoy",
+                        name: "Warrior Trickster",
+                        maxrank: 5,
+                        cooldown: [22, 21, 20, 19, 18],
+                        image: { full: "MonkeyKingDecoy.png" },
+                    },
+                    {
+                        id: "MonkeyKingNimbus",
+                        name: "Nimbus Strike",
+                        maxrank: 5,
+                        cooldown: [10, 9.25, 8.5, 7.75, 7],
+                        image: { full: "MonkeyKingNimbus.png" },
+                    },
+                    {
+                        id: "MonkeyKingSpinToWin",
+                        name: "Cyclone",
+                        maxrank: 3,
+                        cooldown: [130, 120, 110],
+                        image: { full: "MonkeyKingSpinToWin.png" },
+                    },
+                ],
+            },
+            {
+                id: "Teemo",
+                key: "17",
+                name: "Teemo",
+                spells: [
+                    {
+                        id: "TeemoQ",
+                        name: "Blinding Dart",
+                        maxrank: 5,
+                        cooldown: [7, 7, 7, 7, 7],
+                        image: { full: "TeemoQ.png" },
+                    },
+                    {
+                        id: "TeemoW",
+                        name: "Move Quick",
+                        maxrank: 5,
+                        cooldown: [14, 14, 14, 14, 14],
+                        image: { full: "TeemoW.png" },
+                    },
+                    {
+                        id: "TeemoE",
+                        name: "Toxic Shot",
+                        maxrank: 5,
+                        cooldown: [0, 0, 0, 0, 0],
+                        image: { full: "TeemoE.png" },
+                    },
+                    {
+                        id: "TeemoR",
+                        name: "Noxious Trap",
+                        maxrank: 3,
+                        cooldown: [0.25, 0.25, 0.25],
+                        image: { full: "TeemoR.png" },
+                    },
+                ],
+            },
+        ];
+
+        const merged = mergeSkillOrders(
+            { "62": { "1": ["Q", "E", "W"] } },
+            { "62": { "0": ["Q", "W", "E"], "1": ["E", "Q", "W"] } },
+        );
+
+        const data = buildStaticGameData({
+            ddragonVersion: "16.24.1",
+            championsFull,
+            items: {
+                "3118": {
+                    name: "Malignance",
+                    gold: { total: 2700 },
+                    description:
+                        "<mainText><stats><attention>15</attention> Ability Haste</stats><passive>Scorn</passive>Gain 20 Ultimate Ability Haste.</mainText>",
+                },
+            },
+            cdragonById: {
+                "17": {
+                    spells: [
+                        {
+                            spellKey: "r",
+                            ammo: {
+                                maxAmmo: [3, 4, 5, 3, 3, 3],
+                                ammoRechargeTime: [35, 30, 25, 0, 0, 0],
+                            },
+                        },
+                    ],
+                },
+            },
+            skillOrders: merged,
+            updatedAt: "2026-12-10T18:00:00.000Z",
+        });
+
+        expect(data.champions["62"]?.alias).toBe("MonkeyKing");
+        expect(data.champions["62"]?.name).toBe("Wukong");
+        expect(data.champions["62"]?.spells[0]?.isChargeSpell).toBeUndefined();
+        expect(data.champions["17"]?.spells[3]).toEqual({
+            slot: "R",
+            id: "TeemoR",
+            name: "Noxious Trap",
+            icon: "TeemoR.png",
+            maxrank: 3,
+            cooldown: [0.25, 0.25, 0.25],
+            rechargeTime: [35, 30, 25],
+            isChargeSpell: true,
+        });
+        expect(data.items["3118"]).toEqual({
+            name: "Malignance",
+            abilityHaste: 15,
+            basicAbilityHaste: 0,
+            ultimateHaste: 20,
+        });
+        expect(data.skillOrders["62"]).toEqual({
+            "0": ["Q", "W", "E"],
+            "1": ["Q", "E", "W"],
+        });
+    });
+});

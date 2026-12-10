@@ -49,11 +49,15 @@ export async function getLolalyticsQwikChampion2(
     //     queryParams.append("vslane", matchupRole);
     // }
 
-    const res = await retry(() =>
-        fetch(`https://a1.lolalytics.com/mega/?${queryParams.toString()}`),
-    );
-
-    const json = (await res.json()) as LolalyticsChampion2Response;
+    const json = await retry(async () => {
+        const res = await fetch(
+            `https://a1.lolalytics.com/mega/?${queryParams.toString()}`,
+        );
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        return (await res.json()) as LolalyticsChampion2Response;
+    });
 
     return json;
 }

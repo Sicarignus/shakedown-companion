@@ -29,6 +29,39 @@ export async function getChampions(version: string, locale = "en_US") {
         }));
 }
 
+export type RiotChampionSpell = {
+    id: string;
+    name: string;
+    maxrank: number;
+    cooldown: number[];
+    image: {
+        full: string;
+    };
+};
+
+export type RiotChampionFull = {
+    id: string;
+    key: string;
+    name: string;
+    spells: RiotChampionSpell[];
+};
+
+export async function getChampionsFull(version: string, locale = "en_US") {
+    const res = await fetch(
+        `https://ddragon.leagueoflegends.com/cdn/${version}/data/${locale}/championFull.json`,
+    );
+    if (!res.ok) {
+        throw new Error(
+            `Failed to fetch championFull.json (${res.status} ${res.statusText})`,
+        );
+    }
+    const json = (await res.json()) as {
+        data: Record<string, RiotChampionFull>;
+    };
+
+    return Object.values(json.data).filter((v) => !v.id.startsWith("Jade_"));
+}
+
 export type RiotRunePath = {
     id: number;
     key: string;
@@ -61,6 +94,7 @@ export async function getRunes(version: string) {
 
 export type RiotItem = {
     name: string;
+    description?: string;
     gold: {
         total: number;
     };

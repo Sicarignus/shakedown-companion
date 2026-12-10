@@ -57,6 +57,7 @@ jobs:
           rm -rf "$PUBLISH_DIR"
           mkdir -p "$PUBLISH_DIR"
           cp -r "${GITHUB_WORKSPACE}/datasets-out/v5" "$PUBLISH_DIR/v5"
+          test -s "$PUBLISH_DIR/v5/static-game-data.json"
 
           cd "$PUBLISH_DIR"
           git init -b datasets

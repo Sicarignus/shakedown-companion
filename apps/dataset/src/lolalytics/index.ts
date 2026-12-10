@@ -10,8 +10,12 @@ import { LOLALYTICS_ROLES, type LolalyticsRole } from "./roles";
 import { getLolalyticsQwikChampion } from "./qwik";
 import { getLolalyticsQwikChampion2 } from "./qwik-champion2";
 import type { RiotChampion } from "../riot";
+import {
+    type BasicSkillOrder,
+    extractRoleSkillOrder,
+} from "../static-game-data";
 
-export async function getChampionDataFromLolalytics(
+export async function getChampionWithSkillOrdersFromLolalytics(
     version: string,
     champion: RiotChampion,
 ) {
@@ -54,6 +58,8 @@ export async function getChampionDataFromLolalytics(
     });
     roleData = [[mainRole, [championData, champion2Data]], ...roleData];
 
+    const skillOrders: Partial<Record<Role, BasicSkillOrder>> = {};
+
     const model: ChampionData = {
         ...champion,
         statsByRole: Object.fromEntries(
@@ -63,6 +69,11 @@ export async function getChampionDataFromLolalytics(
                 }
 
                 const [championData, champion2Data] = data;
+                const roleKey = getRoleFromString(role);
+                const extractedSkillOrder = extractRoleSkillOrder(championData);
+                if (extractedSkillOrder) {
+                    skillOrders[roleKey] = extractedSkillOrder;
+                }
 
                 const rawBanRate =
                     championData.header.br != null
@@ -172,12 +183,26 @@ export async function getChampionDataFromLolalytics(
                     }),
                 };
 
-                return [getRoleFromString(role), championRoleData];
+                return [roleKey, championRoleData];
             }),
         ) as Record<Role, ChampionRoleData>,
     };
 
-    return model;
+    return {
+        championData: model,
+        skillOrders,
+    };
+}
+
+export async function getChampionDataFromLolalytics(
+    version: string,
+    champion: RiotChampion,
+) {
+    const result = await getChampionWithSkillOrdersFromLolalytics(
+        version,
+        champion,
+    );
+    return result?.championData;
 }
 
 /*
