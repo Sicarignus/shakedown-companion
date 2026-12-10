@@ -267,6 +267,29 @@ function MicroBreakdown(props: {
     );
 }
 
+function LaneArrow(props: { direction: "left" | "right" }) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            class="w-3.5 h-3.5 shrink-0"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+        >
+            <path
+                d={
+                    props.direction === "left"
+                        ? "M12.5 8H3.5M7 4.5L3.5 8L7 11.5"
+                        : "M3.5 8H12.5M9 4.5L12.5 8L9 11.5"
+                }
+            />
+        </svg>
+    );
+}
+
 export function LaneBoardTable(props: Props) {
     const { dataset } = useDataset();
     const { config } = useUser();
@@ -303,14 +326,16 @@ export function LaneBoardTable(props: Props) {
         }
         if (delta > 0) {
             return (
-                <span class="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-400/35 text-xs font-body font-bold text-blue-300 tabular-nums whitespace-nowrap">
-                    ◄ {formatSignedDelta(delta)}
+                <span class="inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded bg-blue-500/15 border border-blue-400/35 text-xs font-body font-bold text-blue-300 tabular-nums whitespace-nowrap leading-none">
+                    <LaneArrow direction="left" />
+                    <span>{formatSignedDelta(delta)}</span>
                 </span>
             );
         }
         return (
-            <span class="px-2 py-0.5 rounded bg-red-500/15 border border-red-400/35 text-xs font-body font-bold text-red-300 tabular-nums whitespace-nowrap">
-                +{Math.abs(delta).toFixed(2)} ►
+            <span class="inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded bg-red-500/15 border border-red-400/35 text-xs font-body font-bold text-red-300 tabular-nums whitespace-nowrap leading-none">
+                <span>+{Math.abs(delta).toFixed(2)}</span>
+                <LaneArrow direction="right" />
             </span>
         );
     };
