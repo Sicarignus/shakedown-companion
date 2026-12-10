@@ -9,6 +9,14 @@ export type RiotApiKeyStatus = {
     isCustomPlatform: boolean;
 };
 
+export type TestRiotApiKeyResult = {
+    ok: boolean;
+    status: "not_set" | "ok" | "invalid_key" | "rate_limited" | "error";
+    platform: string;
+    httpStatus?: number;
+    message: string;
+};
+
 export const LIVE_GAME_UPDATE_EVENT = "live-game-update";
 
 export function getLiveGameSnapshot() {
@@ -33,4 +41,8 @@ export function getRiotApiKeyStatus() {
 
 export function setRiotPlatform(platform: string) {
     return invoke<RiotApiKeyStatus>("set_riot_platform", { platform });
+}
+
+export function testRiotApiKey() {
+    return invoke<TestRiotApiKeyResult>("test_riot_api_key");
 }

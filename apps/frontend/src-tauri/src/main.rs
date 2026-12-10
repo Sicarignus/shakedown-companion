@@ -625,7 +625,8 @@ fn main() {
             live_client::get_live_game_snapshot,
             riot_api::set_riot_api_key,
             riot_api::get_riot_api_key_status,
-            riot_api::set_riot_platform
+            riot_api::set_riot_platform,
+            riot_api::test_riot_api_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

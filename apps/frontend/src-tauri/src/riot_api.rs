@@ -55,6 +55,17 @@ pub struct RiotApiKeyStatus {
     pub is_custom_platform: bool,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TestRiotApiKeyResult {
+    pub ok: bool,
+    pub status: String,
+    pub platform: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    pub message: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpectatorPlayerRunes {
@@ -580,6 +591,127 @@ pub(crate) async fn set_riot_platform(
     Ok(snapshot)
 }
 
+fn map_test_key_http_result(
+    status_code: u16,
+    platform: String,
+) -> (KeyHealthStatus, TestRiotApiKeyResult) {
+    match status_code {
+        200 => (
+            KeyHealthStatus::Ok,
+            TestRiotApiKeyResult {
+                ok: true,
+                status: "ok".to_owned(),
+                platform,
+                http_status: Some(200),
+                message: "Key valid".to_owned(),
+            },
+        ),
+        401 | 403 => (
+            KeyHealthStatus::InvalidKey,
+            TestRiotApiKeyResult {
+                ok: false,
+                status: "invalid_key".to_owned(),
+                platform,
+                http_status: Some(status_code),
+                message: "Invalid or expired API key".to_owned(),
+            },
+        ),
+        429 => (
+            KeyHealthStatus::RateLimited,
+            TestRiotApiKeyResult {
+                ok: false,
+                status: "rate_limited".to_owned(),
+                platform,
+                http_status: Some(429),
+                message: "Rate limited by Riot API".to_owned(),
+            },
+        ),
+        other => (
+            KeyHealthStatus::Error,
+            TestRiotApiKeyResult {
+                ok: false,
+                status: "error".to_owned(),
+                platform,
+                http_status: Some(other),
+                message: "Connection or API error".to_owned(),
+            },
+        ),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn test_riot_api_key(
+    app: AppHandle,
+    state: tauri::State<'_, RiotApiState>,
+) -> Result<TestRiotApiKeyResult, String> {
+    let (maybe_key, key_version, custom_platform) = {
+        let inner = state.inner.lock().await;
+        (
+            inner.api_key.as_ref().map(|s| s.0.clone()),
+            inner.key_version,
+            inner.custom_platform.clone(),
+        )
+    };
+
+    let platform = if let Some(custom) = custom_platform {
+        custom
+    } else if let Some(lcu_platform) = detect_lcu_platform(&app).await {
+        let mut inner = state.inner.lock().await;
+        inner.detected_lcu_platform = Some(lcu_platform.clone());
+        lcu_platform
+    } else {
+        let inner = state.inner.lock().await;
+        inner.effective_platform()
+    };
+
+    let Some(api_key) = maybe_key else {
+        return Ok(TestRiotApiKeyResult {
+            ok: false,
+            status: "not_set".to_owned(),
+            platform,
+            http_status: None,
+            message: "No API key saved.".to_owned(),
+        });
+    };
+
+    let test_url = format!(
+        "https://{platform}.api.riotgames.com/lol/platform/v3/champion-rotations"
+    );
+
+    let response = state
+        .client
+        .get(&test_url)
+        .header("X-Riot-Token", &api_key)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await;
+
+    match response {
+        Ok(res) => {
+            let (health, result) =
+                map_test_key_http_result(res.status().as_u16(), platform);
+            let mut inner = state.inner.lock().await;
+            if inner.key_version == key_version {
+                inner.status = health;
+            }
+            Ok(result)
+        }
+        Err(_) => {
+            let mut inner = state.inner.lock().await;
+            if inner.key_version == key_version {
+                inner.status = KeyHealthStatus::Error;
+            }
+            Ok(TestRiotApiKeyResult {
+                ok: false,
+                status: "error".to_owned(),
+                platform,
+                http_status: None,
+                message: "Connection or API error".to_owned(),
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,5 +827,37 @@ mod tests {
         assert_eq!(loaded.api_key.as_deref(), Some("RGAPI-temp-test"));
         assert_eq!(loaded.platform.as_deref(), Some("na1"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn maps_test_riot_api_key_http_statuses_cleanly() {
+        let (h200, r200) = map_test_key_http_result(200, "euw1".to_owned());
+        assert_eq!(h200, KeyHealthStatus::Ok);
+        assert!(r200.ok);
+        assert_eq!(r200.status, "ok");
+        assert_eq!(r200.http_status, Some(200));
+        assert_eq!(r200.message, "Key valid");
+
+        for code in [401u16, 403u16] {
+            let (h, r) = map_test_key_http_result(code, "na1".to_owned());
+            assert_eq!(h, KeyHealthStatus::InvalidKey);
+            assert!(!r.ok);
+            assert_eq!(r.status, "invalid_key");
+            assert_eq!(r.http_status, Some(code));
+            assert_eq!(r.message, "Invalid or expired API key");
+        }
+
+        let (h429, r429) = map_test_key_http_result(429, "kr".to_owned());
+        assert_eq!(h429, KeyHealthStatus::RateLimited);
+        assert!(!r429.ok);
+        assert_eq!(r429.status, "rate_limited");
+        assert_eq!(r429.http_status, Some(429));
+
+        let (h503, r503) = map_test_key_http_result(503, "euw1".to_owned());
+        assert_eq!(h503, KeyHealthStatus::Error);
+        assert!(!r503.ok);
+        assert_eq!(r503.status, "error");
+        assert_eq!(r503.http_status, Some(503));
+        assert_eq!(r503.message, "Connection or API error");
     }
 }

@@ -3,14 +3,18 @@ import { calculateEnemyCooldowns } from "@draftgap/core/src/cooldowns/calculateC
 import type {
     CalculatedSpellCooldown,
     EnemyCooldownStatus,
+    EnemyHasteBreakdown,
 } from "@draftgap/core/src/cooldowns/types";
 import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
 import { useUser } from "../../../contexts/UserContext";
+import { tooltip } from "../../../directives/tooltip";
 import { championName } from "../../../utils/i18n";
 import { cn } from "../../../utils/style";
 import { RoleIcon } from "../../icons/roles/RoleIcon";
+// eslint-disable-next-line
+tooltip;
 
 function formatCooldownSeconds(seconds: number | null) {
     if (seconds === null) {
@@ -22,13 +26,104 @@ function formatCooldownSeconds(seconds: number | null) {
     return `${seconds.toFixed(1)}s`;
 }
 
+function formatHasteValue(ah: number) {
+    return Number.isInteger(ah) ? String(ah) : ah.toFixed(1);
+}
+
 function getEnemyOverrideKey(enemy: EnemyCooldownStatus) {
     return enemy.riotId.trim() ? enemy.riotId : enemy.championId;
+}
+
+function buildApplicableHasteDetails(
+    spell: CalculatedSpellCooldown,
+    haste: EnemyHasteBreakdown,
+) {
+    const s = haste.sources;
+    const isUlt = spell.slot === "R";
+    const totalAh = haste.global + (isUlt ? haste.ultimate : haste.basic);
+    const itemsAh = s.itemsGlobal + (isUlt ? s.itemsUltimate : s.itemsBasic);
+
+    const parts: string[] = [];
+    if (itemsAh > 0) {
+        parts.push(`Items +${formatHasteValue(itemsAh)}`);
+    }
+    if (s.hextechDrakes > 0) {
+        parts.push(
+            s.hextechDrakeCount > 1
+                ? `Hextech Drakes +${s.hextechDrakes} (${s.hextechDrakeCount})`
+                : `Hextech Drake +${s.hextechDrakes}`,
+        );
+    }
+    if (s.ahShard > 0) {
+        parts.push(`AH Shard +${s.ahShard}`);
+    }
+    if (s.transcendence > 0) {
+        parts.push(`Transcendence +${s.transcendence}`);
+    }
+    if (!isUlt && s.legendHaste > 0) {
+        parts.push(
+            `Legend: Haste +${formatHasteValue(s.legendHaste)} (${s.legendHasteStacks}/10)`,
+        );
+    }
+    if (isUlt && s.ultimateHunter > 0) {
+        parts.push(
+            `Ult Hunter +${s.ultimateHunter} (${s.ultimateHunterStacks}/5)`,
+        );
+    }
+
+    return {
+        totalAh,
+        parts,
+    };
+}
+
+function SpellHasteTooltip(props: {
+    spell: CalculatedSpellCooldown;
+    haste: EnemyHasteBreakdown;
+    displayRank: number;
+}) {
+    const details = createMemo(() =>
+        buildApplicableHasteDetails(props.spell, props.haste),
+    );
+    const baseCdText = () => formatCooldownSeconds(props.spell.baseCooldown);
+
+    return (
+        <div class="flex flex-col gap-1 text-xs font-body max-w-[260px]">
+            <div class="flex items-center justify-between gap-3 border-b border-white/10 pb-1">
+                <span class="font-semibold text-neutral-100 truncate">
+                    {props.spell.name} ({props.spell.slot})
+                </span>
+                <span class="text-[11px] text-neutral-400 shrink-0">
+                    {props.spell.isUnlearned
+                        ? "Pre-6 (Rank 1)"
+                        : `Rank ${props.displayRank}/${props.spell.maxrank}`}
+                </span>
+            </div>
+            <div class="text-neutral-200 tabular-nums">
+                Base <span class="font-semibold">{baseCdText()}</span> &middot;{" "}
+                <span class="font-semibold text-sky-300">
+                    {formatHasteValue(details().totalAh)} AH
+                </span>
+                <Show
+                    when={details().parts.length > 0}
+                    fallback={
+                        <span class="text-neutral-400"> &mdash; No haste</span>
+                    }
+                >
+                    <span class="text-neutral-300">
+                        {" "}
+                        &mdash; {details().parts.join(", ")}
+                    </span>
+                </Show>
+            </div>
+        </div>
+    );
 }
 
 function CompactSpellCell(props: {
     enemyKey: string;
     spell: CalculatedSpellCooldown;
+    haste: EnemyHasteBreakdown;
     ddragonVersion: string;
 }) {
     const { isSpellManuallyOverridden, setSpellRankOverride } = useLiveGame();
@@ -44,40 +139,52 @@ function CompactSpellCell(props: {
 
     return (
         <div
+            data-tooltip-delay="120"
             class={cn(
-                "group rounded bg-neutral-900/95 border px-2 py-1 min-w-0 flex flex-col justify-between transition-colors",
+                "group rounded-md bg-neutral-900/95 border px-2.5 py-2 min-w-0 flex flex-col justify-between gap-1.5 transition-colors",
                 isOverridden()
                     ? "border-amber-500/45 bg-amber-500/[0.04]"
-                    : "border-white/10 hover:border-white/15",
+                    : "border-white/10 hover:border-white/20",
             )}
+            // @ts-ignore
+            use:tooltip={{
+                placement: "top",
+                content: () => (
+                    <SpellHasteTooltip
+                        spell={props.spell}
+                        haste={props.haste}
+                        displayRank={displayRank()}
+                    />
+                ),
+            }}
         >
-            <div class="flex items-center gap-1.5 min-w-0">
-                <div class="relative w-5 h-5 sm:w-6 sm:h-6 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+                <div class="relative w-[clamp(28px,2.2vw,36px)] h-[clamp(28px,2.2vw,36px)] rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0">
                     <img
                         src={`https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/spell/${props.spell.icon}`}
                         alt={props.spell.name}
                         loading="lazy"
                         class="w-full h-full object-cover"
                     />
-                    <span class="absolute bottom-0 right-0 px-0.5 text-[9px] font-bold leading-none bg-black/85 text-neutral-100 rounded-tl">
+                    <span class="absolute bottom-0 right-0 px-1 text-[9px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
                         {props.spell.slot}
                     </span>
                 </div>
-                <span class="text-[11px] font-body text-neutral-400 truncate flex-1 min-w-0">
+                <span class="text-xs xl:text-[13px] font-body font-medium text-neutral-300 truncate flex-1 min-w-0">
                     {props.spell.name}
                 </span>
                 <Show when={props.spell.isChargeSpell}>
-                    <span class="px-1 py-0 rounded text-[9px] font-semibold uppercase tracking-wider bg-sky-500/15 border border-sky-400/30 text-sky-300 shrink-0 leading-tight">
+                    <span class="px-1 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider bg-sky-500/15 border border-sky-400/30 text-sky-300 shrink-0 leading-none">
                         CHG
                     </span>
                 </Show>
             </div>
 
-            <div class="flex items-end justify-between gap-1 mt-1 min-w-0">
-                <div class="flex items-baseline gap-1 min-w-0">
+            <div class="flex items-end justify-between gap-1.5 min-w-0">
+                <div class="flex items-baseline gap-1.5 min-w-0">
                     <span
                         class={cn(
-                            "tabular-nums font-bold text-base sm:text-lg leading-none tracking-tight",
+                            "tabular-nums font-bold text-[clamp(1.25rem,1.75vw,1.625rem)] leading-none tracking-tight",
                             isDimmedUnlearned()
                                 ? "text-neutral-300 opacity-55"
                                 : "text-neutral-50",
@@ -86,7 +193,7 @@ function CompactSpellCell(props: {
                         {formatCooldownSeconds(props.spell.effectiveCooldown)}
                     </span>
                     <Show when={isDimmedUnlearned()}>
-                        <span class="text-[9px] font-semibold uppercase px-1 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-400 leading-none shrink-0">
+                        <span class="text-[10px] font-semibold uppercase px-1 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-400 leading-none shrink-0">
                             LV 6
                         </span>
                     </Show>
@@ -97,7 +204,7 @@ function CompactSpellCell(props: {
                         type="button"
                         aria-label={`Decrease ${props.spell.slot} rank`}
                         disabled={displayRank() <= minRank()}
-                        class="w-4 h-4 rounded flex items-center justify-center bg-neutral-800/80 hover:bg-neutral-700 border border-white/10 text-[11px] font-semibold text-neutral-200 leading-none opacity-45 group-hover:opacity-100 focus-within:opacity-100 transition-opacity disabled:opacity-20 disabled:pointer-events-none"
+                        class="w-[18px] h-[18px] rounded flex items-center justify-center bg-neutral-800/85 hover:bg-neutral-700 border border-white/10 text-xs font-semibold text-neutral-200 leading-none opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity disabled:opacity-20 disabled:pointer-events-none"
                         onClick={() =>
                             setSpellRankOverride(
                                 props.enemyKey,
@@ -111,10 +218,10 @@ function CompactSpellCell(props: {
                     </button>
                     <span
                         class={cn(
-                            "text-[10px] font-semibold tabular-nums px-1 py-0.5 rounded leading-none",
+                            "text-[11px] font-semibold tabular-nums px-1.5 py-0.5 rounded leading-none",
                             isOverridden()
                                 ? "text-amber-300 bg-amber-500/15"
-                                : "text-neutral-400 bg-neutral-800/70",
+                                : "text-neutral-300 bg-neutral-800/75",
                         )}
                     >
                         R{displayRank()}
@@ -123,7 +230,7 @@ function CompactSpellCell(props: {
                         type="button"
                         aria-label={`Increase ${props.spell.slot} rank`}
                         disabled={displayRank() >= props.spell.maxrank}
-                        class="w-4 h-4 rounded flex items-center justify-center bg-neutral-800/80 hover:bg-neutral-700 border border-white/10 text-[11px] font-semibold text-neutral-200 leading-none opacity-45 group-hover:opacity-100 focus-within:opacity-100 transition-opacity disabled:opacity-20 disabled:pointer-events-none"
+                        class="w-[18px] h-[18px] rounded flex items-center justify-center bg-neutral-800/85 hover:bg-neutral-700 border border-white/10 text-xs font-semibold text-neutral-200 leading-none opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity disabled:opacity-20 disabled:pointer-events-none"
                         onClick={() =>
                             setSpellRankOverride(
                                 props.enemyKey,
@@ -159,9 +266,9 @@ function CompactEnemyRow(props: {
         props.enemy.role !== null ? SHORT_ROLE_LABELS[props.enemy.role] : "ENM";
 
     return (
-        <div class="bg-[#16171b] border border-white/10 border-l-2 border-l-red-500/75 rounded-md px-2.5 py-1.5 flex flex-col sm:flex-row sm:items-center gap-2 min-w-0 min-[1100px]:flex-1 min-h-[66px]">
-            <div class="sm:w-32 md:w-36 shrink-0 flex items-center gap-2 min-w-0">
-                <div class="relative w-[34px] h-[34px] rounded overflow-hidden border border-red-500/35 bg-neutral-950 shrink-0">
+        <div class="bg-[#16171b] border border-white/10 border-l-2 border-l-red-500/80 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
+            <div class="sm:w-36 xl:w-44 shrink-0 flex items-center gap-2.5 min-w-0">
+                <div class="relative w-[clamp(38px,3vw,48px)] h-[clamp(38px,3vw,48px)] rounded-md overflow-hidden border border-red-500/40 bg-neutral-950 shrink-0">
                     <img
                         src={`https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/champion/${props.enemy.championAlias}.png`}
                         alt={displayName()}
@@ -171,31 +278,32 @@ function CompactEnemyRow(props: {
                 </div>
                 <div class="min-w-0 flex-1">
                     <div class="flex items-center justify-between gap-1">
-                        <span class="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                        <span class="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                             <Show when={props.enemy.role !== null}>
                                 <RoleIcon
                                     role={props.enemy.role!}
-                                    class="w-3 h-3 text-neutral-400"
+                                    class="w-3.5 h-3.5 text-neutral-400"
                                 />
                             </Show>
                             <span>{roleLabel()}</span>
                         </span>
-                        <span class="text-[10px] font-semibold uppercase tabular-nums px-1 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-200 leading-none">
+                        <span class="text-[11px] font-semibold uppercase tabular-nums px-1.5 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-200 leading-none">
                             LV {props.enemy.level}
                         </span>
                     </div>
-                    <div class="text-xs sm:text-sm font-semibold text-neutral-100 truncate mt-0.5 leading-tight">
+                    <div class="text-sm xl:text-base font-semibold text-neutral-100 truncate mt-0.5 leading-tight">
                         {displayName()}
                     </div>
                 </div>
             </div>
 
-            <div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <For each={props.enemy.spells}>
                     {(spell) => (
                         <CompactSpellCell
                             enemyKey={enemyKey()}
                             spell={spell}
+                            haste={props.enemy.haste}
                             ddragonVersion={props.ddragonVersion}
                         />
                     )}
@@ -233,20 +341,20 @@ export function EnemyCooldownsPanel() {
     const ddragonVersion = () => staticGameData()?.ddragonVersion ?? "";
 
     return (
-        <section class="flex flex-col min-w-0 min-h-0 bg-[#131418] border border-white/10 rounded-lg p-2.5 sm:p-3">
-            <div class="flex items-center justify-between gap-2 mb-2 shrink-0">
+        <section class="flex flex-col min-w-0 min-h-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5">
+            <div class="flex items-center justify-between gap-2 mb-2.5 shrink-0">
                 <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-1 h-4 rounded-full bg-red-500/80 shrink-0" />
-                    <h2 class="text-sm sm:text-base font-semibold tracking-wide uppercase text-neutral-100 truncate">
+                    <span class="w-1 h-5 rounded-full bg-red-500/85 shrink-0" />
+                    <h2 class="text-base sm:text-lg font-semibold tracking-wide uppercase text-neutral-100 truncate">
                         Enemy Cooldowns
                     </h2>
                 </div>
 
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center gap-2 shrink-0">
                     <Show when={hasManualRankOverrides()}>
                         <button
                             type="button"
-                            class="text-[11px] uppercase px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/10 text-neutral-200 transition"
+                            class="text-xs uppercase px-2.5 py-1 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/10 text-neutral-200 transition"
                             onClick={resetManualRankOverrides}
                         >
                             Reset Ranks
@@ -254,7 +362,7 @@ export function EnemyCooldownsPanel() {
                     </Show>
                     <span
                         class={cn(
-                            "px-2 py-0.5 rounded-full text-[11px] font-body border",
+                            "px-2.5 py-0.5 rounded-full text-xs font-body border",
                             runesActive()
                                 ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
                                 : "bg-neutral-800/90 border-white/10 text-neutral-400",
@@ -297,7 +405,7 @@ export function EnemyCooldownsPanel() {
                         </div>
                     }
                 >
-                    <div class="flex-1 min-h-0 flex flex-col gap-1.5 min-[1100px]:overflow-y-auto">
+                    <div class="flex-1 min-h-0 flex flex-col justify-between gap-2 min-[1100px]:overflow-y-auto">
                         <For each={enemies()}>
                             {(enemy) => (
                                 <CompactEnemyRow

@@ -227,4 +227,50 @@ describe("item-builds extraction", () => {
             "3020",
         ]);
     });
+
+    it("never labels a lower-WR build as HIGHEST_WR and preserves 2 distinct starter sets", () => {
+        const qwik = {
+            header: { n: 10000 },
+            startSet: [
+                ["1056_2003_2003", 52.0, 82.0, 8200],
+                ["1056_2003", 51.0, 6.0, 600], // potion-count variant of primary
+                ["1055_2003", 50.5, 3.5, 350], // distinct 2nd starter set
+            ],
+            supportItem: [[0, 52.0, 100, 10000]],
+            boots: [[3020, 52.5, 85.0, 8500]],
+            builtBootSet3: [
+                ["3087_3020_3124", 54.5, 45.0, 4500],
+                ["6672_3020_3124", 50.2, 15.0, 1500],
+                ["3142_3020_3004", 49.0, 10.0, 1000],
+            ],
+            item1: [
+                [3087, 56.0, 55.0, 5500], // highest WR AND highest PR
+                [6672, 48.0, 25.0, 2500],
+                [3142, 47.0, 15.0, 1500],
+            ],
+            item2: [
+                [3124, 54.0, 80.0, 8000],
+                [3004, 48.0, 15.0, 1500],
+            ],
+            item3: [
+                [3302, 54.0, 60.0, 6000],
+                [3115, 51.0, 20.0, 2000],
+            ],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const build = extractRoleItemBuild(qwik, mockDdragonItems, "current-patch")!;
+        expect(build.starters).toHaveLength(2);
+        expect(build.starters[0]?.itemIds).toEqual(["1056", "2003", "2003"]);
+        expect(build.starters[1]?.itemIds).toEqual(["1055", "2003"]);
+
+        expect(build.coreBuilds[0]?.label).toBe("MOST_POPULAR");
+        // Since MOST_POPULAR already has the highest WR, no build is labeled HIGHEST_WR
+        expect(build.coreBuilds.some((b) => b.label === "HIGHEST_WR")).toBe(false);
+        expect(build.coreBuilds.slice(1).every((b) => b.label === "ALT_POPULAR")).toBe(
+            true,
+        );
+        expect(build.coreBuilds.length).toBeGreaterThanOrEqual(2);
+    });
 });

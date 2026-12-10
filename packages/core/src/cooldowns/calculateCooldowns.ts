@@ -1,4 +1,5 @@
 import { mapRiotPositionToRole } from "../draft/history";
+import { Role } from "../models/Role";
 import { inferSpellRanks } from "./inferSpellRanks";
 import type {
     CalculatedSpellCooldown,
@@ -19,6 +20,12 @@ const PERK_ULTIMATE_HUNTER = 8106;
 
 const RAW_CHAMPION_PREFIX = /^game_character_displayname_/i;
 const LEVEL_1_ULT_CHAMPIONS = new Set(["43", "60", "76", "77", "126"]); // Karma, Elise, Nidalee, Udyr, Jayce
+const EPIC_MONSTER_EVENTS = new Set([
+    "DragonKill",
+    "BaronKill",
+    "HeraldKill",
+    "HordeKill",
+]);
 
 function normalizeIdentifier(value: string | undefined) {
     return value?.trim().toLowerCase() ?? "";
@@ -174,13 +181,39 @@ function countUniqueEnemyTakedowns(
     return Math.min(5, victims.size);
 }
 
-function computeLegendHasteStacks(player: LivePlayerData) {
+function countEpicMonsterTakedowns(
+    snapshot: LiveGameSnapshot,
+    player: LivePlayerData,
+) {
+    let count = 0;
+    for (const event of snapshot.events) {
+        if (!EPIC_MONSTER_EVENTS.has(event.eventName)) continue;
+        const participated =
+            matchesPlayerName(event.killerName, player) ||
+            (event.assisters ?? []).some((a) => matchesPlayerName(a, player));
+        if (participated) {
+            count++;
+        }
+    }
+    return count;
+}
+
+function computeLegendHasteStacks(
+    snapshot: LiveGameSnapshot,
+    player: LivePlayerData,
+    role: Role | null,
+) {
+    const epicMonsterTakedowns = countEpicMonsterTakedowns(snapshot, player);
+    const csDivisor = role === Role.Jungle ? 16 : 25;
     return Math.min(
         10,
         Math.max(
             0,
             Math.floor(
-                player.kills + player.assists + player.creepScore / 25,
+                player.kills +
+                    player.assists +
+                    epicMonsterTakedowns +
+                    player.creepScore / csDivisor,
             ),
         ),
     );
@@ -245,35 +278,41 @@ export function calculateEnemyCooldowns(
         const perkIds = runes?.perkIds ?? [];
         const hasRuneData = runes !== undefined;
 
-        let globalAh = enemyHextechDrakes * 5;
-        let basicAh = 0;
-        let ultimateAh = 0;
+        const hextechDrakes = enemyHextechDrakes * 5;
+        let itemsGlobal = 0;
+        let itemsBasic = 0;
+        let itemsUltimate = 0;
 
         for (const itemId of player.itemIds) {
             const item = staticData.items[String(itemId)];
             if (!item) continue;
-            globalAh += item.abilityHaste;
-            basicAh += item.basicAbilityHaste;
-            ultimateAh += item.ultimateHaste;
+            itemsGlobal += item.abilityHaste;
+            itemsBasic += item.basicAbilityHaste;
+            itemsUltimate += item.ultimateHaste;
         }
 
-        if (perkIds.includes(PERK_ABILITY_HASTE_SHARD)) {
-            globalAh += 8;
-        }
-        if (perkIds.includes(PERK_TRANSCENDENCE)) {
-            if (level >= 8) {
-                globalAh += 10;
-            } else if (level >= 5) {
-                globalAh += 5;
-            }
-        }
-        if (perkIds.includes(PERK_LEGEND_HASTE)) {
-            basicAh += computeLegendHasteStacks(player) * 1.5;
-        }
-        if (perkIds.includes(PERK_ULTIMATE_HUNTER)) {
-            const uniqueTakedowns = countUniqueEnemyTakedowns(snapshot, player);
-            ultimateAh += 6 + 5 * uniqueTakedowns;
-        }
+        const ahShard = perkIds.includes(PERK_ABILITY_HASTE_SHARD) ? 8 : 0;
+        const transcendence = perkIds.includes(PERK_TRANSCENDENCE)
+            ? level >= 8
+                ? 10
+                : level >= 5
+                  ? 5
+                  : 0
+            : 0;
+        const legendHasteStacks = perkIds.includes(PERK_LEGEND_HASTE)
+            ? computeLegendHasteStacks(snapshot, player, role)
+            : 0;
+        const legendHaste = legendHasteStacks * 1.5;
+        const ultimateHunterStacks = perkIds.includes(PERK_ULTIMATE_HUNTER)
+            ? countUniqueEnemyTakedowns(snapshot, player)
+            : 0;
+        const ultimateHunter = perkIds.includes(PERK_ULTIMATE_HUNTER)
+            ? 6 + 5 * ultimateHunterStacks
+            : 0;
+
+        const globalAh = itemsGlobal + hextechDrakes + ahShard + transcendence;
+        const basicAh = itemsBasic + legendHaste;
+        const ultimateAh = itemsUltimate + ultimateHunter;
 
         const overrides =
             manualRankOverrides?.[player.riotId] ??
@@ -358,6 +397,19 @@ export function calculateEnemyCooldowns(
                 global: globalAh,
                 basic: basicAh,
                 ultimate: ultimateAh,
+                sources: {
+                    itemsGlobal,
+                    hextechDrakes,
+                    hextechDrakeCount: enemyHextechDrakes,
+                    ahShard,
+                    transcendence,
+                    itemsBasic,
+                    legendHaste,
+                    legendHasteStacks,
+                    itemsUltimate,
+                    ultimateHunter,
+                    ultimateHunterStacks,
+                },
             },
             hasRuneData,
             spells,

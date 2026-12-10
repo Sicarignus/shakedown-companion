@@ -1,4 +1,4 @@
-import { For, JSXElement, Show, createSignal, onMount } from "solid-js";
+import { JSXElement, Show, createSignal, onMount } from "solid-js";
 import { ButtonGroup, ButtonGroupOption } from "../common/ButtonGroup";
 import { InfoTooltip } from "../common/InfoTooltip";
 import { Switch } from "../common/Switch";
@@ -12,31 +12,13 @@ import { DraftTablePlacement } from "@draftgap/core/src/models/user/Config";
 import { DialogContent, DialogHeader, DialogTitle } from "../common/Dialog";
 import {
     RiotApiKeyStatus,
+    TestRiotApiKeyResult,
     getRiotApiKeyStatus,
     setRiotApiKey,
-    setRiotPlatform,
+    testRiotApiKey,
 } from "../../api/live-api";
 import { cn } from "../../utils/style";
 import { CurveTuner } from "./CurveTuner";
-
-const RIOT_PLATFORM_OPTIONS = [
-    { value: "auto", label: "Auto" },
-    { value: "EUW1", label: "EUW1" },
-    { value: "EUN1", label: "EUN1" },
-    { value: "NA1", label: "NA1" },
-    { value: "KR", label: "KR" },
-    { value: "TR1", label: "TR1" },
-    { value: "BR1", label: "BR1" },
-    { value: "LA1", label: "LA1" },
-    { value: "LA2", label: "LA2" },
-    { value: "OC1", label: "OC1" },
-    { value: "JP1", label: "JP1" },
-    { value: "RU", label: "RU" },
-    { value: "ME1", label: "ME1" },
-    { value: "SG2", label: "SG2" },
-    { value: "TW2", label: "TW2" },
-    { value: "VN2", label: "VN2" },
-] as const;
 
 const DEFAULT_RIOT_STATUS: RiotApiKeyStatus = {
     hasKey: false,
@@ -95,6 +77,8 @@ export default function SettingsDialog() {
     const [riotStatus, setRiotStatus] =
         createSignal<RiotApiKeyStatus>(DEFAULT_RIOT_STATUS);
     const [riotBusy, setRiotBusy] = createSignal(false);
+    const [riotTestResult, setRiotTestResult] =
+        createSignal<TestRiotApiKeyResult | null>(null);
 
     onMount(() => {
         if (!isDesktop) return;
@@ -107,6 +91,7 @@ export default function SettingsDialog() {
         const trimmed = riotKeyInput().trim();
         if (!trimmed || riotBusy()) return;
         setRiotBusy(true);
+        setRiotTestResult(null);
         try {
             const next = await setRiotApiKey(trimmed);
             setRiotStatus(next);
@@ -118,9 +103,38 @@ export default function SettingsDialog() {
         }
     };
 
+    const handleTestRiotKey = async () => {
+        if (riotBusy() || !riotStatus().hasKey) return;
+        setRiotBusy(true);
+        try {
+            const res = await testRiotApiKey();
+            setRiotTestResult(res);
+            const refreshed = await getRiotApiKeyStatus().catch(() => null);
+            if (refreshed) {
+                setRiotStatus(refreshed);
+            } else {
+                setRiotStatus((prev) => ({
+                    ...prev,
+                    status: res.status,
+                    platform: res.platform,
+                }));
+            }
+        } catch {
+            setRiotTestResult({
+                ok: false,
+                status: "error",
+                platform: riotStatus().platform,
+                message: "Connection or API error",
+            });
+        } finally {
+            setRiotBusy(false);
+        }
+    };
+
     const handleClearRiotKey = async () => {
         if (riotBusy()) return;
         setRiotBusy(true);
+        setRiotTestResult(null);
         try {
             const next = await setRiotApiKey(null);
             setRiotStatus(next);
@@ -132,24 +146,7 @@ export default function SettingsDialog() {
         }
     };
 
-    const handlePlatformChange = async (platform: string) => {
-        if (riotBusy()) return;
-        setRiotBusy(true);
-        try {
-            const next = await setRiotPlatform(platform);
-            setRiotStatus(next);
-        } catch {
-            // Ignore unsupported platform failure
-        } finally {
-            setRiotBusy(false);
-        }
-    };
-
     const riotStatusPill = () => getRiotStatusPill(riotStatus());
-    const selectedPlatformValue = () =>
-        riotStatus().isCustomPlatform
-            ? riotStatus().platform.toUpperCase()
-            : "auto";
 
     const metaFocusOptions: ButtonGroupOption<MetaFocus>[] = MetaFocus.map(
         (focus) => ({
@@ -427,6 +424,14 @@ export default function SettingsDialog() {
                         </button>
                         <button
                             type="button"
+                            disabled={riotBusy() || !riotStatus().hasKey}
+                            onClick={() => void handleTestRiotKey()}
+                            class="px-3 py-1.5 rounded-md bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/35 text-xs uppercase font-semibold text-blue-200 transition disabled:opacity-40 disabled:pointer-events-none"
+                        >
+                            Test Key
+                        </button>
+                        <button
+                            type="button"
                             disabled={riotBusy()}
                             onClick={() => void handleClearRiotKey()}
                             class="px-3 py-1.5 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-white/10 text-xs uppercase font-semibold text-neutral-300 transition disabled:opacity-40 disabled:pointer-events-none"
@@ -435,44 +440,31 @@ export default function SettingsDialog() {
                         </button>
                     </div>
 
-                    <div class="mt-3 flex items-center justify-between gap-4">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <span class="text-lg uppercase">
-                                Region / Platform
+                    <div class="mt-2 flex items-center justify-between gap-3 text-xs font-body">
+                        <span class="text-neutral-400">
+                            Region:{" "}
+                            <span class="text-neutral-200 font-semibold">
+                                {riotStatus().platform.toUpperCase()} (Auto)
                             </span>
-                            <span class="text-xs font-body text-neutral-400">
-                                {riotStatus().platform.toUpperCase()}
-                                <Show when={!riotStatus().isCustomPlatform}>
-                                    {" "}
-                                    (Auto)
-                                </Show>
-                            </span>
-                        </div>
-                        <select
-                            aria-label="Riot Region / Platform"
-                            disabled={riotBusy()}
-                            value={selectedPlatformValue()}
-                            onChange={(e) =>
-                                void handlePlatformChange(
-                                    e.currentTarget.value,
-                                )
-                            }
-                            class="rounded-md bg-neutral-900 border border-white/10 px-2.5 py-1.5 text-sm font-body text-neutral-100 focus:outline-none focus:border-white/30 disabled:opacity-40"
-                        >
-                            <For each={RIOT_PLATFORM_OPTIONS}>
-                                {(option) => (
-                                    <option
-                                        value={option.value}
-                                        selected={
-                                            selectedPlatformValue() ===
-                                            option.value
-                                        }
-                                    >
-                                        {option.label}
-                                    </option>
-                                )}
-                            </For>
-                        </select>
+                        </span>
+                        <Show when={riotTestResult()}>
+                            {(res) => (
+                                <span
+                                    class={cn(
+                                        "font-semibold",
+                                        res().ok
+                                            ? "text-emerald-300"
+                                            : "text-red-300",
+                                    )}
+                                >
+                                    {res().ok
+                                        ? `Valid (${res().platform.toUpperCase()})`
+                                        : res().status === "invalid_key"
+                                          ? "Invalid / Expired Key"
+                                          : res().message}
+                                </span>
+                            )}
+                        </Show>
                     </div>
                 </div>
             </Show>

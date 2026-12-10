@@ -94,10 +94,25 @@ export type CalculatedSpellCooldown = {
     isUnlearned: boolean;
 };
 
+export type EnemyHasteSources = {
+    itemsGlobal: number;
+    hextechDrakes: number;
+    hextechDrakeCount: number;
+    ahShard: number;
+    transcendence: number;
+    itemsBasic: number;
+    legendHaste: number;
+    legendHasteStacks: number;
+    itemsUltimate: number;
+    ultimateHunter: number;
+    ultimateHunterStacks: number;
+};
+
 export type EnemyHasteBreakdown = {
     global: number;
     basic: number;
     ultimate: number;
+    sources: EnemyHasteSources;
 };
 
 export type EnemyCooldownStatus = {

@@ -225,19 +225,36 @@ function extractStarters(
 
     parsed.sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
 
-    const result: StarterBuildEntry[] = [];
-    for (const entry of parsed) {
-        if (result.length === 0) {
-            result.push(entry);
-            continue;
-        }
-        if (result.length >= 2) break;
-        if (entry.pickrate >= 0.05 && entry.games >= minGamesFloor) {
-            result.push(entry);
-        }
-    }
+    const primary = parsed[0];
+    if (!primary) return [];
 
-    return result;
+    const nonPotionSig = (itemIds: readonly string[]) => {
+        const core = itemIds.filter((id) => id !== "2003" && id !== "2055");
+        return (core.length > 0 ? core : itemIds).join("_");
+    };
+
+    const primarySig = nonPotionSig(primary.itemIds);
+    const minSecondaryFloor = Math.min(10, minGamesFloor);
+
+    // Prefer a genuinely distinct 2nd starter path (e.g. Doran's Ring + 2 Pots AND
+    // Sapphire Crystal + Refillable) over a potion-count variant of the primary starter.
+    const distinctSecondary = parsed.find(
+        (entry, index) =>
+            index > 0 &&
+            nonPotionSig(entry.itemIds) !== primarySig &&
+            entry.pickrate >= 0.02 &&
+            entry.games >= minSecondaryFloor,
+    );
+    const fallbackSecondary =
+        distinctSecondary ??
+        parsed.find(
+            (entry, index) =>
+                index > 0 &&
+                entry.pickrate >= 0.05 &&
+                entry.games >= minGamesFloor,
+        );
+
+    return fallbackSecondary ? [primary, fallbackSecondary] : [primary];
 }
 
 function extractBoots(
@@ -521,6 +538,7 @@ function extractCoreBuilds(
         (a, b) => b.rawWeight - a.rawWeight || b.games - a.games,
     );
     const mostPopular = sortedByPick[0]!;
+    const mostPopularWr = round4(mostPopular.winrate);
 
     const qualified = candidates.filter((c) => {
         const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
@@ -528,14 +546,18 @@ function extractCoreBuilds(
     });
 
     const highestWr = [...qualified]
-        .filter((c) => c.canonicalKey !== mostPopular.canonicalKey)
+        .filter(
+            (c) =>
+                c.canonicalKey !== mostPopular.canonicalKey &&
+                round4(c.winrate) > mostPopularWr,
+        )
         .sort((a, b) => b.winrate - a.winrate || b.rawWeight - a.rawWeight)[0];
 
-    const altPopular = sortedByPick.find((c) => {
+    const altQualifying = sortedByPick.filter((c) => {
         if (c.canonicalKey === mostPopular.canonicalKey) return false;
         if (highestWr && c.canonicalKey === highestWr.canonicalKey) return false;
         const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
-        return relPr >= 0.05 || (c.games >= 50 && relPr >= 0.03);
+        return relPr >= 0.04 || (c.games >= minSampleFloor && relPr >= 0.025);
     });
 
     const result: CoreBuildEntry[] = [
@@ -544,7 +566,7 @@ function extractCoreBuilds(
             itemIds: mostPopular.itemIds,
             games: Math.max(1, mostPopular.games),
             pickrate: round4(mostPopular.rawWeight),
-            winrate: round4(mostPopular.winrate),
+            winrate: mostPopularWr,
         },
     ];
 
@@ -558,13 +580,14 @@ function extractCoreBuilds(
         });
     }
 
-    if (altPopular) {
+    for (const alt of altQualifying) {
+        if (result.length >= 3) break;
         result.push({
             label: "ALT_POPULAR",
-            itemIds: altPopular.itemIds,
-            games: Math.max(1, altPopular.games),
-            pickrate: round4(altPopular.rawWeight),
-            winrate: round4(altPopular.winrate),
+            itemIds: alt.itemIds,
+            games: Math.max(1, alt.games),
+            pickrate: round4(alt.rawWeight),
+            winrate: round4(alt.winrate),
         });
     }
 

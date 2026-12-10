@@ -534,7 +534,24 @@ describe("calculateEnemyCooldowns", () => {
         const blitz = out[0]!;
         expect(blitz.hasRuneData).toBe(true);
         // 30 (items) + 5 (1 Hextech) + 8 (shard) + 10 (Transcendence Lv9) = 53
-        expect(blitz.haste).toEqual({ global: 53, basic: 0, ultimate: 0 });
+        expect(blitz.haste).toEqual({
+            global: 53,
+            basic: 0,
+            ultimate: 0,
+            sources: {
+                itemsGlobal: 30,
+                hextechDrakes: 5,
+                hextechDrakeCount: 1,
+                ahShard: 8,
+                transcendence: 10,
+                itemsBasic: 0,
+                legendHaste: 0,
+                legendHasteStacks: 0,
+                itemsUltimate: 0,
+                ultimateHunter: 0,
+                ultimateHunterStacks: 0,
+            },
+        });
         const q = blitz.spells.find((s) => s.slot === "Q")!;
         expect(q.rank).toBe(5);
         expect(q.baseCooldown).toBe(16);
@@ -602,7 +619,24 @@ describe("calculateEnemyCooldowns", () => {
 
         const out = calculateEnemyCooldowns(snapshot, staticData);
         const noc = out[0]!;
-        expect(noc.haste).toEqual({ global: 15, basic: 0, ultimate: 71 });
+        expect(noc.haste).toEqual({
+            global: 15,
+            basic: 0,
+            ultimate: 71,
+            sources: {
+                itemsGlobal: 15,
+                hextechDrakes: 0,
+                hextechDrakeCount: 0,
+                ahShard: 0,
+                transcendence: 0,
+                itemsBasic: 0,
+                legendHaste: 0,
+                legendHasteStacks: 0,
+                itemsUltimate: 50,
+                ultimateHunter: 21,
+                ultimateHunterStacks: 3,
+            },
+        });
         const r = noc.spells.find((s) => s.slot === "R")!;
         expect(r.rank).toBe(2);
         expect(r.baseCooldown).toBe(130);
@@ -642,7 +676,24 @@ describe("calculateEnemyCooldowns", () => {
 
         const out = calculateEnemyCooldowns(snapshot, staticData);
         const noc = out[0]!;
-        expect(noc.haste).toEqual({ global: 0, basic: 40, ultimate: 0 });
+        expect(noc.haste).toEqual({
+            global: 0,
+            basic: 40,
+            ultimate: 0,
+            sources: {
+                itemsGlobal: 0,
+                hextechDrakes: 0,
+                hextechDrakeCount: 0,
+                ahShard: 0,
+                transcendence: 0,
+                itemsBasic: 25,
+                legendHaste: 15,
+                legendHasteStacks: 10,
+                itemsUltimate: 0,
+                ultimateHunter: 0,
+                ultimateHunterStacks: 0,
+            },
+        });
         const q = noc.spells.find((s) => s.slot === "Q")!;
         const r = noc.spells.find((s) => s.slot === "R")!;
         expect(q.effectiveCooldown).toBeCloseTo(8 * (100 / 140), 5);
@@ -795,5 +846,83 @@ describe("calculateEnemyCooldowns", () => {
         expect(karmaR.rank).toBe(1);
         expect(karmaR.isUnlearned).toBe(false);
         expect(karmaR.effectiveCooldown).toBe(40);
+    });
+
+    it("counts epic monster takedowns and jungle CS divisor (/16) in Legend: Haste stacks and haste.sources", () => {
+        const snapshot: LiveGameSnapshot = {
+            phase: "in_game",
+            gameTime: 900,
+            activePlayerTeam: "ORDER",
+            activePlayerRiotId: "Ally#EUW",
+            players: [
+                {
+                    riotId: "NocJung#EUW",
+                    championName: "Nocturne",
+                    rawChampionName: "game_character_displayname_Nocturne",
+                    team: "CHAOS",
+                    position: "JUNGLE",
+                    level: 8,
+                    itemIds: [],
+                    kills: 1,
+                    assists: 1,
+                    creepScore: 64, // 64 / 16 = 4 stacks (jungle divisor)
+                },
+            ],
+            events: [
+                {
+                    eventName: "DragonKill",
+                    eventTime: 350,
+                    killerName: "NocJung#EUW",
+                },
+                {
+                    eventName: "HordeKill",
+                    eventTime: 400,
+                    killerName: "EnemyTop#EUW",
+                    assisters: ["NocJung"],
+                },
+                {
+                    eventName: "HeraldKill",
+                    eventTime: 650,
+                    killerName: "NocJung",
+                },
+                {
+                    eventName: "BaronKill",
+                    eventTime: 850,
+                    killerName: "SomeoneElse#EUW",
+                },
+            ],
+            spectatorRunes: [
+                {
+                    championId: 56,
+                    teamId: 200,
+                    perkIds: [9105], // Legend: Haste -> 1 kill + 1 assist + 3 epic monsters + floor(64/16)=4 = 9 stacks (13.5 Basic AH)
+                },
+            ],
+        };
+
+        const out = calculateEnemyCooldowns(snapshot, staticData);
+        const noc = out[0]!;
+        expect(noc.haste).toEqual({
+            global: 0,
+            basic: 13.5,
+            ultimate: 0,
+            sources: {
+                itemsGlobal: 0,
+                hextechDrakes: 0,
+                hextechDrakeCount: 0,
+                ahShard: 0,
+                transcendence: 0,
+                itemsBasic: 0,
+                legendHaste: 13.5,
+                legendHasteStacks: 9,
+                itemsUltimate: 0,
+                ultimateHunter: 0,
+                ultimateHunterStacks: 0,
+            },
+        });
+        const q = noc.spells.find((s) => s.slot === "Q")!;
+        const r = noc.spells.find((s) => s.slot === "R")!;
+        expect(q.effectiveCooldown).toBeCloseTo(8 * (100 / 113.5), 5);
+        expect(r.effectiveCooldown).toBe(160);
     });
 });
