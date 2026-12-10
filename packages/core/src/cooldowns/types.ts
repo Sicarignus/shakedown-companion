@@ -1,3 +1,4 @@
+import type { StaticItemMeta } from "../builds/types";
 import type { Role } from "../models/Role";
 
 export type SpellSlot = "Q" | "W" | "E" | "R";
@@ -35,6 +36,7 @@ export type StaticGameData = {
     champions: Record<string, StaticChampionData>;
     items: Record<string, StaticItemHaste>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
+    itemMeta?: Record<string, StaticItemMeta>;
 };
 
 export type LiveGamePhase = "not_in_game" | "loading" | "in_game";
@@ -89,6 +91,7 @@ export type CalculatedSpellCooldown = {
     baseCooldown: number | null;
     effectiveCooldown: number | null;
     isChargeSpell: boolean;
+    isUnlearned: boolean;
 };
 
 export type EnemyHasteBreakdown = {

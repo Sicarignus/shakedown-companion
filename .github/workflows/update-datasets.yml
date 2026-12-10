@@ -58,6 +58,7 @@ jobs:
           mkdir -p "$PUBLISH_DIR"
           cp -r "${GITHUB_WORKSPACE}/datasets-out/v5" "$PUBLISH_DIR/v5"
           test -s "$PUBLISH_DIR/v5/static-game-data.json"
+          test -s "$PUBLISH_DIR/v5/item-builds.json"
 
           cd "$PUBLISH_DIR"
           git init -b datasets

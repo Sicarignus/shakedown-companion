@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type { RiotChampionFull, RiotItem } from "./riot";
+import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
 import {
     buildItemHasteMap,
+    buildItemMetaMap,
     buildStaticGameData,
     extractCDragonSpellRecharge,
     extractRoleSkillOrder,
@@ -315,5 +317,95 @@ describe("static-game-data generation", () => {
             "0": ["Q", "W", "E"],
             "1": ["Q", "E", "W"],
         });
+    });
+
+    it("builds compact itemMeta with recursive components, duplicate preservation, and Ornn baseItemId", () => {
+        const items: Record<string, RiotItem> = {
+            "1036": {
+                name: "Long Sword",
+                gold: { total: 350 },
+                image: { full: "1036.png" },
+            },
+            "1037": {
+                name: "Pickaxe",
+                gold: { total: 875 },
+                image: { full: "1037.png" },
+            },
+            "3134": {
+                name: "Serrated Dirk",
+                gold: { total: 1000 },
+                from: ["1036", "1036"],
+                image: { full: "3134.png" },
+            },
+            "3071": {
+                name: "Black Cleaver",
+                gold: { total: 3000 },
+                from: ["3134", "1037"],
+                description:
+                    "<mainText><stats><attention>20</attention> Ability Haste</stats></mainText>",
+                image: { full: "3071.png" },
+            },
+            "7005": {
+                name: "Obsidian Cleaver",
+                gold: { total: 3000 },
+                from: ["3071"],
+                requiredAlly: "Ornn",
+                image: { full: "7005.png" },
+            },
+            "9999": {
+                name: "Unreferenced Arena Trinket",
+                gold: { total: 5000 },
+                image: { full: "9999.png" },
+            },
+        };
+
+        const mockItemBuilds: ItemBuildsDataset = {
+            updatedAt: "2026-12-10T20:00:00.000Z",
+            ddragonVersion: "16.24.1",
+            builds: {
+                "122": {
+                    "0": {
+                        games: 1000,
+                        source: "current-patch",
+                        starters: [],
+                        boots: [],
+                        coreBuilds: [
+                            {
+                                label: "MOST_POPULAR",
+                                itemIds: ["3071", "3071", "3071"],
+                                games: 500,
+                                pickrate: 0.5,
+                                winrate: 0.52,
+                            },
+                        ],
+                        situational: [],
+                    },
+                },
+            },
+        };
+
+        const hasteMap = buildItemHasteMap(items);
+        const itemMeta = buildItemMetaMap(items, hasteMap, mockItemBuilds);
+
+        expect(itemMeta["3134"]).toEqual({
+            name: "Serrated Dirk",
+            icon: "3134.png",
+            goldTotal: 1000,
+            from: ["1036", "1036"],
+        });
+        expect(itemMeta["1036"]).toEqual({
+            name: "Long Sword",
+            icon: "1036.png",
+            goldTotal: 350,
+        });
+        expect(itemMeta["7005"]).toEqual({
+            name: "Obsidian Cleaver",
+            icon: "7005.png",
+            goldTotal: 3000,
+            from: ["3071"],
+            baseItemId: "3071",
+        });
+        // Unreferenced unrelated items stay excluded to keep static-game-data.json compact
+        expect(itemMeta["9999"]).toBeUndefined();
     });
 });

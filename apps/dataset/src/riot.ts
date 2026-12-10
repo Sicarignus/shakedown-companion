@@ -95,6 +95,14 @@ export async function getRunes(version: string) {
 export type RiotItem = {
     name: string;
     description?: string;
+    from?: string[];
+    into?: string[];
+    tags?: string[];
+    maps?: Record<string, boolean>;
+    requiredAlly?: string;
+    image?: {
+        full: string;
+    };
     gold: {
         total: number;
     };

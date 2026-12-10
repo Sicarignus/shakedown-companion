@@ -1,3 +1,7 @@
+import type {
+    ItemBuildsDataset,
+    StaticItemMeta,
+} from "@draftgap/core/src/builds/types";
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,6 +46,7 @@ export type StaticGameData = {
     champions: Record<string, StaticChampionData>;
     items: Record<string, StaticItemHasteData>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
+    itemMeta: Record<string, StaticItemMeta>;
 };
 
 export type CDragonSpell = {
@@ -312,12 +317,133 @@ export function mergeSkillOrders(
     return merged;
 }
 
+export function isOrnnMasterworkItem(id: string, item: RiotItem | undefined) {
+    if (!item) return false;
+    if (item.requiredAlly === "Ornn") return true;
+    // Legacy Ornn Masterwork items sit in 7000-7049 (7050 is GP placeholder)
+    const numId = Number(id);
+    return (
+        Number.isInteger(numId) &&
+        numId >= 7000 &&
+        numId < 7050 &&
+        Boolean(item.from?.length === 1)
+    );
+}
+
+export function resolveOrnnBaseItemId(
+    id: string,
+    item: RiotItem,
+    allItems: Record<string, RiotItem>,
+) {
+    if (item.from?.length === 1) {
+        const candidate = item.from[0];
+        if (candidate && allItems[candidate]) {
+            return candidate;
+        }
+    }
+
+    const targetName = item.name.trim().toLowerCase();
+    for (const [candidateId, candidateItem] of Object.entries(allItems)) {
+        if (candidateId === id) continue;
+        if (isOrnnMasterworkItem(candidateId, candidateItem)) continue;
+        if (candidateItem.maps?.["11"] === false) continue;
+        if (candidateItem.name.trim().toLowerCase() === targetName) {
+            return candidateId;
+        }
+    }
+
+    return undefined;
+}
+
+function collectReferencedBuildItemIds(itemBuilds?: ItemBuildsDataset) {
+    const ids = new Set<string>();
+    if (!itemBuilds) return ids;
+
+    for (const champRoles of Object.values(itemBuilds.builds)) {
+        for (const roleBuild of Object.values(champRoles ?? {})) {
+            if (!roleBuild) continue;
+            for (const starter of roleBuild.starters) {
+                for (const id of starter.itemIds) ids.add(id);
+            }
+            for (const boot of roleBuild.boots) {
+                ids.add(boot.itemId);
+            }
+            for (const core of roleBuild.coreBuilds) {
+                for (const id of core.itemIds) ids.add(id);
+            }
+            for (const sit of roleBuild.situational) {
+                ids.add(sit.itemId);
+            }
+        }
+    }
+
+    return ids;
+}
+
+export function buildItemMetaMap(
+    ddragonItems: Record<string, RiotItem>,
+    itemHasteMap: Record<string, StaticItemHasteData>,
+    itemBuilds?: ItemBuildsDataset,
+) {
+    const itemMeta: Record<string, StaticItemMeta> = {};
+    const queue: string[] = [
+        ...collectReferencedBuildItemIds(itemBuilds),
+        ...Object.keys(itemHasteMap),
+    ];
+
+    for (const [id, item] of Object.entries(ddragonItems)) {
+        if (isOrnnMasterworkItem(id, item)) {
+            queue.push(id);
+        }
+    }
+
+    const visited = new Set<string>();
+    while (queue.length > 0) {
+        const id = queue.shift()!;
+        if (visited.has(id)) continue;
+        visited.add(id);
+
+        const item = ddragonItems[id];
+        if (!item) continue;
+
+        const meta: StaticItemMeta = {
+            name: item.name,
+            icon: item.image?.full ?? `${id}.png`,
+            goldTotal: item.gold?.total ?? 0,
+        };
+
+        if (item.from && item.from.length > 0) {
+            meta.from = [...item.from];
+            for (const compId of item.from) {
+                if (!visited.has(compId)) {
+                    queue.push(compId);
+                }
+            }
+        }
+
+        if (isOrnnMasterworkItem(id, item)) {
+            const baseItemId = resolveOrnnBaseItemId(id, item, ddragonItems);
+            if (baseItemId) {
+                meta.baseItemId = baseItemId;
+                if (!visited.has(baseItemId)) {
+                    queue.push(baseItemId);
+                }
+            }
+        }
+
+        itemMeta[id] = meta;
+    }
+
+    return itemMeta;
+}
+
 export function buildStaticGameData({
     ddragonVersion,
     championsFull,
     items,
     cdragonById,
     skillOrders,
+    itemBuilds,
     updatedAt = new Date().toISOString(),
 }: {
     ddragonVersion: string;
@@ -325,6 +451,7 @@ export function buildStaticGameData({
     items: Record<string, RiotItem>;
     cdragonById: Record<string, CDragonChampion | undefined>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
+    itemBuilds?: ItemBuildsDataset;
     updatedAt?: string;
 }): StaticGameData {
     const champions: Record<string, StaticChampionData> = {};
@@ -378,12 +505,16 @@ export function buildStaticGameData({
         };
     }
 
+    const itemHasteMap = buildItemHasteMap(items);
+    const itemMeta = buildItemMetaMap(items, itemHasteMap, itemBuilds);
+
     return {
         ddragonVersion,
         updatedAt,
         champions,
-        items: buildItemHasteMap(items),
+        items: itemHasteMap,
         skillOrders,
+        itemMeta,
     };
 }
 
@@ -392,11 +523,13 @@ export async function generateStaticGameData({
     championsFull,
     items,
     skillOrders,
+    itemBuilds,
 }: {
     version: string;
     championsFull: readonly RiotChampionFull[];
     items: Record<string, RiotItem>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
+    itemBuilds?: ItemBuildsDataset;
 }) {
     console.log(
         `Fetching CommunityDragon spell metadata for ${championsFull.length} champions (concurrency=${CDRAGON_CONCURRENCY})...`,
@@ -416,6 +549,7 @@ export async function generateStaticGameData({
         items,
         cdragonById,
         skillOrders,
+        itemBuilds,
     });
 }
 

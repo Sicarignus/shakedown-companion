@@ -18,6 +18,7 @@ const PERK_LEGEND_HASTE = 9105;
 const PERK_ULTIMATE_HUNTER = 8106;
 
 const RAW_CHAMPION_PREFIX = /^game_character_displayname_/i;
+const LEVEL_1_ULT_CHAMPIONS = new Set(["43", "60", "76", "77", "126"]); // Karma, Elise, Nidalee, Udyr, Jayce
 
 function normalizeIdentifier(value: string | undefined) {
     return value?.trim().toLowerCase() ?? "";
@@ -290,12 +291,19 @@ export function calculateEnemyCooldowns(
             (spell) => {
                 const rank = ranks[spell.slot];
                 const isChargeSpell = Boolean(spell.isChargeSpell);
+                const hasLevel1Ultimate =
+                    LEVEL_1_ULT_CHAMPIONS.has(champion.id) ||
+                    spell.maxrank === 1 ||
+                    spell.maxrank === 4 ||
+                    spell.maxrank === 6;
+                const isUnlearned =
+                    spell.slot === "R" && rank <= 0 && !hasLevel1Ultimate;
                 const cooldownSource =
                     isChargeSpell && spell.rechargeTime?.length
                         ? spell.rechargeTime
                         : spell.cooldown;
 
-                if (rank <= 0 || cooldownSource.length === 0) {
+                if (cooldownSource.length === 0) {
                     return {
                         slot: spell.slot,
                         id: spell.id,
@@ -306,12 +314,16 @@ export function calculateEnemyCooldowns(
                         baseCooldown: null,
                         effectiveCooldown: null,
                         isChargeSpell,
+                        isUnlearned,
                     };
                 }
 
+                // Always display at least Rank 1 scaled cooldown even when
+                // basic spells (Lv 1-2) or R (pre-6) sit at rank 0.
+                const effectiveRank = Math.max(1, rank);
                 const baseCd =
                     cooldownSource[
-                        Math.min(rank - 1, cooldownSource.length - 1)
+                        Math.min(effectiveRank - 1, cooldownSource.length - 1)
                     ] ?? 0;
                 const totalPoolAh =
                     spell.slot === "R"
@@ -330,6 +342,7 @@ export function calculateEnemyCooldowns(
                     baseCooldown: baseCd,
                     effectiveCooldown: effectiveCd,
                     isChargeSpell,
+                    isUnlearned,
                 };
             },
         );

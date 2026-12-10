@@ -26,12 +26,14 @@ import {
     getSummonerSpells,
     type RiotSummonerSpell,
 } from "./riot";
+import type { RoleItemBuildData } from "@draftgap/core/src/builds/types";
 import {
     type BasicSkillOrder,
     generateStaticGameData,
     mergeSkillOrders,
     storeStaticGameData,
 } from "./static-game-data";
+import { buildItemBuildsDataset, storeItemBuilds } from "./item-builds";
 import type { SummonerSpellData } from "@draftgap/core/src/models/dataset/SummonerSpellData";
 
 const BATCH_SIZE = 10;
@@ -121,6 +123,8 @@ async function main() {
             join(outputDir, `v${DATASET_VERSION}`, "30-days.json"),
             "and",
             join(outputDir, `v${DATASET_VERSION}`, "static-game-data.json"),
+            ",",
+            join(outputDir, `v${DATASET_VERSION}`, "item-builds.json"),
         );
     }
     if (process.argv.includes("--dry-run")) {
@@ -158,6 +162,7 @@ async function main() {
     const {
         dataset: datasetCurrentPatch,
         skillOrders: currentSkillOrders,
+        roleBuilds: currentRoleBuilds,
     } = await getDataset(
         currentVersion,
         champions,
@@ -165,13 +170,22 @@ async function main() {
         items,
         summonerSpells,
     );
-    const { dataset: dataset30days, skillOrders: thirtyDaySkillOrders } =
-        await getDataset("30", champions, runes, items, summonerSpells);
+    const {
+        dataset: dataset30days,
+        skillOrders: thirtyDaySkillOrders,
+        roleBuilds: thirtyDayRoleBuilds,
+    } = await getDataset("30", champions, runes, items, summonerSpells);
 
     deleteDatasetMatchupSynergyData(datasetCurrentPatch);
 
     assertValidDatasetForPublish(datasetCurrentPatch, "current-patch");
     assertValidDatasetForPublish(dataset30days, "30-days");
+
+    const itemBuilds = buildItemBuildsDataset({
+        ddragonVersion: currentVersion,
+        currentBuilds: currentRoleBuilds,
+        thirtyDayBuilds: thirtyDayRoleBuilds,
+    });
 
     const mergedSkillOrders = mergeSkillOrders(
         currentSkillOrders,
@@ -182,6 +196,7 @@ async function main() {
         championsFull,
         items,
         skillOrders: mergedSkillOrders,
+        itemBuilds,
     });
 
     await storeDataset(datasetCurrentPatch, {
@@ -190,12 +205,14 @@ async function main() {
     });
     await storeDataset(dataset30days, { name: "30-days", outputDir });
     await storeStaticGameData(staticGameData, { outputDir });
+    await storeItemBuilds(itemBuilds, { outputDir });
 
     if (outputDir) {
         for (const name of [
             "current-patch",
             "30-days",
             "static-game-data",
+            "item-builds",
         ]) {
             const filePath = join(
                 outputDir,
@@ -315,6 +332,12 @@ async function getDataset(
         string,
         Partial<Record<string, BasicSkillOrder>>
     > = {};
+    const roleBuilds: Record<
+        string,
+        Partial<Record<string, RoleItemBuildData>>
+    > = {};
+    const source: "current-patch" | "30-days" =
+        version === "30" ? "30-days" : "current-patch";
 
     for (let i = 0; i < champions.length; i += BATCH_SIZE) {
         console.log(
@@ -331,6 +354,7 @@ async function getDataset(
                         await getChampionWithSkillOrdersFromLolalytics(
                             version,
                             champion,
+                            { items, source },
                         ),
                     ] as const,
             ),
@@ -350,6 +374,9 @@ async function getDataset(
             if (Object.keys(result.skillOrders).length > 0) {
                 skillOrders[result.championData.key] = result.skillOrders;
             }
+            if (Object.keys(result.roleBuilds).length > 0) {
+                roleBuilds[result.championData.key] = result.roleBuilds;
+            }
         }
     }
 
@@ -358,6 +385,7 @@ async function getDataset(
     return {
         dataset,
         skillOrders,
+        roleBuilds,
     };
 }
 

@@ -705,7 +705,95 @@ describe("calculateEnemyCooldowns", () => {
         expect(caitW.baseCooldown).toBe(26);
         expect(caitW.effectiveCooldown).toBeCloseTo(26 * (100 / 110), 5);
         expect(caitR.rank).toBe(0);
-        expect(caitR.baseCooldown).toBeNull();
-        expect(caitR.effectiveCooldown).toBeNull();
+        expect(caitR.isUnlearned).toBe(true);
+        expect(caitR.baseCooldown).toBe(90);
+        expect(caitR.effectiveCooldown).toBeCloseTo(90 * (100 / 110), 5);
+    });
+
+    it("calculates Rank-1 Haste-scaled cooldowns at Level 1 for all Q/W/E/R spells with isUnlearned only on standard R", () => {
+        const snapshot: LiveGameSnapshot = {
+            phase: "in_game",
+            gameTime: 45,
+            activePlayerTeam: "ORDER",
+            activePlayerRiotId: "Ally#EUW",
+            players: [
+                {
+                    riotId: "BlitzLv1#EUW",
+                    championName: "Blitzcrank",
+                    rawChampionName: "game_character_displayname_Blitzcrank",
+                    team: "CHAOS",
+                    position: "UTILITY",
+                    level: 1,
+                    itemIds: [],
+                    kills: 0,
+                    assists: 0,
+                    creepScore: 0,
+                },
+                {
+                    riotId: "UdyrLv1#EUW",
+                    championName: "Udyr",
+                    rawChampionName: "game_character_displayname_Udyr",
+                    team: "CHAOS",
+                    position: "JUNGLE",
+                    level: 1,
+                    itemIds: [],
+                    kills: 0,
+                    assists: 0,
+                    creepScore: 0,
+                },
+                {
+                    riotId: "KarmaLv1#EUW",
+                    championName: "Karma",
+                    rawChampionName: "game_character_displayname_Karma",
+                    team: "CHAOS",
+                    position: "MIDDLE",
+                    level: 1,
+                    itemIds: [],
+                    kills: 0,
+                    assists: 0,
+                    creepScore: 0,
+                },
+            ],
+            events: [],
+            spectatorRunes: [
+                {
+                    championId: 53,
+                    teamId: 200,
+                    perkIds: [5007], // +8 Ability Haste shard at Level 1
+                },
+            ],
+        };
+
+        const out = calculateEnemyCooldowns(snapshot, staticData);
+        const udyr = out[0]!;
+        const karma = out[1]!;
+        const blitz = out[2]!;
+
+        // Standard champion at Level 1: Q/W/E always visible (isUnlearned: false),
+        // R shows Rank 1 scaled by Lv1 Haste while marked isUnlearned: true
+        for (const slot of ["Q", "W", "E"] as const) {
+            const spell = blitz.spells.find((s) => s.slot === slot)!;
+            expect(spell.isUnlearned).toBe(false);
+            expect(spell.baseCooldown).not.toBeNull();
+            expect(spell.effectiveCooldown).toBeCloseTo(
+                spell.baseCooldown! * (100 / 108),
+                5,
+            );
+        }
+        const blitzR = blitz.spells.find((s) => s.slot === "R")!;
+        expect(blitzR.rank).toBe(0);
+        expect(blitzR.isUnlearned).toBe(true);
+        expect(blitzR.baseCooldown).toBe(60);
+        expect(blitzR.effectiveCooldown).toBeCloseTo(60 * (100 / 108), 5);
+
+        // Special Level-1 Ult champions have isUnlearned: false on R at Level 1
+        const udyrR = udyr.spells.find((s) => s.slot === "R")!;
+        expect(udyrR.isUnlearned).toBe(false);
+        expect(udyrR.effectiveCooldown).toBe(6);
+
+        const karmaR = karma.spells.find((s) => s.slot === "R")!;
+        expect(karmaR.rank).toBe(1);
+        expect(karmaR.isUnlearned).toBe(false);
+        expect(karmaR.effectiveCooldown).toBe(40);
     });
 });

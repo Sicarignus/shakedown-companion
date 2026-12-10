@@ -9,7 +9,9 @@ import {
 import { LOLALYTICS_ROLES, type LolalyticsRole } from "./roles";
 import { getLolalyticsQwikChampion } from "./qwik";
 import { getLolalyticsQwikChampion2 } from "./qwik-champion2";
-import type { RiotChampion } from "../riot";
+import type { RoleItemBuildData } from "@draftgap/core/src/builds/types";
+import type { RiotChampion, RiotItem } from "../riot";
+import { extractRoleItemBuild } from "../item-builds";
 import {
     type BasicSkillOrder,
     extractRoleSkillOrder,
@@ -18,6 +20,10 @@ import {
 export async function getChampionWithSkillOrdersFromLolalytics(
     version: string,
     champion: RiotChampion,
+    options?: {
+        items?: Record<string, RiotItem>;
+        source?: "current-patch" | "30-days";
+    },
 ) {
     const championData = await getLolalyticsQwikChampion(version, champion.id);
 
@@ -59,6 +65,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     roleData = [[mainRole, [championData, champion2Data]], ...roleData];
 
     const skillOrders: Partial<Record<Role, BasicSkillOrder>> = {};
+    const roleBuilds: Partial<Record<string, RoleItemBuildData>> = {};
 
     const model: ChampionData = {
         ...champion,
@@ -73,6 +80,16 @@ export async function getChampionWithSkillOrdersFromLolalytics(
                 const extractedSkillOrder = extractRoleSkillOrder(championData);
                 if (extractedSkillOrder) {
                     skillOrders[roleKey] = extractedSkillOrder;
+                }
+                if (options?.items && options?.source) {
+                    const extractedBuild = extractRoleItemBuild(
+                        championData,
+                        options.items,
+                        options.source,
+                    );
+                    if (extractedBuild) {
+                        roleBuilds[String(roleKey)] = extractedBuild;
+                    }
                 }
 
                 const rawBanRate =
@@ -191,6 +208,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     return {
         championData: model,
         skillOrders,
+        roleBuilds,
     };
 }
 
