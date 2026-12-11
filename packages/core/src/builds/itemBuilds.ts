@@ -242,7 +242,7 @@ export function evaluateItemRecipe(
     };
 }
 
-const DEFAULT_MIN_PATCH_GAMES = 600;
+export const LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 1000;
 
 function resolveSnapshotFromEntry(
     entry: RoleItemBuildData,
@@ -304,7 +304,8 @@ export function resolveRoleBuild(
     },
 ): ResolvedRoleBuild | null {
     const use30DayStabilize = options?.use30DayStabilize ?? true;
-    const minPatchGames = options?.minPatchGames ?? DEFAULT_MIN_PATCH_GAMES;
+    const minPatchGames =
+        options?.minPatchGames ?? LOW_SAMPLE_PATCH_GAMES_THRESHOLD;
 
     const champBuilds = builds[String(championId)];
     if (!champBuilds) return null;

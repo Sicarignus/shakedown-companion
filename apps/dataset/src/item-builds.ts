@@ -1,6 +1,7 @@
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
 import {
     getItemExclusionGroups,
+    LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     normalizeFamilyId,
 } from "@draftgap/core/src/builds/itemBuilds";
 import type {
@@ -22,7 +23,7 @@ import type { RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 import { getS3Client } from "./storage/client";
 import { bytesToHumanReadable } from "./utils";
 
-export const STABILIZE_MIN_PATCH_GAMES = 600;
+export const STABILIZE_MIN_PATCH_GAMES = LOW_SAMPLE_PATCH_GAMES_THRESHOLD;
 const MIN_PATCH_SNAPSHOT_GAMES = 15;
 const FALLBACK_MIN_ROLE_GAMES = 30;
 const MIN_CORE_ITEM_GOLD = 1500;

@@ -46,6 +46,12 @@ type TeamPicks = [TeamPick, TeamPick, TeamPick, TeamPick, TeamPick];
 
 export type SelectionType = "pick" | "ban";
 
+export type BuildTargetState = {
+    mode: "auto" | "manual";
+    championKey: string | undefined;
+    lookupChampionKey: string | undefined;
+};
+
 type Selection = {
     type: SelectionType;
     team: Team | undefined;
@@ -97,6 +103,64 @@ export function createDraftContext() {
     const [ownedChampions, setOwnedChampions] = createSignal<Set<string>>(
         new Set(),
     );
+
+    const [buildTarget, setBuildTarget] = createSignal<BuildTargetState>({
+        mode: "auto",
+        championKey: undefined,
+        lookupChampionKey: undefined,
+    });
+    const [autoSelfChampionKey, setAutoSelfChampionKey] = createSignal<
+        string | undefined
+    >(undefined);
+    const [buildRoleOverrides, setBuildRoleOverrides] = createSignal<
+        Record<string, Role>
+    >({});
+    const [inspectedBuildTarget, setInspectedBuildTarget] = createSignal<
+        { championKey: string; role: Role | null } | undefined
+    >(undefined);
+    const [lowSampleBannerDismissed, setLowSampleBannerDismissed] =
+        createSignal(false);
+
+    const resetBuildState = () => {
+        setBuildTarget({
+            mode: "auto",
+            championKey: undefined,
+            lookupChampionKey: undefined,
+        });
+        setAutoSelfChampionKey(undefined);
+        setBuildRoleOverrides({});
+        setInspectedBuildTarget(undefined);
+        setLowSampleBannerDismissed(false);
+    };
+
+    const selectBuildAlly = (championKey: string) => {
+        setBuildTarget({
+            mode: "manual",
+            championKey,
+            lookupChampionKey: undefined,
+        });
+    };
+
+    const selectBuildLookup = (championKey: string) => {
+        setBuildTarget((prev) => ({
+            ...prev,
+            lookupChampionKey: championKey,
+        }));
+    };
+
+    const clearBuildLookup = () => {
+        setBuildTarget((prev) => ({
+            ...prev,
+            lookupChampionKey: undefined,
+        }));
+    };
+
+    const setBuildRoleOverride = (championKey: string, role: Role) => {
+        setBuildRoleOverrides((prev) => ({
+            ...prev,
+            [championKey]: role,
+        }));
+    };
 
     function getNextPick(team: Team) {
         const picks = team === "ally" ? allyTeam : opponentTeam;
@@ -478,6 +542,7 @@ export function createDraftContext() {
             resetTeam("ally");
             resetTeam("opponent");
             resetDraftFilters();
+            resetBuildState();
             select("ally", 0);
             setCurrentDraftView({ type: "draft" });
         });
@@ -504,6 +569,7 @@ export function createDraftContext() {
             }) as TeamPicks;
 
         batch(() => {
+            resetBuildState();
             setAllyTeam(reconcile(toPicks(allySlots)));
             setOpponentTeam(reconcile(toPicks(opponentSlots)));
             setDismissedClientKeys("ally", reconcile(toTeamBans()));
@@ -533,6 +599,7 @@ export function createDraftContext() {
         ] as TeamPicks;
 
         batch(() => {
+            resetBuildState();
             setAllyTeam(reconcile(toTeamPicks(entry.allyTeam)));
             setOpponentTeam(reconcile(toTeamPicks(entry.opponentTeam)));
             setDismissedClientKeys("ally", reconcile(toTeamBans()));
@@ -633,6 +700,18 @@ export function createDraftContext() {
         select,
         selectNextPick,
         draftFinished,
+        buildTarget,
+        selectBuildAlly,
+        selectBuildLookup,
+        clearBuildLookup,
+        autoSelfChampionKey,
+        setAutoSelfChampionKey,
+        buildRoleOverrides,
+        setBuildRoleOverride,
+        inspectedBuildTarget,
+        setInspectedBuildTarget,
+        lowSampleBannerDismissed,
+        setLowSampleBannerDismissed,
     };
 }
 

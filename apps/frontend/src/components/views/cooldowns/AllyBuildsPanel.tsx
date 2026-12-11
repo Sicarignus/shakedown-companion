@@ -1,4 +1,4 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo } from "solid-js";
 import type { LivePlayerData } from "@draftgap/core/src/cooldowns/types";
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
 import type { Role } from "@draftgap/core/src/models/Role";
@@ -46,15 +46,17 @@ function matchesActivePlayer(
 
 export function AllyBuildsPanel() {
     const { dataset, staticGameData, itemBuilds } = useDataset();
-    const { allyTeam } = useDraft();
-    const { config } = useUser();
     const {
-        snapshot,
-        selectedAllyKey,
-        setSelectedAllyKey,
-        allyRoleOverrides,
-        setAllyRoleOverride,
-    } = useLiveGame();
+        allyTeam,
+        buildTarget,
+        selectBuildAlly,
+        autoSelfChampionKey,
+        setAutoSelfChampionKey,
+        buildRoleOverrides,
+        setBuildRoleOverride,
+    } = useDraft();
+    const { config } = useUser();
+    const { snapshot } = useLiveGame();
 
     const allyPlayers = createMemo<ResolvedAllyPlayer[]>(() => {
         const snap = snapshot();
@@ -108,15 +110,29 @@ export function AllyBuildsPanel() {
         return resolved;
     });
 
+    createEffect(() => {
+        const selfMember = allyPlayers().find((a) => a.isSelf);
+        if (selfMember && autoSelfChampionKey() !== selfMember.champId) {
+            setAutoSelfChampionKey(selfMember.champId);
+        }
+    });
+
     const selectedAlly = createMemo(() => {
         const list = allyPlayers();
         if (list.length === 0) return undefined;
-        const explicitKey = selectedAllyKey();
-        if (explicitKey) {
-            const matched = list.find((a) => a.allyKey === explicitKey);
+        const target = buildTarget();
+        if (target.mode === "manual" && target.championKey) {
+            const matched = list.find((a) => a.champId === target.championKey);
             if (matched) return matched;
         }
-        return list.find((a) => a.isSelf) ?? list[0];
+        const rememberedSelf = autoSelfChampionKey();
+        return (
+            list.find((a) => a.isSelf) ??
+            (rememberedSelf
+                ? list.find((a) => a.champId === rememberedSelf)
+                : undefined) ??
+            list[0]
+        );
     });
 
     const ddragonVersion = () =>
@@ -128,7 +144,7 @@ export function AllyBuildsPanel() {
     const requestedRole = createMemo(() => {
         const ally = selectedAlly();
         if (!ally) return null;
-        return allyRoleOverrides()[ally.allyKey] ?? ally.detectedRole;
+        return buildRoleOverrides()[ally.champId] ?? ally.detectedRole;
     });
 
     return (
@@ -150,26 +166,24 @@ export function AllyBuildsPanel() {
                     champName={ally().displayName}
                     requestedRole={requestedRole()}
                     onSelectRole={(role) =>
-                        setAllyRoleOverride(ally().allyKey, role)
+                        setBuildRoleOverride(ally().champId, role)
                     }
                     isSelf={ally().isSelf}
                     inventoryIds={ally().player.itemIds}
-                    resetKey={ally().allyKey}
+                    resetKey={ally().champId}
                     headerRightSlot={
                         <div class="flex items-center gap-1.5 shrink-0">
                             <For each={allyPlayers()}>
                                 {(member) => {
                                     const isSelected = () =>
-                                        selectedAlly()?.allyKey ===
-                                        member.allyKey;
+                                        selectedAlly()?.champId ===
+                                        member.champId;
                                     return (
                                         <button
                                             type="button"
                                             title={member.displayName}
                                             onClick={() =>
-                                                setSelectedAllyKey(
-                                                    member.allyKey,
-                                                )
+                                                selectBuildAlly(member.champId)
                                             }
                                             class={cn(
                                                 "relative w-8 h-8 xl:w-9 xl:h-9 rounded-md overflow-hidden border transition bg-neutral-950",

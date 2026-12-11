@@ -516,7 +516,7 @@ describe("item-builds extraction", () => {
         expect(graspPage!.statShards).toEqual([5005, 5001, 5001]);
     });
 
-    it("stores currentPatch & thirtyDays transparently based on >= 600 games and valid data", () => {
+    it("stores currentPatch & thirtyDays transparently based on >= 1,000 games and valid data", () => {
         const strongQwik = {
             header: { n: 2400 },
             startSet: [["1056_2003_2003", 51.0, 85.0, 2040]],
@@ -542,10 +542,10 @@ describe("item-builds extraction", () => {
 
         const thinQwik = {
             ...strongQwik,
-            header: { n: 250 },
-            item1: [[3087, 50.0, 80.0, 200]],
-            item2: [[3124, 51.0, 80.0, 200]],
-            item3: [[3302, 52.0, 80.0, 200]],
+            header: { n: 850 },
+            item1: [[3087, 50.0, 80.0, 680]],
+            item2: [[3124, 51.0, 80.0, 680]],
+            item3: [[3302, 52.0, 80.0, 680]],
         } as unknown as QwikLolalyticsData;
 
         const merged = mergeRoleItemBuilds(
@@ -564,12 +564,12 @@ describe("item-builds extraction", () => {
             },
         );
 
-        // >= 600 currentPatch with runePages & coreBuilds omits thirtyDays
+        // >= 1,000 currentPatch with runePages & coreBuilds omits thirtyDays
         expect(merged["69"]?.["0"]?.currentPatch?.games).toBe(2400);
         expect(merged["69"]?.["0"]?.thirtyDays).toBeUndefined();
 
-        // < 600 currentPatch retains BOTH currentPatch and thirtyDays
-        expect(merged["69"]?.["2"]?.currentPatch?.games).toBe(250);
+        // < 1,000 currentPatch (850) retains BOTH currentPatch and thirtyDays
+        expect(merged["69"]?.["2"]?.currentPatch?.games).toBe(850);
         expect(merged["69"]?.["2"]?.thirtyDays?.games).toBe(2400);
 
         // Missing currentPatch keeps thirtyDays only

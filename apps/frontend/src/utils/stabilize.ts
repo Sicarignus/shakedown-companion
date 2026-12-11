@@ -1,7 +1,8 @@
+import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@draftgap/core/src/builds/itemBuilds";
 import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
 import type { Role } from "@draftgap/core/src/models/Role";
 
-export const LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 600;
+export { LOW_SAMPLE_PATCH_GAMES_THRESHOLD };
 
 export type LowPatchSampleStabilizeInfo = {
     currentPatchGames: number;
@@ -15,7 +16,7 @@ function formatGamesCount(games: number) {
 
 /**
  * Returns sample counts when 30D stabilization is active and a champion-role
- * has fewer than 600 current-patch games (with non-zero 30-day fallback data).
+ * has fewer than 1,000 current-patch games (with non-zero 30-day fallback data).
  */
 export function getLowPatchSampleStabilizeInfo(
     currDataset: Dataset | undefined,
@@ -52,8 +53,9 @@ export function getLowPatchSampleStabilizeInfo(
 }
 
 export function formatStabilize30DTooltip(info: LowPatchSampleStabilizeInfo) {
+    const threshold = LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString();
     if (info.currentPatchGames <= 0) {
-        return `0 games on current patch — using 30D data (${formatGamesCount(info.thirtyDaysGames)})`;
+        return `0 games on current patch (< ${threshold}) — using 30D data (${formatGamesCount(info.thirtyDaysGames)})`;
     }
-    return `Low current-patch sample (${formatGamesCount(info.currentPatchGames)}) — stabilized with 30D data (${formatGamesCount(info.thirtyDaysGames)})`;
+    return `Low current-patch sample (${formatGamesCount(info.currentPatchGames)} < ${threshold}) — stabilized with 30D data (${formatGamesCount(info.thirtyDaysGames)})`;
 }

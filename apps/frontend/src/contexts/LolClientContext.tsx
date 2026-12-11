@@ -105,6 +105,7 @@ export const createLolClientContext = () => {
         setOwnedChampions,
         selection,
         selectNextPick,
+        setAutoSelfChampionKey,
     } = useDraft();
     const { roleFilter, setRoleFilter, isRoleFilterAuto } = useDraftFilters();
     const {
@@ -124,6 +125,7 @@ export const createLolClientContext = () => {
         createStore<LolChampSelectChampSelectSession>(
             createChampSelectSession(),
         );
+    const [localPlayerLocked, setLocalPlayerLocked] = createSignal(false);
     const [hasCurrentSummoner, setHasCurrentSummoner] = createSignal(false);
     const [currentSummoner, setCurrentSummoner] =
         createStore<LolSummonerSummoner>({
@@ -209,6 +211,8 @@ export const createLolClientContext = () => {
 
         const newlyLockedAllyRoles = new Set<Role>();
         let localPlayerJustLocked = false;
+        let nextLocalPlayerLocked = false;
+        let nextAutoSelfChampionKey: string | undefined;
 
         const processSelection = (
             playerSel: LolChampSelectChampSelectPlayerSelection,
@@ -312,6 +316,17 @@ export const createLolClientContext = () => {
             }
 
             const nowLocked = clientKey !== undefined && !isHovered;
+            if (team === "ally" && isLocalPlayerSelection(playerSel)) {
+                nextAutoSelfChampionKey = clientKey;
+                const completedChampId = completedPickAction
+                    ? playerSel.championId > 0
+                        ? playerSel.championId
+                        : completedPickAction.championId
+                    : !hasAnyPickActions && playerSel.championId > 0
+                      ? playerSel.championId
+                      : 0;
+                nextLocalPlayerLocked = completedChampId > 0 || nowLocked;
+            }
             if (team === "ally" && !wasLocked && nowLocked) {
                 const lockedRole = prevPick?.roleOverridden
                     ? prevPick.role
@@ -445,6 +460,8 @@ export const createLolClientContext = () => {
                 }
             }
 
+            setLocalPlayerLocked(nextLocalPlayerLocked);
+            setAutoSelfChampionKey(nextAutoSelfChampionKey);
             setChampSelectSession(session);
         });
     };
@@ -509,6 +526,7 @@ export const createLolClientContext = () => {
                         setOwnedChampions(new Set<string>());
                     }
 
+                    setLocalPlayerLocked(false);
                     setClientState(ClientState.MainMenu);
 
                     const isDodgeOrLobbyPhase =
@@ -750,6 +768,7 @@ export const createLolClientContext = () => {
     const stopLolClientIntegration = () => {
         pollGeneration++;
         clearIntegrationTimeout();
+        setLocalPlayerLocked(false);
         setClientState(ClientState.Disabled);
     };
 
@@ -761,6 +780,7 @@ export const createLolClientContext = () => {
     return {
         clientState,
         champSelectSession,
+        localPlayerLocked,
         startLolClientIntegration,
         stopLolClientIntegration,
         clientError,

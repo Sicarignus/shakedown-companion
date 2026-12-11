@@ -13,7 +13,6 @@ import type {
     LiveGameSnapshot,
     SpellSlot,
 } from "@draftgap/core/src/cooldowns/types";
-import type { Role } from "@draftgap/core/src/models/Role";
 import {
     getLiveGameSnapshot,
     listenLiveGameUpdates,
@@ -26,6 +25,16 @@ export type ManualRankOverridesMap = Record<
     string,
     Partial<Record<SpellSlot, number>>
 >;
+
+const COMPACT_COOLDOWNS_STORAGE_KEY = "shakedown-compact-cooldowns";
+
+function readCompactCooldownsPreference() {
+    try {
+        return localStorage.getItem(COMPACT_COOLDOWNS_STORAGE_KEY) === "true";
+    } catch {
+        return false;
+    }
+}
 
 const EMPTY_LIVE_SNAPSHOT: LiveGameSnapshot = {
     phase: "not_in_game",
@@ -46,12 +55,9 @@ function createLiveGameContext() {
         createSignal<InGameViewMode>("cooldowns");
     const [manualRankOverrides, setManualRankOverrides] =
         createSignal<ManualRankOverridesMap>({});
-    const [selectedAllyKey, setSelectedAllyKey] = createSignal<string | null>(
-        null,
+    const [compactCooldowns, setCompactCooldowns] = createSignal(
+        readCompactCooldownsPreference(),
     );
-    const [allyRoleOverrides, setAllyRoleOverrides] = createSignal<
-        Record<string, Role>
-    >({});
 
     const phase = createMemo(() => snapshot().phase);
     const hasManualRankOverrides = createMemo(
@@ -67,12 +73,9 @@ function createLiveGameContext() {
             setSnapshot(next);
             if (next.phase === "in_game" && prevPhase !== "in_game") {
                 setInGameView("cooldowns");
-                setSelectedAllyKey(null);
             }
             if (next.phase === "not_in_game" && prevPhase !== "not_in_game") {
                 setManualRankOverrides({});
-                setSelectedAllyKey(null);
-                setAllyRoleOverrides({});
             }
         });
     };
@@ -137,11 +140,16 @@ function createLiveGameContext() {
         setManualRankOverrides({});
     };
 
-    const setAllyRoleOverride = (allyKey: string, role: Role) => {
-        setAllyRoleOverrides((prev) => ({
-            ...prev,
-            [allyKey]: role,
-        }));
+    const setAndPersistCompactCooldowns = (next: boolean) => {
+        setCompactCooldowns(next);
+        try {
+            localStorage.setItem(
+                COMPACT_COOLDOWNS_STORAGE_KEY,
+                next ? "true" : "false",
+            );
+        } catch {
+            // Ignore localStorage failures cleanly
+        }
     };
 
     return {
@@ -154,10 +162,8 @@ function createLiveGameContext() {
         isSpellManuallyOverridden,
         setSpellRankOverride,
         resetManualRankOverrides,
-        selectedAllyKey,
-        setSelectedAllyKey,
-        allyRoleOverrides,
-        setAllyRoleOverride,
+        compactCooldowns,
+        setCompactCooldowns: setAndPersistCompactCooldowns,
     };
 }
 

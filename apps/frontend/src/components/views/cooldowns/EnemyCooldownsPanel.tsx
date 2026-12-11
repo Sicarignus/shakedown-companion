@@ -248,6 +248,167 @@ function CompactSpellCell(props: {
     );
 }
 
+function SlimUltimateEnemyRow(props: {
+    enemy: EnemyCooldownStatus;
+    ddragonVersion: string;
+}) {
+    const { dataset } = useDataset();
+    const { config } = useUser();
+    const { isSpellManuallyOverridden, setSpellRankOverride } = useLiveGame();
+
+    const enemyKey = () => getEnemyOverrideKey(props.enemy);
+    const displayName = () => {
+        const champData = dataset()?.championData[props.enemy.championId];
+        return champData
+            ? championName(champData, config)
+            : props.enemy.championName;
+    };
+    const roleLabel = () =>
+        props.enemy.role !== null ? SHORT_ROLE_LABELS[props.enemy.role] : "ENM";
+    const ultSpell = () => props.enemy.spells.find((s) => s.slot === "R");
+
+    return (
+        <div class="bg-[#16171b] border border-white/10 border-l-2 border-l-red-500/80 rounded-md px-2.5 py-1 flex items-center justify-between gap-2.5 min-w-0">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+                <div class="relative w-8 h-8 rounded overflow-hidden border border-red-500/40 bg-neutral-950 shrink-0">
+                    <img
+                        src={`https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/champion/${props.enemy.championAlias}.png`}
+                        alt={displayName()}
+                        loading="lazy"
+                        class="w-full h-full object-cover scale-[1.11]"
+                    />
+                </div>
+                <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span class="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400 shrink-0">
+                        <Show when={props.enemy.role !== null}>
+                            <RoleIcon
+                                role={props.enemy.role!}
+                                class="w-3 h-3 text-neutral-400"
+                            />
+                        </Show>
+                        <span>{roleLabel()}</span>
+                    </span>
+                    <span class="text-xs sm:text-sm font-semibold text-neutral-100 truncate min-w-0">
+                        {displayName()}
+                    </span>
+                    <span class="text-[10px] font-semibold uppercase tabular-nums px-1.5 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-300 leading-none shrink-0">
+                        LV {props.enemy.level}
+                    </span>
+                </div>
+            </div>
+
+            <Show when={ultSpell()}>
+                {(spell) => {
+                    const isOverridden = () =>
+                        isSpellManuallyOverridden(enemyKey(), "R");
+                    const displayRank = () => spell().rank;
+                    const isDimmedUnlearned = () => spell().isUnlearned;
+
+                    return (
+                        <div
+                            data-tooltip-delay="120"
+                            class={cn(
+                                "group flex items-center gap-2 rounded bg-neutral-900/95 border px-2 py-1 shrink-0 transition-colors",
+                                isOverridden()
+                                    ? "border-amber-500/45 bg-amber-500/[0.04]"
+                                    : "border-white/10 hover:border-white/20",
+                            )}
+                            // @ts-ignore
+                            use:tooltip={{
+                                placement: "top",
+                                content: () => (
+                                    <SpellHasteTooltip
+                                        spell={spell()}
+                                        haste={props.enemy.haste}
+                                        displayRank={displayRank()}
+                                    />
+                                ),
+                            }}
+                        >
+                            <div class="relative w-6 h-6 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0">
+                                <img
+                                    src={`https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/spell/${spell().icon}`}
+                                    alt={spell().name}
+                                    loading="lazy"
+                                    class="w-full h-full object-cover"
+                                />
+                                <span class="absolute bottom-0 right-0 px-0.5 text-[8px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
+                                    R
+                                </span>
+                            </div>
+
+                            <div class="flex items-baseline gap-1 min-w-[54px] justify-end">
+                                <Show when={isDimmedUnlearned()}>
+                                    <span class="text-[9px] font-semibold uppercase px-1 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-400 leading-none shrink-0">
+                                        LV 6
+                                    </span>
+                                </Show>
+                                <span
+                                    class={cn(
+                                        "tabular-nums font-bold text-base sm:text-lg leading-none tracking-tight",
+                                        isDimmedUnlearned()
+                                            ? "text-neutral-300 opacity-55"
+                                            : "text-neutral-50",
+                                    )}
+                                >
+                                    {formatCooldownSeconds(
+                                        spell().effectiveCooldown,
+                                    )}
+                                </span>
+                            </div>
+
+                            <div class="flex items-center gap-0.5 shrink-0">
+                                <button
+                                    type="button"
+                                    aria-label="Decrease R rank"
+                                    disabled={displayRank() <= 0}
+                                    class="w-4 h-4 rounded flex items-center justify-center bg-neutral-800/85 hover:bg-neutral-700 border border-white/10 text-[11px] font-semibold text-neutral-200 leading-none opacity-60 group-hover:opacity-100 transition-opacity disabled:opacity-20 disabled:pointer-events-none"
+                                    onClick={() =>
+                                        setSpellRankOverride(
+                                            enemyKey(),
+                                            "R",
+                                            displayRank() - 1,
+                                            spell().maxrank,
+                                        )
+                                    }
+                                >
+                                    -
+                                </button>
+                                <span
+                                    class={cn(
+                                        "text-[10px] font-semibold tabular-nums px-1 py-0.5 rounded leading-none",
+                                        isOverridden()
+                                            ? "text-amber-300 bg-amber-500/15"
+                                            : "text-neutral-300 bg-neutral-800/75",
+                                    )}
+                                >
+                                    R{displayRank()}
+                                </span>
+                                <button
+                                    type="button"
+                                    aria-label="Increase R rank"
+                                    disabled={displayRank() >= spell().maxrank}
+                                    class="w-4 h-4 rounded flex items-center justify-center bg-neutral-800/85 hover:bg-neutral-700 border border-white/10 text-[11px] font-semibold text-neutral-200 leading-none opacity-60 group-hover:opacity-100 transition-opacity disabled:opacity-20 disabled:pointer-events-none"
+                                    onClick={() =>
+                                        setSpellRankOverride(
+                                            enemyKey(),
+                                            "R",
+                                            displayRank() + 1,
+                                            spell().maxrank,
+                                        )
+                                    }
+                                >
+                                    +
+                                </button>
+                            </div>
+                        </div>
+                    );
+                }}
+            </Show>
+        </div>
+    );
+}
+
 function CompactEnemyRow(props: {
     enemy: EnemyCooldownStatus;
     ddragonVersion: string;
@@ -320,6 +481,8 @@ export function EnemyCooldownsPanel() {
         manualRankOverrides,
         hasManualRankOverrides,
         resetManualRankOverrides,
+        compactCooldowns,
+        setCompactCooldowns,
     } = useLiveGame();
 
     const enemies = createMemo(() => {
@@ -350,7 +513,7 @@ export function EnemyCooldownsPanel() {
                     </h2>
                 </div>
 
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex items-center gap-2 shrink-0 flex-wrap">
                     <Show when={hasManualRankOverrides()}>
                         <button
                             type="button"
@@ -360,13 +523,68 @@ export function EnemyCooldownsPanel() {
                             Reset Ranks
                         </button>
                     </Show>
+                    <div
+                        class="inline-flex items-center rounded bg-neutral-900 border border-white/10 p-0.5 shrink-0"
+                        role="group"
+                        aria-label="Enemy cooldown display mode"
+                    >
+                        <button
+                            type="button"
+                            aria-pressed={!compactCooldowns()}
+                            onClick={() => setCompactCooldowns(false)}
+                            class={cn(
+                                "px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wide transition leading-tight",
+                                !compactCooldowns()
+                                    ? "bg-neutral-700 text-neutral-50"
+                                    : "text-neutral-400 hover:text-neutral-200",
+                            )}
+                            // @ts-ignore
+                            use:tooltip={{
+                                placement: "top",
+                                content: "Show all Q / W / E / R cooldowns",
+                            }}
+                        >
+                            Full
+                        </button>
+                        <button
+                            type="button"
+                            aria-pressed={compactCooldowns()}
+                            onClick={() => setCompactCooldowns(true)}
+                            class={cn(
+                                "px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wide transition leading-tight",
+                                compactCooldowns()
+                                    ? "bg-red-500/20 text-red-200 border border-red-400/40"
+                                    : "text-neutral-400 hover:text-neutral-200",
+                            )}
+                            // @ts-ignore
+                            use:tooltip={{
+                                placement: "top",
+                                content:
+                                    "Compact mode: show only enemy Ultimate (R) cooldowns",
+                            }}
+                        >
+                            R-Only
+                        </button>
+                    </div>
                     <span
+                        data-tooltip-delay="120"
                         class={cn(
-                            "px-2.5 py-0.5 rounded-full text-xs font-body border",
+                            "px-2.5 py-0.5 rounded-full text-xs font-body border cursor-default",
                             runesActive()
                                 ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
                                 : "bg-neutral-800/90 border-white/10 text-neutral-400",
                         )}
+                        // @ts-ignore
+                        use:tooltip={{
+                            placement: "bottom-end",
+                            content: () => (
+                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                    {runesActive()
+                                        ? "Live enemy runes loaded via Riot Spectator API (Transcendence, AH shard, Legend: Haste, Ultimate Hunter) plus items and Hextech Drakes."
+                                        : "Scaling from live items and Hextech Drakes. Add an optional Riot API key in Settings to include enemy haste runes."}
+                                </span>
+                            ),
+                        }}
                     >
                         {runesActive() ? "Runes: Active" : "Items + Drakes"}
                     </span>
@@ -405,13 +623,28 @@ export function EnemyCooldownsPanel() {
                         </div>
                     }
                 >
-                    <div class="flex flex-col gap-1.5 min-w-0">
+                    <div
+                        class={cn(
+                            "flex flex-col min-w-0",
+                            compactCooldowns() ? "gap-1" : "gap-1.5",
+                        )}
+                    >
                         <For each={enemies()}>
                             {(enemy) => (
-                                <CompactEnemyRow
-                                    enemy={enemy}
-                                    ddragonVersion={ddragonVersion()}
-                                />
+                                <Show
+                                    when={compactCooldowns()}
+                                    fallback={
+                                        <CompactEnemyRow
+                                            enemy={enemy}
+                                            ddragonVersion={ddragonVersion()}
+                                        />
+                                    }
+                                >
+                                    <SlimUltimateEnemyRow
+                                        enemy={enemy}
+                                        ddragonVersion={ddragonVersion()}
+                                    />
+                                </Show>
                             )}
                         </For>
                     </div>

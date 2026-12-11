@@ -158,7 +158,7 @@ describe("builds helpers", () => {
             "33": {
                 [String(Role.Top)]: {
                     currentPatch: {
-                        games: 450,
+                        games: 850,
                         starters: [],
                         boots: [],
                         coreBuilds: dummyCore,
@@ -201,7 +201,7 @@ describe("builds helpers", () => {
             },
         };
 
-        // Top has < 600 games on currentPatch -> 30D stabilize falls back to thirtyDays
+        // Top has < 1,000 games on currentPatch (850) -> 30D stabilize falls back to thirtyDays
         const topStabilized = resolveRoleBuild(builds, "33", Role.Top, {
             use30DayStabilize: true,
         });
@@ -210,11 +210,11 @@ describe("builds helpers", () => {
         expect(topStabilized?.source).toBe("30-days");
         expect(topStabilized?.role).toBe(String(Role.Top));
 
-        // Disabling 30D stabilize uses strict currentPatch even when thin (< 600 games)
+        // Disabling 30D stabilize uses strict currentPatch even when thin (< 1,000 games)
         const topPatchOnly = resolveRoleBuild(builds, "33", Role.Top, {
             use30DayStabilize: false,
         });
-        expect(topPatchOnly?.snapshot.games).toBe(450);
+        expect(topPatchOnly?.snapshot.games).toBe(850);
         expect(topPatchOnly?.used30DayData).toBe(false);
         expect(topPatchOnly?.source).toBe("current-patch");
 
@@ -230,7 +230,7 @@ describe("builds helpers", () => {
             })?.used30DayData,
         ).toBe(true);
 
-        // Jungle meets >= 600 threshold -> stays on currentPatch without 30D flag
+        // Jungle meets >= 1,000 threshold -> stays on currentPatch without 30D flag
         const jglDefault = resolveRoleBuild(builds, "33", Role.Jungle);
         expect(jglDefault?.snapshot.games).toBe(3600);
         expect(jglDefault?.used30DayData).toBe(false);

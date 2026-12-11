@@ -2,6 +2,7 @@ import { For, type JSXElement, Show, createMemo } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import {
+    LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     evaluateItemRecipe,
     filterSituationalItems,
     isItemOwned,
@@ -18,6 +19,7 @@ import { useDataset } from "../../../contexts/DatasetContext";
 import { useUser } from "../../../contexts/UserContext";
 import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
+import { InfoTooltip } from "../../common/InfoTooltip";
 import { RoleIcon } from "../../icons/roles/RoleIcon";
 import { RunesAndSummonersSection } from "./RunesAndSummonersSection";
 // eslint-disable-next-line
@@ -715,9 +717,24 @@ export function ChampionBuildsView(props: Props) {
                 </Show>
 
                 <div class="flex flex-col gap-1.5 min-w-0">
-                    <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                        Core Builds
-                    </span>
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
+                            Core Builds
+                        </span>
+                        <InfoTooltip
+                            placement="right"
+                            content={
+                                <div class="max-w-xs text-xs font-body text-neutral-200 leading-snug">
+                                    Empirical 3-Legendary purchase paths from
+                                    Lolalytics (Mejai&apos;s excluded).{" "}
+                                    <strong>POPULAR</strong> is #1 pickrate;{" "}
+                                    <strong>HIGHEST WR</strong> uses a Bayesian
+                                    score (&ge;1% pickrate, strictly higher raw
+                                    WR); #3&ndash;#5 sort by games descending.
+                                </div>
+                            }
+                        />
+                    </div>
                     <div class="flex flex-col gap-1.5">
                         <For each={snap().coreBuilds.slice(0, 5)}>
                             {(core, idx) => {
@@ -800,9 +817,22 @@ export function ChampionBuildsView(props: Props) {
 
                 <Show when={displayedSituational().length > 0}>
                     <div class="flex flex-col gap-1.5 min-w-0">
-                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                            Situational (4th / 5th)
-                        </span>
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
+                                Situational (4th / 5th)
+                            </span>
+                            <InfoTooltip
+                                placement="right"
+                                content={
+                                    <div class="max-w-xs text-xs font-body text-neutral-200 leading-snug">
+                                        Flexible 4th/5th Legendary options.
+                                        In-game automatically hides owned
+                                        items and Riot shop mutually exclusive
+                                        items.
+                                    </div>
+                                }
+                            />
+                        </div>
                         <div class="grid grid-cols-3 @[480px]:grid-cols-6 gap-2">
                             <For each={displayedSituational()}>
                                 {(item) => (
@@ -928,10 +958,11 @@ export function ChampionBuildsView(props: Props) {
                                         use:tooltip={{
                                             placement: "top",
                                             content: () => (
-                                                <span class="text-xs font-body text-neutral-100">
-                                                    Fallback to 30-day data due
-                                                    to small current-patch
-                                                    sample
+                                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                                    Fallback to 30-day build
+                                                    data (current patch &lt;{" "}
+                                                    {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}{" "}
+                                                    games or missing build data)
                                                 </span>
                                             ),
                                         }}

@@ -366,11 +366,20 @@ export function RunesAndSummonersSection(props: Props) {
                                 <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-500">
                                     Summoner Spells
                                 </span>
-                                <div class="flex flex-wrap gap-2">
+                                <div
+                                    class={cn(
+                                        "grid gap-1.5 sm:gap-2 min-w-0",
+                                        visibleSummoners().length === 1
+                                            ? "grid-cols-1 max-w-[220px]"
+                                            : visibleSummoners().length === 2
+                                              ? "grid-cols-2"
+                                              : "grid-cols-3",
+                                    )}
+                                >
                                     <For each={visibleSummoners()}>
                                         {(pair) => (
-                                            <div class="flex items-center gap-2 rounded bg-neutral-950/85 border border-white/10 px-2 py-1.5">
-                                                <div class="flex items-center gap-1">
+                                            <div class="flex items-center gap-1.5 sm:gap-2 rounded bg-neutral-950/85 border border-white/10 px-1.5 sm:px-2 py-1.5 min-w-0">
+                                                <div class="flex items-center gap-1 shrink-0">
                                                     <For each={pair.spellIds}>
                                                         {(spellId) => {
                                                             const meta = () =>
@@ -393,16 +402,16 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         `Spell ${spellId}`
                                                                     }
                                                                     fallbackLabel="S"
-                                                                    sizeClass="w-7 h-7 rounded border border-white/15 bg-neutral-900"
+                                                                    sizeClass="w-6 h-6 sm:w-7 sm:h-7 rounded border border-white/15 bg-neutral-900"
                                                                 />
                                                             );
                                                         }}
                                                     </For>
                                                 </div>
-                                                <div class="leading-tight tabular-nums">
+                                                <div class="leading-tight tabular-nums min-w-0">
                                                     <div
                                                         class={cn(
-                                                            "text-xs font-bold",
+                                                            "text-[11px] sm:text-xs font-bold whitespace-nowrap",
                                                             getWinrateClass(
                                                                 pair.winrate,
                                                             ),
@@ -413,7 +422,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                         )}{" "}
                                                         WR
                                                     </div>
-                                                    <div class="text-[11px] font-body text-neutral-400">
+                                                    <div class="text-[10px] sm:text-[11px] font-body text-neutral-400 whitespace-nowrap truncate">
                                                         {formatPct(
                                                             pair.pickrate,
                                                         )}{" "}

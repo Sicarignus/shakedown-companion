@@ -16,7 +16,6 @@ import {
     PersistedClient,
 } from "@tanstack/solid-query-persist-client";
 import { del, get, set } from "idb-keyval";
-import { BuildProvider } from "./contexts/BuildContext";
 import { DraftViewProvider } from "./contexts/DraftViewContext";
 import { UserProvider } from "./contexts/UserContext";
 import { DraftSuggestionsProvider } from "./contexts/DraftSuggestionsContext";
@@ -24,7 +23,6 @@ import { DraftHistoryProvider } from "./contexts/DraftHistoryContext";
 import { DraftAnalysisProvider } from "./contexts/DraftAnalysisContext";
 import { DatasetProvider } from "./contexts/DatasetContext";
 import { DraftFiltersProvider } from "./contexts/DraftFiltersContext";
-import { ExtraDraftAnalysisProvider } from "./contexts/ExtraDraftAnalysisContext";
 
 setupMobileVH();
 
@@ -78,11 +76,9 @@ render(
                                 <DraftFiltersProvider>
                                     <DraftProvider>
                                         <DraftAnalysisProvider>
-                                            <ExtraDraftAnalysisProvider>
-                                                <DraftSuggestionsProvider>
-                                                    <DraftHistoryProvider>
-                                                        <BuildProvider>
-                                                            <LolClientProvider>
+                                            <DraftSuggestionsProvider>
+                                                <DraftHistoryProvider>
+                                                    <LolClientProvider>
                                                                 <LiveGameProvider>
                                                                     <App />
                                                                     <Toaster
@@ -93,11 +89,9 @@ render(
                                                                         }}
                                                                     />
                                                                 </LiveGameProvider>
-                                                            </LolClientProvider>
-                                                        </BuildProvider>
-                                                    </DraftHistoryProvider>
-                                                </DraftSuggestionsProvider>
-                                            </ExtraDraftAnalysisProvider>
+                                                    </LolClientProvider>
+                                                </DraftHistoryProvider>
+                                            </DraftSuggestionsProvider>
                                         </DraftAnalysisProvider>
                                     </DraftProvider>
                                 </DraftFiltersProvider>

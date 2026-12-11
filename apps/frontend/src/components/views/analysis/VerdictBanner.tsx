@@ -16,6 +16,7 @@ import {
 import { winrateToRating } from "@draftgap/core/src/rating/ratings";
 import { tooltip } from "../../../directives/tooltip";
 import { getDeltaClass, getRatingClass } from "../../../utils/rating";
+import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "../../../utils/stabilize";
 import { cn } from "../../../utils/style";
 import { buttonVariants } from "../../common/Button";
 import { ScoreBreakdownTooltip } from "../../common/ScoreBreakdownTooltip";
@@ -109,8 +110,11 @@ export function VerdictBanner(props: Props) {
                                 content: (
                                     <>
                                         30D Stabilize is ON: draft winrates
-                                        blend 30-day data to damp small
-                                        current-patch samples.
+                                        apply sample-weighted 30-day
+                                        stabilization to damp small
+                                        current-patch samples (picks &lt;{" "}
+                                        {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}{" "}
+                                        games show a 30D badge).
                                     </>
                                 ),
                             }}

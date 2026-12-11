@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
 import type { LivePlayerData } from "@draftgap/core/src/cooldowns/types";
@@ -40,20 +40,25 @@ function matchesActiveRiotId(
 
 export function ChampSelectBuildsView() {
     const { dataset, staticGameData, itemBuilds } = useDataset();
-    const { allyTeam } = useDraft();
+    const {
+        allyTeam,
+        buildTarget,
+        selectBuildAlly,
+        selectBuildLookup,
+        clearBuildLookup,
+        autoSelfChampionKey,
+        buildRoleOverrides,
+        setBuildRoleOverride,
+        setInspectedBuildTarget,
+    } = useDraft();
     const { clientState, champSelectSession } = useLolClient();
     const { snapshot } = useLiveGame();
     const { config } = useUser();
 
-    const [selectedSlotIndex, setSelectedSlotIndex] = createSignal<
-        number | null
-    >(null);
-    const [lookupChampId, setLookupChampId] = createSignal<string | null>(null);
     const [searchQuery, setSearchQuery] = createSignal("");
     const [searchOpen, setSearchOpen] = createSignal(false);
-    const [roleOverrides, setRoleOverrides] = createSignal<
-        Record<string, Role>
-    >({});
+
+    const lookupChampId = () => buildTarget().lookupChampionKey ?? null;
 
     const localSlotIndex = createMemo(() => {
         if (clientState() !== ClientState.InChampSelect) return -1;
@@ -118,7 +123,11 @@ export function ChampSelectBuildsView() {
                 isSelf:
                     localIdx === i ||
                     (snapSelfChamp !== undefined &&
-                        snapSelfChamp === pick.championKey),
+                        snapSelfChamp === pick.championKey) ||
+                    (localIdx === -1 &&
+                        snapSelfChamp === undefined &&
+                        autoSelfChampionKey() !== undefined &&
+                        autoSelfChampionKey() === pick.championKey),
             });
         }
 
@@ -128,10 +137,10 @@ export function ChampSelectBuildsView() {
     const activeAllyPick = createMemo(() => {
         const list = allyPicks();
         if (list.length === 0) return undefined;
-        const explicitIdx = selectedSlotIndex();
-        if (explicitIdx !== null) {
-            const match = list.find((p) => p.slotIndex === explicitIdx);
-            if (match) return match;
+        const target = buildTarget();
+        if (target.mode === "manual" && target.championKey) {
+            const matched = list.find((p) => p.champId === target.championKey);
+            if (matched) return matched;
         }
         return list.find((p) => p.isSelf) ?? list[0];
     });
@@ -197,20 +206,33 @@ export function ChampSelectBuildsView() {
     const requestedRole = createMemo<Role | null>(() => {
         const target = displayedTarget();
         if (!target) return null;
-        return roleOverrides()[target.overrideKey] ?? target.defaultRole;
+        return buildRoleOverrides()[target.champId] ?? target.defaultRole;
+    });
+
+    createEffect(() => {
+        const target = displayedTarget();
+        if (!target) {
+            setInspectedBuildTarget(undefined);
+            return;
+        }
+        setInspectedBuildTarget({
+            championKey: target.champId,
+            role: requestedRole(),
+        });
+    });
+
+    onCleanup(() => {
+        setInspectedBuildTarget(undefined);
     });
 
     const setTargetRoleOverride = (role: Role) => {
         const target = displayedTarget();
         if (!target) return;
-        setRoleOverrides((prev) => ({
-            ...prev,
-            [target.overrideKey]: role,
-        }));
+        setBuildRoleOverride(target.champId, role);
     };
 
     const selectChampionLookup = (champId: string) => {
-        setLookupChampId(champId);
+        selectBuildLookup(champId);
         setSearchQuery("");
         setSearchOpen(false);
     };
@@ -239,7 +261,7 @@ export function ChampSelectBuildsView() {
                         aria-label="Clear champion lookup"
                         onClick={() => {
                             setSearchQuery("");
-                            setLookupChampId(null);
+                            clearBuildLookup();
                             setSearchOpen(false);
                         }}
                         class="text-neutral-400 hover:text-neutral-200"
@@ -317,10 +339,7 @@ export function ChampSelectBuildsView() {
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                setLookupChampId(null);
-                                                setSelectedSlotIndex(
-                                                    pick.slotIndex,
-                                                );
+                                                selectBuildAlly(pick.champId);
                                             }}
                                             class={cn(
                                                 "flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-md border transition bg-neutral-900/90",

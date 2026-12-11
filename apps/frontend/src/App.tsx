@@ -23,7 +23,7 @@ import AnalysisView from "./components/views/analysis/AnalysisView";
 import IngameDashboardView from "./components/views/cooldowns/IngameDashboardView";
 import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
-import { isCompleteLocked5v5 } from "@draftgap/core/src/draft/history";
+import { LowSampleStabilizeBanner } from "./components/draft/LowSampleStabilizeBanner";
 import { ClientState, useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
 import { formatDistance } from "date-fns";
@@ -46,6 +46,7 @@ import { AnalyzeHoverToggle } from "./components/draft/AnalyzeHoverToggle";
 import { useMedia } from "./hooks/useMedia";
 import { buttonVariants } from "./components/common/Button";
 import { cn } from "./utils/style";
+import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "./utils/stabilize";
 import { formatPatch } from "./utils/strings";
 import {
     buildLivePositionSignature,
@@ -66,6 +67,7 @@ const App: Component = () => {
     const {
         clientState,
         champSelectSession,
+        localPlayerLocked,
         startLolClientIntegration,
         stopLolClientIntegration,
     } = useLolClient();
@@ -84,28 +86,13 @@ const App: Component = () => {
     const { hidePopover } = useTooltip();
     const isBanning = () => selection.type === "ban";
     const isInGame = () => phase() === "in_game";
+    const isDraftTab = () => !isInGame() && currentDraftView().type === "draft";
     const isFullWidthCooldowns = () =>
         isInGame() && inGameView() === "cooldowns";
     const hasDraftEntries = () =>
         allyTeam.some((p) => p.championKey !== undefined) ||
         opponentTeam.some((p) => p.championKey !== undefined) ||
         allBans().size > 0;
-
-    let prevLifecyclePhase = phase();
-    createEffect(() => {
-        const currentPhase = phase();
-        if (
-            currentPhase === "loading" &&
-            prevLifecyclePhase !== "loading" &&
-            untrack(() => {
-                const viewType = currentDraftView().type;
-                return viewType === "draft" || viewType === "builds";
-            })
-        ) {
-            setCurrentDraftView({ type: "analysis" });
-        }
-        prevLifecyclePhase = currentPhase;
-    });
 
     let prevAutoBuildsClientState = clientState();
     let prevAutoBuildsGameId = 0;
@@ -116,7 +103,7 @@ const App: Component = () => {
         const csState = clientState();
         const gameId = champSelectSession.gameId;
         const currentPhase = phase();
-        const allTenLocked = isCompleteLocked5v5(allyTeam, opponentTeam);
+        const ownLocked = localPlayerLocked();
 
         if (csState !== ClientState.InChampSelect) {
             prevAutoBuildsClientState = csState;
@@ -142,7 +129,7 @@ const App: Component = () => {
 
         if (
             currentPhase === "not_in_game" &&
-            allTenLocked &&
+            ownLocked &&
             autoSwitchedBuildsSeq !== autoBuildsLobbySeq
         ) {
             autoSwitchedBuildsSeq = autoBuildsLobbySeq;
@@ -210,6 +197,46 @@ const App: Component = () => {
         }
     });
 
+    let matchSeq = 0;
+    let autoSwitchedAnalysisMatchSeq: number | undefined;
+    let matchEnteredInGameSeq: number | undefined;
+
+    createEffect(() => {
+        const currentPhase = phase();
+        const csState = clientState();
+
+        if (currentPhase === "not_in_game") {
+            if (
+                autoSwitchedAnalysisMatchSeq !== undefined ||
+                matchEnteredInGameSeq !== undefined
+            ) {
+                matchSeq += 1;
+                autoSwitchedAnalysisMatchSeq = undefined;
+                matchEnteredInGameSeq = undefined;
+            }
+            return;
+        }
+
+        if (currentPhase === "in_game") {
+            matchEnteredInGameSeq = matchSeq;
+            autoSwitchedAnalysisMatchSeq = matchSeq;
+            return;
+        }
+
+        if (
+            currentPhase === "loading" &&
+            csState !== ClientState.InChampSelect &&
+            matchEnteredInGameSeq !== matchSeq &&
+            autoSwitchedAnalysisMatchSeq !== matchSeq
+        ) {
+            autoSwitchedAnalysisMatchSeq = matchSeq;
+            const viewType = untrack(() => currentDraftView().type);
+            if (viewType === "draft" || viewType === "builds") {
+                setCurrentDraftView({ type: "analysis" });
+            }
+        }
+    });
+
     createEffect(() => {
         if (config.disableLeagueClientIntegration) {
             stopLolClientIntegration();
@@ -229,7 +256,7 @@ const App: Component = () => {
             : "";
 
     const inGameTabs = [
-        { label: "Ingame Cooldowns", value: "cooldowns" },
+        { label: "Ingame", value: "cooldowns" },
         { label: "Draft Analysis", value: "analysis" },
     ] as const;
 
@@ -272,7 +299,7 @@ const App: Component = () => {
                         <div
                             class={cn(
                                 "flex flex-col flex-1",
-                                isFullWidthCooldowns()
+                                isFullWidthCooldowns() || isDraftTab()
                                     ? "h-full min-h-0 overflow-hidden"
                                     : "min-h-full",
                             )}
@@ -289,6 +316,14 @@ const App: Component = () => {
                                             }
                                             class="hidden lg:block xl:px-8"
                                         />
+                                        <Show
+                                            when={
+                                                currentDraftView().type !==
+                                                "history"
+                                            }
+                                        >
+                                            <LowSampleStabilizeBanner />
+                                        </Show>
                                         <Switch>
                                             <Match
                                                 when={
@@ -296,7 +331,7 @@ const App: Component = () => {
                                                     "draft"
                                                 }
                                             >
-                                                <div class="py-3 lg:py-5 px-4 xl:px-8 h-full overflow-y-hidden flex flex-col">
+                                                <div class="py-3 lg:py-5 px-4 xl:px-8 flex-1 min-h-0 overflow-y-hidden flex flex-col">
                                                     <MobileTeamStrip />
                                                     <div class="mb-4 flex gap-4">
                                                         <Search />
@@ -371,6 +406,7 @@ const App: Component = () => {
                                         </div>
                                     </Match>
                                     <Match when={inGameView() === "analysis"}>
+                                        <LowSampleStabilizeBanner />
                                         <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
                                             <AnalysisView />
                                         </div>
@@ -436,7 +472,7 @@ const App: Component = () => {
                         // @ts-ignore
                         use:tooltip={{
                             content: () => (
-                                <div class="max-w-xs text-xs font-body text-neutral-200">
+                                <div class="max-w-xs text-xs font-body text-neutral-200 leading-snug">
                                     <Show
                                         when={config.blend30DaysBase}
                                         fallback={
@@ -444,13 +480,20 @@ const App: Component = () => {
                                                 <strong>Current Patch Only</strong>{" "}
                                                 &mdash; draft stats, builds
                                                 &amp; runes strictly use the
-                                                current patch.
+                                                current patch (no 30D
+                                                fallback).
                                             </>
                                         }
                                     >
-                                        Stabilizes draft winrates &amp; thin
-                                        early-patch builds/runes with 30-day
-                                        data. Affected stats show a{" "}
+                                        Applies sample-weighted 30-day
+                                        stabilization to draft winrates and
+                                        falls back to 30D builds/runes when
+                                        current-patch games are{" "}
+                                        <strong>
+                                            &lt;{" "}
+                                            {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}
+                                        </strong>
+                                        . Affected stats show a{" "}
                                         <strong>30D</strong> badge.
                                     </Show>
                                 </div>

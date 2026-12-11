@@ -1,4 +1,4 @@
-import { Show, createMemo } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { summarizeTeamDamageProfile } from "@draftgap/core/src/damage-distribution/damage-distribution";
 import {
     computeSmoothedScalingCurve,
@@ -11,7 +11,12 @@ import { useDraft } from "../../../contexts/DraftContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
 import { useUser } from "../../../contexts/UserContext";
 import { tooltip } from "../../../directives/tooltip";
+import { championName } from "../../../utils/i18n";
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
+import {
+    type MatchCalloutTone,
+    buildEnemyMatchCallouts,
+} from "../../../utils/matchCallouts";
 import { getDeltaClass, getRatingClass } from "../../../utils/rating";
 import { cn } from "../../../utils/style";
 import { winrateToRating } from "@draftgap/core/src/rating/ratings";
@@ -19,39 +24,74 @@ import { ScalingChart } from "../analysis/ScalingChart";
 // eslint-disable-next-line
 tooltip;
 
-const WARNING_BADGE_MAP = {
-    FULL_AD: {
-        label: "FULL AD",
-        classes: "bg-amber-500/20 border-amber-400/60 text-amber-200",
+const CALLOUT_TONE_STYLES: Record<
+    MatchCalloutTone,
+    { card: string; badge: string; title: string; hint: string }
+> = {
+    amber: {
+        card: "bg-amber-500/15 border-amber-400/55 border-l-4 border-l-amber-400",
+        badge: "bg-amber-500/25 border-amber-300/60 text-amber-100",
+        title: "text-amber-100",
+        hint: "text-amber-200/90",
     },
-    HEAVY_AD: {
-        label: "HEAVY AD",
-        classes: "bg-amber-500/15 border-amber-400/40 text-amber-300",
+    sky: {
+        card: "bg-sky-500/15 border-sky-400/55 border-l-4 border-l-sky-400",
+        badge: "bg-sky-500/25 border-sky-300/60 text-sky-100",
+        title: "text-sky-100",
+        hint: "text-sky-200/90",
     },
-    FULL_AP: {
-        label: "FULL AP",
-        classes: "bg-sky-500/20 border-sky-400/60 text-sky-200",
+    emerald: {
+        card: "bg-emerald-500/15 border-emerald-400/55 border-l-4 border-l-emerald-400",
+        badge: "bg-emerald-500/25 border-emerald-300/60 text-emerald-100",
+        title: "text-emerald-100",
+        hint: "text-emerald-200/90",
     },
-    HEAVY_AP: {
-        label: "HEAVY AP",
-        classes: "bg-sky-500/15 border-sky-400/40 text-sky-300",
+    orange: {
+        card: "bg-orange-500/15 border-orange-400/55 border-l-4 border-l-orange-400",
+        badge: "bg-orange-500/25 border-orange-300/60 text-orange-100",
+        title: "text-orange-100",
+        hint: "text-orange-200/90",
     },
-} as const;
+    rose: {
+        card: "bg-rose-500/15 border-rose-400/55 border-l-4 border-l-rose-400",
+        badge: "bg-rose-500/25 border-rose-300/60 text-rose-100",
+        title: "text-rose-100",
+        hint: "text-rose-200/90",
+    },
+    purple: {
+        card: "bg-purple-500/15 border-purple-400/55 border-l-4 border-l-purple-400",
+        badge: "bg-purple-500/25 border-purple-300/60 text-purple-100",
+        title: "text-purple-100",
+        hint: "text-purple-200/90",
+    },
+    neutral: {
+        card: "bg-neutral-900/90 border-white/15 border-l-4 border-l-neutral-400",
+        badge: "bg-neutral-800 border-white/15 text-neutral-200",
+        title: "text-neutral-100",
+        hint: "text-neutral-300",
+    },
+};
 
 export function MatchBriefCard() {
-    const { dataset, dataset30Days } = useDataset();
+    const { dataset, dataset30Days, staticGameData } = useDataset();
     const { snapshot } = useLiveGame();
     const { opponentTeam } = useDraft();
     const { allyTeamComp, opponentTeamComp, allyDraftAnalysis } =
         useDraftAnalysis();
     const { config } = useUser();
 
-    const enemyDamageSummary = createMemo(() => {
+    const enemyRoster = createMemo(() => {
         const currDataset = dataset();
-        if (!currDataset) return undefined;
+        if (!currDataset) return [];
+        const staticChamps = staticGameData()?.champions;
 
         const snap = snapshot();
-        const inputs = [];
+        const inputs: {
+            championKey: string;
+            role: ReturnType<typeof mapRiotPositionToRole> | null;
+            alias: string;
+            displayName: string;
+        }[] = [];
 
         if (snap.activePlayerTeam && snap.players.length > 0) {
             for (const p of snap.players) {
@@ -61,9 +101,16 @@ export function MatchBriefCard() {
                     currDataset.championData,
                 );
                 if (!key) continue;
+                const champ = currDataset.championData[key];
+                const alias =
+                    staticChamps?.[key]?.alias ?? champ?.id ?? p.championName;
                 inputs.push({
                     championKey: key,
                     role: mapRiotPositionToRole(p.position) ?? null,
+                    alias,
+                    displayName: champ
+                        ? championName(champ, config)
+                        : p.championName,
                 });
             }
         }
@@ -71,15 +118,30 @@ export function MatchBriefCard() {
         if (inputs.length === 0) {
             for (const slot of opponentTeam) {
                 if (!slot.championKey || slot.hovered) continue;
+                const champ = currDataset.championData[slot.championKey];
+                if (!champ) continue;
                 inputs.push({
                     championKey: slot.championKey,
                     role: slot.role ?? null,
+                    alias: staticChamps?.[slot.championKey]?.alias ?? champ.id,
+                    displayName: championName(champ, config),
                 });
             }
         }
 
-        return summarizeTeamDamageProfile(inputs, currDataset, dataset30Days());
+        return inputs;
     });
+
+    const enemyDamageSummary = createMemo(() => {
+        const currDataset = dataset();
+        const roster = enemyRoster();
+        if (!currDataset || roster.length === 0) return undefined;
+        return summarizeTeamDamageProfile(roster, currDataset, dataset30Days());
+    });
+
+    const matchCallouts = createMemo(() =>
+        buildEnemyMatchCallouts(enemyRoster(), enemyDamageSummary()),
+    );
 
     const hasValid5v5Teams = createMemo(
         () =>
@@ -106,11 +168,6 @@ export function MatchBriefCard() {
     const truePct = () =>
         Math.max(0, 100 - physPct() - magicPct());
 
-    const warningBadge = () => {
-        const w = enemyDamageSummary()?.warning;
-        return w ? WARNING_BADGE_MAP[w] : undefined;
-    };
-
     const allyScore = () => allyDraftAnalysis()?.draftScore ?? 50;
     const netDelta = () => allyScore() - 50;
 
@@ -118,8 +175,8 @@ export function MatchBriefCard() {
         <section class="flex flex-col gap-2.5 min-w-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5 shrink-0">
             <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
                 <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-1 h-4 rounded-full bg-blue-400/85 shrink-0" />
-                    <h2 class="text-sm sm:text-base font-semibold tracking-wide uppercase text-neutral-100 truncate">
+                    <span class="w-1 h-5 rounded-full bg-blue-400/85 shrink-0" />
+                    <h2 class="text-base sm:text-lg font-semibold tracking-wide uppercase text-neutral-100 truncate">
                         Match Brief
                     </h2>
                     <Show when={config.blend30DaysBase}>
@@ -130,8 +187,11 @@ export function MatchBriefCard() {
                             use:tooltip={{
                                 placement: "top",
                                 content: () => (
-                                    <span class="text-xs font-body text-neutral-100">
-                                        30D Stabilize active on draft winrates
+                                    <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                        30D Stabilize is ON: Draft Verdict
+                                        applies sample-weighted 30-day
+                                        stabilization to damp small
+                                        current-patch samples.
                                     </span>
                                 ),
                             }}
@@ -158,12 +218,12 @@ export function MatchBriefCard() {
                         </span>
                         <span
                             class={cn(
-                                "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border",
+                                "px-2 py-0.5 rounded text-[11px] font-bold uppercase border leading-none",
                                 Math.abs(netDelta()) < 0.05
                                     ? "bg-neutral-800 border-white/15 text-neutral-300"
                                     : netDelta() > 0
-                                      ? "bg-blue-500/15 border-blue-400/40 text-blue-300"
-                                      : "bg-red-500/15 border-red-400/40 text-red-300",
+                                      ? "bg-blue-500/20 border-blue-400/50 text-blue-200"
+                                      : "bg-red-500/20 border-red-400/50 text-red-200",
                             )}
                         >
                             {Math.abs(netDelta()) < 0.05
@@ -174,6 +234,66 @@ export function MatchBriefCard() {
                 </Show>
             </div>
 
+            {/* High-Contrast Tactical Buy / Teamcomp Callouts */}
+            <Show when={matchCallouts().length > 0}>
+                <div
+                    class={cn(
+                        "grid gap-2 min-w-0",
+                        matchCallouts().length > 1
+                            ? "grid-cols-1 sm:grid-cols-2"
+                            : "grid-cols-1",
+                    )}
+                >
+                    <For each={matchCallouts()}>
+                        {(callout) => {
+                            const theme = () =>
+                                CALLOUT_TONE_STYLES[callout.tone];
+                            return (
+                                <div
+                                    class={cn(
+                                        "rounded-md border px-3 py-2 flex flex-col gap-0.5 min-w-0",
+                                        theme().card,
+                                    )}
+                                >
+                                    <div class="flex items-center justify-between gap-2 min-w-0">
+                                        <span
+                                            class={cn(
+                                                "text-xs sm:text-[13px] font-bold uppercase tracking-wide truncate",
+                                                theme().title,
+                                            )}
+                                        >
+                                            {callout.title}
+                                        </span>
+                                        <span
+                                            class={cn(
+                                                "px-2 py-0.5 rounded border text-[11px] font-bold uppercase tracking-wide leading-none shrink-0 tabular-nums",
+                                                theme().badge,
+                                            )}
+                                        >
+                                            {callout.badge}
+                                        </span>
+                                    </div>
+                                    <div
+                                        class={cn(
+                                            "text-xs font-body font-medium leading-snug truncate",
+                                            theme().hint,
+                                        )}
+                                    >
+                                        {callout.buyHint}
+                                        <Show when={callout.champions}>
+                                            <span class="opacity-80">
+                                                {" "}
+                                                &middot; {callout.champions}
+                                            </span>
+                                        </Show>
+                                    </div>
+                                </div>
+                            );
+                        }}
+                    </For>
+                </div>
+            </Show>
+
             {/* Enemy Damage Profile Bar */}
             <Show
                 when={
@@ -181,39 +301,25 @@ export function MatchBriefCard() {
                     enemyDamageSummary()!.validChampions > 0
                 }
             >
-                <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
-                    <div class="flex items-center justify-between gap-2 min-w-0">
-                        <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400">
+                <div class="rounded-md bg-neutral-900/90 border border-white/10 px-3 py-2 flex flex-col gap-1.5 min-w-0">
+                    <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-300">
                             Enemy Damage Profile
                         </span>
-                        <div class="flex items-center gap-2.5 shrink-0">
-                            <div class="flex items-center gap-2 text-[11px] font-body tabular-nums">
-                                <span class="text-amber-300 font-semibold">
-                                    Phys {physPct()}%
-                                </span>
-                                <span class="text-sky-300 font-semibold">
-                                    Magic {magicPct()}%
-                                </span>
-                                <span class="text-neutral-300">
-                                    True {truePct()}%
-                                </span>
-                            </div>
-                            <Show when={warningBadge()}>
-                                {(badge) => (
-                                    <span
-                                        class={cn(
-                                            "px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border leading-none shrink-0",
-                                            badge().classes,
-                                        )}
-                                    >
-                                        {badge().label}
-                                    </span>
-                                )}
-                            </Show>
+                        <div class="flex items-center gap-3 text-xs font-body font-bold tabular-nums shrink-0">
+                            <span class="text-amber-300">
+                                Phys {physPct()}%
+                            </span>
+                            <span class="text-sky-300">
+                                Magic {magicPct()}%
+                            </span>
+                            <span class="text-neutral-200">
+                                True {truePct()}%
+                            </span>
                         </div>
                     </div>
 
-                    <div class="h-2.5 w-full rounded-full overflow-hidden bg-neutral-950 border border-white/10 flex">
+                    <div class="h-3 w-full rounded-full overflow-hidden bg-neutral-950 border border-white/15 flex">
                         <Show when={physPct() > 0}>
                             <div
                                 class="h-full bg-amber-500 transition-all duration-300"
@@ -240,7 +346,7 @@ export function MatchBriefCard() {
             <Show
                 when={scalingCurve()}
                 fallback={
-                    <div class="rounded-md bg-neutral-900/60 border border-white/10 px-3 py-2 text-[11px] font-body text-neutral-500">
+                    <div class="rounded-md bg-neutral-900/60 border border-white/10 px-3 py-2 text-xs font-body text-neutral-400">
                         Full power curve &amp; 5v5 draft verdict appear when
                         both teams are populated.
                     </div>
@@ -249,19 +355,19 @@ export function MatchBriefCard() {
                 {(curve) => {
                     const tempo = () => curve().tempoCallout;
                     return (
-                        <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
-                            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-body">
+                        <div class="rounded-md bg-neutral-900/90 border border-white/10 px-3 py-2 flex flex-col gap-1.5 min-w-0">
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-body">
                                 <span class="font-semibold text-neutral-300 uppercase tracking-wider">
                                     Power Curve
                                 </span>
-                                <div class="flex items-center gap-2.5 tabular-nums text-[11px]">
+                                <div class="flex items-center gap-3 tabular-nums text-xs">
                                     <span>
-                                        <span class="text-neutral-500">
+                                        <span class="text-neutral-400">
                                             Early{" "}
                                         </span>
                                         <span
                                             class={cn(
-                                                "font-semibold",
+                                                "font-bold",
                                                 getDeltaClass(
                                                     tempo().earlyDeltaPct,
                                                     0.35,
@@ -276,12 +382,12 @@ export function MatchBriefCard() {
                                         </span>
                                     </span>
                                     <span>
-                                        <span class="text-neutral-500">
+                                        <span class="text-neutral-400">
                                             Mid{" "}
                                         </span>
                                         <span
                                             class={cn(
-                                                "font-semibold",
+                                                "font-bold",
                                                 getDeltaClass(
                                                     tempo().midDeltaPct,
                                                     0.35,
@@ -296,12 +402,12 @@ export function MatchBriefCard() {
                                         </span>
                                     </span>
                                     <span>
-                                        <span class="text-neutral-500">
+                                        <span class="text-neutral-400">
                                             Late{" "}
                                         </span>
                                         <span
                                             class={cn(
-                                                "font-semibold",
+                                                "font-bold",
                                                 getDeltaClass(
                                                     tempo().lateDeltaPct,
                                                     0.35,
@@ -317,7 +423,7 @@ export function MatchBriefCard() {
                                     </span>
                                 </div>
                             </div>
-                            <div class="h-[112px] w-full min-w-0">
+                            <div class="h-[104px] w-full min-w-0">
                                 <ScalingChart curve={curve()} compact />
                             </div>
                         </div>
