@@ -98,7 +98,7 @@ function computeHonestCoreBadges(
               -1,
           );
 
-    return coreBuilds.map((entry, idx) => {
+    return coreBuilds.map((_, idx) => {
         if (idx === 0) {
             if (row0IsBestWr) {
                 return {
@@ -121,17 +121,10 @@ function computeHonestCoreBadges(
             };
         }
 
-        if (entry.label === "ALT_STYLE") {
-            return {
-                text: "ALT STYLE",
-                classes:
-                    "bg-violet-500/20 border-violet-400/45 text-violet-200",
-            };
-        }
-
         return {
-            text: "ALT",
-            classes: "bg-neutral-800 border-white/10 text-neutral-300",
+            text: `#${idx + 1}`,
+            classes:
+                "bg-neutral-800/90 border-white/10 text-neutral-400 tabular-nums",
         };
     });
 }
@@ -548,8 +541,8 @@ export function ChampionBuildsView(props: Props) {
         );
 
         return (
-            <div class="flex flex-col gap-2.5 min-w-0">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="@container flex flex-col gap-2.5 min-w-0">
+                <div class="grid grid-cols-1 @[520px]:grid-cols-2 gap-2.5">
                     <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
                         <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
                             Starter Items
@@ -630,16 +623,16 @@ export function ChampionBuildsView(props: Props) {
                             <div class="flex flex-col gap-1.5">
                                 <For each={snap().boots.slice(0, 3)}>
                                     {(boot) => (
-                                        <div class="flex items-center justify-between gap-2 min-w-0">
+                                        <div class="flex items-center justify-between gap-1.5 min-w-0">
                                             <div class="flex items-center gap-2 min-w-0">
                                                 <BuildItemIcon
                                                     itemId={boot.itemId}
                                                     inventoryIds={effectiveInventoryIds()}
                                                     itemMeta={itemMeta()}
                                                     ddragonVersion={ddragonVersion()}
-                                                    sizeClass="w-8 h-8 xl:w-9 xl:h-9"
+                                                    sizeClass="w-8 h-8 @[620px]:w-9 @[620px]:h-9"
                                                 />
-                                                <span class="text-xs font-body text-neutral-300 truncate">
+                                                <span class="text-xs font-body text-neutral-200 truncate">
                                                     {itemMeta()[boot.itemId]
                                                         ?.name ??
                                                         `Boots ${boot.itemId}`}
@@ -656,7 +649,7 @@ export function ChampionBuildsView(props: Props) {
                                                 >
                                                     {formatPct(boot.winrate)}
                                                 </div>
-                                                <div class="text-[11px] font-body text-neutral-400">
+                                                <div class="text-[11px] font-body text-neutral-400 whitespace-nowrap">
                                                     {formatPct(boot.pickrate)} (
                                                     {formatCompactGames(
                                                         boot.games,
@@ -677,7 +670,7 @@ export function ChampionBuildsView(props: Props) {
                         <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
                             Support Upgrade
                         </span>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div class="grid grid-cols-1 @[520px]:grid-cols-3 gap-2">
                             <For each={(snap().supportUpgrades ?? []).slice(0, 3)}>
                                 {(upgrade) => (
                                     <div class="flex items-center justify-between gap-2 rounded bg-neutral-950/75 border border-white/10 px-2 py-1.5 min-w-0">
@@ -730,24 +723,24 @@ export function ChampionBuildsView(props: Props) {
                             {(core, idx) => {
                                 const badge = () =>
                                     badges()[idx()] ?? {
-                                        text: "ALT",
+                                        text: `#${idx() + 1}`,
                                         classes:
-                                            "bg-neutral-800 border-white/10 text-neutral-300",
+                                            "bg-neutral-800/90 border-white/10 text-neutral-400 tabular-nums",
                                     };
 
                                 return (
-                                    <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-neutral-900/90 border border-white/10 min-w-0">
-                                        <div class="flex items-center gap-2 min-w-0">
+                                    <div class="flex flex-wrap @[430px]:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 px-2.5 py-1.5 rounded-md bg-neutral-900/90 border border-white/10 min-w-0">
+                                        <div class="flex items-center gap-2 min-w-0 shrink-0">
                                             <span
                                                 class={cn(
-                                                    "min-w-[82px] sm:min-w-[98px] text-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide border shrink-0 whitespace-nowrap",
+                                                    "w-[110px] @[480px]:w-[118px] text-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-normal border shrink-0 whitespace-nowrap",
                                                     badge().classes,
                                                 )}
                                             >
                                                 {badge().text}
                                             </span>
 
-                                            <div class="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                                            <div class="flex items-center gap-1 @[480px]:gap-1.5 shrink-0">
                                                 <For each={core.itemIds}>
                                                     {(itemId, itemIdx) => (
                                                         <>
@@ -766,7 +759,7 @@ export function ChampionBuildsView(props: Props) {
                                                                 inventoryIds={effectiveInventoryIds()}
                                                                 itemMeta={itemMeta()}
                                                                 ddragonVersion={ddragonVersion()}
-                                                                sizeClass="w-[clamp(30px,2.5vw,38px)] h-[clamp(30px,2.5vw,38px)]"
+                                                                sizeClass="w-7 h-7 @[480px]:w-8 @[480px]:h-8 @[620px]:w-9 @[620px]:h-9"
                                                             />
                                                         </>
                                                     )}
@@ -774,12 +767,12 @@ export function ChampionBuildsView(props: Props) {
                                             </div>
                                         </div>
 
-                                        <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
+                                        <div class="flex items-center gap-2.5 shrink-0 ml-auto tabular-nums">
                                             <div class="text-right leading-tight">
-                                                <div class="text-xs font-body text-neutral-300">
+                                                <div class="text-xs font-body text-neutral-300 whitespace-nowrap">
                                                     {formatPct(core.pickrate)}
                                                 </div>
-                                                <div class="text-[11px] font-body text-neutral-500">
+                                                <div class="text-[11px] font-body text-neutral-500 whitespace-nowrap">
                                                     (
                                                     {formatCompactGames(
                                                         core.games,
@@ -789,7 +782,7 @@ export function ChampionBuildsView(props: Props) {
                                             </div>
                                             <div
                                                 class={cn(
-                                                    "text-sm font-bold min-w-[46px] text-right",
+                                                    "text-sm font-bold min-w-[46px] text-right whitespace-nowrap",
                                                     getWinrateClass(
                                                         core.winrate,
                                                     ),
@@ -810,7 +803,7 @@ export function ChampionBuildsView(props: Props) {
                         <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
                             Situational (4th / 5th)
                         </span>
-                        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                        <div class="grid grid-cols-3 @[480px]:grid-cols-6 gap-2">
                             <For each={displayedSituational()}>
                                 {(item) => (
                                     <div class="flex flex-col items-center p-1.5 rounded-md bg-neutral-900/80 border border-white/10 min-w-0">
@@ -849,7 +842,7 @@ export function ChampionBuildsView(props: Props) {
     };
 
     return (
-        <section class="flex flex-col min-w-0 min-h-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5">
+        <section class="@container flex flex-col min-w-0 min-h-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/10 shrink-0 min-w-0">
                 <div class="flex items-center gap-2 min-w-0 flex-wrap">
                     <span class="w-1 h-5 rounded-full bg-blue-400/85 shrink-0" />
@@ -1018,7 +1011,7 @@ export function ChampionBuildsView(props: Props) {
                                 </div>
                             }
                         >
-                            <div class="grid grid-cols-1 min-[1020px]:grid-cols-[44fr_56fr] gap-3 min-w-0">
+                            <div class="grid grid-cols-1 @[980px]:grid-cols-[44fr_56fr] gap-3 min-w-0">
                                 <div class="flex flex-col gap-2.5 min-w-0">
                                     <RunesAndSummonersSection
                                         mode="champ_select"

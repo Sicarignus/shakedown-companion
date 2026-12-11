@@ -71,6 +71,7 @@ const mockDdragonItems: Record<string, RiotItem> = {
     "8010": { name: "Bloodletter's Curse", gold: { total: 2900 }, tags: ["SpellDamage", "Health"] },
     "6694": { name: "Serylda's Grudge", gold: { total: 3000 } },
     "6631": { name: "Stridebreaker", gold: { total: 3300 } },
+    "3078": { name: "Trinity Force", gold: { total: 3333 } },
     "3003": { name: "Archangel's Staff", gold: { total: 2900 } },
     "3040": { name: "Seraph's Embrace", gold: { total: 2900 } },
     "3071": { name: "Black Cleaver", gold: { total: 3000 } },
@@ -950,5 +951,141 @@ describe("item-builds extraction", () => {
         const smallHighest = smallSnap.coreBuilds.find((b) => b.label === "HIGHEST_WR");
         expect(smallHighest).toBeDefined();
         expect(smallHighest!.itemIds).toEqual(["3118", "4645", "3089"]);
+    });
+
+    it("applies softer 0.8%/40g ALT_STYLE floor, caps same-1st-item builds at 3 when alternatives exist, and strictly orders rows 3-5 descending", () => {
+        const baseQwik = {
+            header: { n: 20000 },
+            startSet: [["1055_2003", 52.0, 90.0, 18000]],
+            boots: [[3009, 52.0, 90.0, 18000]],
+            builtBootSet3: [],
+            item1: [],
+            item2: [],
+            item3: [],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        // Scenario A: Darius-like split with Youmuu's (3142) variants + Stridebreaker (6631) + Trinity (3078)
+        // Total = 10,000 games -> minAltStyleGames = 40
+        // Stridebreaker at 180g (1.8% PR) & Trinity at 90g (0.9% PR, >= 0.8% & >= 40g) qualify;
+        // Statikk (3087) at 20g (0.2% PR) does NOT qualify.
+        // Same-1st-item (3142) MUST be capped at 3 rows total (MOST_POPULAR + HIGHEST_WR + 1 ALT_POPULAR),
+        // leaving room for both Stridebreaker and Trinity, AND rows after HIGHEST_WR must be sorted strictly by games descending!
+        const dariusEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["3142_3009_3071_3814", 4000, 2080], // 40% PR, 52.0% WR -> MOST_POPULAR (3142)
+                    ["3142_3009_3814_3071", 2500, 1275], // 25% PR, 51.0% WR -> ALT_POPULAR (3142) (2500g > 180g!)
+                    ["3142_3009_6694_3814", 1800, 900],  // 18% PR, 50.0% WR -> dropped (same-1st-item cap = 3!)
+                    ["3142_3009_3026_3071", 1010, 586],  // 10.1% PR, 58.02% WR -> HIGHEST_WR (3142)
+                    ["6631_3009_3071_3814", 580, 290],   // 5.8% PR, 50.0% WR -> ALT_STYLE (6631)
+                    ["3078_3009_3071_3814", 90, 45],     // 0.9% PR, >= 40g -> ALT_STYLE (3078)
+                    ["3087_3009_3071_3814", 20, 14],     // 0.2% PR, 70% WR -> rejected (< 0.8% & < 40g & < 1% HIGHEST_WR)
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+
+        const dariusSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            dariusEmp,
+        )!;
+        expect(dariusSnap.coreBuilds).toHaveLength(5);
+        expect(dariusSnap.coreBuilds.map((b) => b.label)).toEqual([
+            "MOST_POPULAR",
+            "HIGHEST_WR",
+            "ALT_POPULAR", // 2500g strictly before 580g & 90g!
+            "ALT_STYLE",
+            "ALT_STYLE",
+        ]);
+        expect(dariusSnap.coreBuilds.map((b) => b.games)).toEqual([
+            4000,
+            1010,
+            2500,
+            580,
+            90,
+        ]);
+        expect(
+            dariusSnap.coreBuilds.filter((b) => b.itemIds[0] === "3142"),
+        ).toHaveLength(3);
+        expect(
+            dariusSnap.coreBuilds.some((b) => b.itemIds[0] === "3087"),
+        ).toBe(false);
+
+        // Scenario B: HIGHEST_WR has a DIFFERENT 1st item -> MOST_POPULAR + at most 2 same-1st-item ALT_POPULAR (cap 3 total)
+        const altHighestEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["3142_3009_3071_3814", 4000, 2080], // MOST_POPULAR (3142)
+                    ["3142_3009_3814_3071", 2500, 1275], // ALT_POPULAR #1 (3142)
+                    ["3142_3009_6694_3814", 1800, 900],  // ALT_POPULAR #2 (3142) -> 3rd 3142 build
+                    ["3142_3009_3026_3071", 1000, 505],  // 4th 3142 build -> excluded by cap = 3!
+                    ["6631_3009_3071_3814", 700, 420],   // HIGHEST_WR (6631, distinct 1st item)
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+        const altHighestSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            altHighestEmp,
+        )!;
+        expect(altHighestSnap.coreBuilds).toHaveLength(4);
+        expect(altHighestSnap.coreBuilds.map((b) => b.label)).toEqual([
+            "MOST_POPULAR",
+            "HIGHEST_WR",
+            "ALT_POPULAR",
+            "ALT_POPULAR",
+        ]);
+        expect(
+            altHighestSnap.coreBuilds.filter((b) => b.itemIds[0] === "3142"),
+        ).toHaveLength(3);
+
+        // Scenario C: Single-rush champion (0 distinct-1st-item builds clear floor):
+        // Cap of 3 does NOT apply, 0.2% junk is NOT forced in, and rows 1..4 are sorted descending when no HIGHEST_WR exists.
+        const singleRushEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["3124_3006_3302_6672", 4000, 2240], // 56.0% WR (MOST_POPULAR, highest WR too)
+                    ["3124_3006_6672_3302", 2500, 1325], // 53.0% WR
+                    ["3124_3006_3046_6672", 2000, 1040], // 52.0% WR
+                    ["3124_3006_3115_3302", 1480, 770],  // 52.0% WR (equal games/WR edge -> tie-break cleanly)
+                    ["3087_3006_3302_6672", 20, 14],     // 0.2% / 20g -> MUST NOT be forced in!
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+        const singleRushSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            singleRushEmp,
+        )!;
+        expect(singleRushSnap.coreBuilds).toHaveLength(4);
+        expect(singleRushSnap.coreBuilds.map((b) => b.label)).toEqual([
+            "MOST_POPULAR",
+            "ALT_POPULAR",
+            "ALT_POPULAR",
+            "ALT_POPULAR",
+        ]);
+        expect(singleRushSnap.coreBuilds.map((b) => b.games)).toEqual([
+            4000,
+            2500,
+            2000,
+            1480,
+        ]);
+        expect(
+            singleRushSnap.coreBuilds.some((b) => b.itemIds[0] === "3087"),
+        ).toBe(false);
     });
 });

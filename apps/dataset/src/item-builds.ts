@@ -885,10 +885,16 @@ function extractCoreBuilds(
         : totalGames;
     const minHighestWrGames =
         totalCoreGames < 500 ? 15 : totalCoreGames < 1000 ? 20 : 30;
+    const minAltStyleGames =
+        totalCoreGames < 500 ? 15 : totalCoreGames < 1000 ? 25 : 40;
 
-    const clearsAltFloor = (c: CandidateCorePath) =>
+    const clearsSameFirstFloor = (c: CandidateCorePath) =>
         c.games >= minPathGames &&
         (c.rawWeight >= 0.02 || c.games >= 0.15 * mostPopular.games);
+
+    const clearsAltStyleFloor = (c: CandidateCorePath) =>
+        c.games >= minAltStyleGames &&
+        (c.rawWeight >= 0.008 || c.games >= 0.1 * mostPopular.games);
 
     const highestWr = candidates
         .filter(
@@ -907,7 +913,9 @@ function extractCoreBuilds(
         })[0];
 
     const usedKeys = new Set<string>([mostPopular.pathKey]);
-    const usedFirstItems = new Set<string>([normalizeFamilyId(mostPopular.itemIds[0])]);
+    const usedFirstItems = new Set<string>([
+        normalizeFamilyId(mostPopular.itemIds[0]),
+    ]);
     const primaryFirstFam = normalizeFamilyId(mostPopular.itemIds[0]);
 
     const result: CoreBuildEntry[] = [
@@ -938,7 +946,7 @@ function extractCoreBuilds(
         if (usedKeys.has(candidate.pathKey)) continue;
         const firstFam = normalizeFamilyId(candidate.itemIds[0]);
         if (usedFirstItems.has(firstFam)) continue;
-        if (!clearsAltFloor(candidate)) continue;
+        if (!clearsAltStyleFloor(candidate)) continue;
 
         usedKeys.add(candidate.pathKey);
         usedFirstItems.add(firstFam);
@@ -951,16 +959,32 @@ function extractCoreBuilds(
         });
     }
 
-    // Fill remaining slots up to 5 with qualifying distinct paths
+    const hasDistinctFirstItem = result.some(
+        (entry) => normalizeFamilyId(entry.itemIds[0]) !== primaryFirstFam,
+    );
+    const maxSameFirstRows = hasDistinctFirstItem ? 3 : MAX_CORE_BUILDS;
+    let sameFirstRows = result.filter(
+        (entry) => normalizeFamilyId(entry.itemIds[0]) === primaryFirstFam,
+    ).length;
+
+    // Fill remaining slots up to 5 with qualifying distinct paths, capping same-1st-item variants at 3 when alternatives exist
     for (const candidate of sortedByPick) {
         if (result.length >= MAX_CORE_BUILDS) break;
         if (usedKeys.has(candidate.pathKey)) continue;
-        if (!clearsAltFloor(candidate)) continue;
+
+        const firstFam = normalizeFamilyId(candidate.itemIds[0]);
+        const isSameFirst = firstFam === primaryFirstFam;
+        if (isSameFirst) {
+            if (sameFirstRows >= maxSameFirstRows) continue;
+            if (!clearsSameFirstFloor(candidate)) continue;
+            sameFirstRows += 1;
+        } else if (!clearsAltStyleFloor(candidate)) {
+            continue;
+        }
 
         usedKeys.add(candidate.pathKey);
-        const firstFam = normalizeFamilyId(candidate.itemIds[0]);
         result.push({
-            label: firstFam !== primaryFirstFam ? "ALT_STYLE" : "ALT_POPULAR",
+            label: isSameFirst ? "ALT_POPULAR" : "ALT_STYLE",
             itemIds: candidate.itemIds,
             games: Math.max(1, candidate.games),
             pickrate: round4(candidate.rawWeight),
@@ -968,7 +992,19 @@ function extractCoreBuilds(
         });
     }
 
-    return result;
+    // Display order: [0] MOST_POPULAR, [1] HIGHEST_WR (if any), then strict descending by games -> pickrate -> winrate
+    const headCount = highestWr ? 2 : 1;
+    const head = result.slice(0, headCount);
+    const tail = result
+        .slice(headCount)
+        .sort(
+            (a, b) =>
+                b.games - a.games ||
+                b.pickrate - a.pickrate ||
+                b.winrate - a.winrate,
+        );
+
+    return [...head, ...tail];
 }
 
 function extractSituationalItems(

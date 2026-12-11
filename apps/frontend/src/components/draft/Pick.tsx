@@ -50,6 +50,8 @@ import {
     DropdownMenuShortcut,
 } from "../common/DropdownMenu";
 import { buttonVariants } from "../common/Button";
+import { Stabilized30DBadge } from "../common/Stabilized30DBadge";
+import { getLowPatchSampleStabilizeInfo } from "../../utils/stabilize";
 import { cn } from "../../utils/style";
 // eslint-disable-next-line
 tooltip;
@@ -207,7 +209,7 @@ export function PickSlotMenuItems(props: Props) {
 
 export function Pick(props: Props) {
     const { config } = useUser();
-    const { dataset30Days } = useDataset();
+    const { dataset, dataset30Days } = useDataset();
     const { allyTeam, opponentTeam, selection, select, clearSlot, setSlotRole } =
         useDraft();
 
@@ -334,6 +336,15 @@ export function Pick(props: Props) {
         const c = champion();
         return c ? championName(c, config) : "";
     };
+
+    const stabilizeInfo = () =>
+        getLowPatchSampleStabilizeInfo(
+            dataset(),
+            dataset30Days(),
+            champion()?.key,
+            activeRole(),
+            config.blend30DaysBase,
+        );
 
     createEffect(() => {
         if (!champion()) {
@@ -470,94 +481,113 @@ export function Pick(props: Props) {
                             </div>
                             <Show
                                 when={
-                                    individualWinrate() !== undefined &&
-                                    activeRole() !== undefined
+                                    activeRole() !== undefined &&
+                                    (individualWinrate() !== undefined ||
+                                        stabilizeInfo() !== undefined)
                                 }
                             >
-                                <span
-                                    class={`text-xs font-body font-semibold leading-tight mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${getRatingClass(
-                                        winrateToRating(
-                                            individualWinrate() ?? 0.5,
-                                        ),
-                                    )}`}
-                                    style={{
-                                        "font-variant-numeric": "tabular-nums",
-                                    }}
-                                    // @ts-ignore
-                                    use:tooltip={{
-                                        content: () => (
-                                            <Show
-                                                when={slotAnalysis()}
-                                                fallback={
+                                <div class="flex items-center gap-1.5 mt-0.5">
+                                    <Show when={individualWinrate() !== undefined}>
+                                        <span
+                                            class={`text-xs font-body font-semibold leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${getRatingClass(
+                                                winrateToRating(
+                                                    individualWinrate() ?? 0.5,
+                                                ),
+                                            )}`}
+                                            style={{
+                                                "font-variant-numeric":
+                                                    "tabular-nums",
+                                            }}
+                                            // @ts-ignore
+                                            use:tooltip={{
+                                                content: () => (
                                                     <Show
-                                                        when={
-                                                            individualWinrate() !==
-                                                            undefined
-                                                        }
-                                                    >
-                                                        Observed winrate in{" "}
-                                                        {activeRole() !==
-                                                        undefined
-                                                            ? displayNameByRole[
-                                                                  activeRole()!
-                                                              ]
-                                                            : ""}
-                                                        :{" "}
-                                                        {formatPercentage(
-                                                            individualWinrate() ??
-                                                                0.5,
-                                                            2,
-                                                        )}
-                                                        % (
-                                                        {Math.round(
-                                                            roleStats()
-                                                                ?.games ?? 0,
-                                                        ).toLocaleString()}{" "}
-                                                        games)
-                                                        {isHovered()
-                                                            ? " · Hovered (not locked)"
-                                                            : ""}
-                                                    </Show>
-                                                }
-                                            >
-                                                {(slot) => (
-                                                    <ScoreBreakdownTooltip
-                                                        draftScore={
-                                                            slot().draftScore
-                                                        }
-                                                        observedWinrate={individualWinrate()}
-                                                        breakdown={
-                                                            slot().breakdown
-                                                        }
-                                                        subtitle={`${displayName()}${
-                                                            activeRole() !==
-                                                            undefined
-                                                                ? ` (${
-                                                                      displayNameByRole[
+                                                        when={slotAnalysis()}
+                                                        fallback={
+                                                            <Show
+                                                                when={
+                                                                    individualWinrate() !==
+                                                                    undefined
+                                                                }
+                                                            >
+                                                                Observed
+                                                                winrate in{" "}
+                                                                {activeRole() !==
+                                                                undefined
+                                                                    ? displayNameByRole[
                                                                           activeRole()!
                                                                       ]
-                                                                  })`
-                                                                : ""
-                                                        } · ${Math.round(
-                                                            roleStats()
-                                                                ?.games ?? 0,
-                                                        ).toLocaleString()} games${
-                                                            isHovered()
-                                                                ? " · Hovered (not locked)"
-                                                                : ""
-                                                        }`}
-                                                    />
-                                                )}
-                                            </Show>
-                                        ),
-                                    }}
-                                >
-                                    {formatPercentage(
-                                        individualWinrate() ?? 0.5,
-                                        2,
-                                    )}
-                                    % WR
-                                </span>
+                                                                    : ""}
+                                                                :{" "}
+                                                                {formatPercentage(
+                                                                    individualWinrate() ??
+                                                                        0.5,
+                                                                    2,
+                                                                )}
+                                                                % (
+                                                                {Math.round(
+                                                                    roleStats()
+                                                                        ?.games ??
+                                                                        0,
+                                                                ).toLocaleString()}{" "}
+                                                                games)
+                                                                {isHovered()
+                                                                    ? " · Hovered (not locked)"
+                                                                    : ""}
+                                                            </Show>
+                                                        }
+                                                    >
+                                                        {(slot) => (
+                                                            <ScoreBreakdownTooltip
+                                                                draftScore={
+                                                                    slot()
+                                                                        .draftScore
+                                                                }
+                                                                observedWinrate={individualWinrate()}
+                                                                breakdown={
+                                                                    slot()
+                                                                        .breakdown
+                                                                }
+                                                                subtitle={`${displayName()}${
+                                                                    activeRole() !==
+                                                                    undefined
+                                                                        ? ` (${
+                                                                              displayNameByRole[
+                                                                                  activeRole()!
+                                                                              ]
+                                                                          })`
+                                                                        : ""
+                                                                } · ${Math.round(
+                                                                    roleStats()
+                                                                        ?.games ??
+                                                                        0,
+                                                                ).toLocaleString()} games${
+                                                                    isHovered()
+                                                                        ? " · Hovered (not locked)"
+                                                                        : ""
+                                                                }`}
+                                                            />
+                                                        )}
+                                                    </Show>
+                                                ),
+                                            }}
+                                        >
+                                            {formatPercentage(
+                                                individualWinrate() ?? 0.5,
+                                                2,
+                                            )}
+                                            % WR
+                                        </span>
+                                    </Show>
+                                    <Show when={stabilizeInfo()}>
+                                        {(info) => (
+                                            <Stabilized30DBadge
+                                                compact
+                                                info={info()}
+                                            />
+                                        )}
+                                    </Show>
+                                </div>
                             </Show>
                         </div>
 

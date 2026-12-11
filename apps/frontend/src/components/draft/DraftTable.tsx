@@ -17,6 +17,7 @@ import {
 import { Table } from "../common/Table";
 import ChampionCell from "../common/ChampionCell";
 import { HoverBadge, HOVER_ROW_CLASS } from "../common/HoverBadge";
+import { Stabilized30DBadge } from "../common/Stabilized30DBadge";
 import { RoleCell } from "../common/RoleCell";
 import { createMemo, createSignal, Show, untrack } from "solid-js";
 import { Icon } from "solid-heroicons";
@@ -38,6 +39,7 @@ import { Dialog } from "../common/Dialog";
 import { ChampionDraftAnalysisDialog } from "../dialogs/ChampionDraftAnalysisDialog";
 import { Team } from "@draftgap/core/src/models/Team";
 import { championMatchesSearch } from "../../utils/search";
+import { getLowPatchSampleStabilizeInfo } from "../../utils/stabilize";
 import { focusSearch } from "./Search";
 import { createTableKeyboardNavigation } from "../../hooks/createTableKeyboardNavigation";
 import { ChampionContextMenuContent } from "./ChampionContextMenu";
@@ -74,7 +76,7 @@ function PreviewDialogContent(props: { pick: PreviewPick }) {
 }
 
 export default function DraftTable() {
-    const { dataset } = useDataset();
+    const { dataset, dataset30Days } = useDataset();
     const {
         selection,
         selectedChampionKey,
@@ -322,26 +324,39 @@ export default function DraftTable() {
         {
             header: "Champion",
             accessorFn: (suggestion) => suggestion.championKey,
-            cell: (info) => (
-                <div class="flex items-center gap-2">
-                    <ChampionCell championKey={info.getValue<string>()} />
-                    <Show when={isHoveredSuggestion(info.row.original)}>
-                        <HoverBadge />
-                    </Show>
-                    <Show when={isLowPickrate(info.row.original)}>
-                        <span
-                            class="text-[10px] font-body uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-400"
-                            // @ts-ignore
-                            use:tooltip={{
-                                content: () =>
-                                    `Below ${effectiveMinPickratePct()}% pickrate threshold (off-meta / niche sample).`,
-                            }}
-                        >
-                            Low PR
-                        </span>
-                    </Show>
-                </div>
-            ),
+            cell: (info) => {
+                const stabilizeInfo = () =>
+                    getLowPatchSampleStabilizeInfo(
+                        dataset(),
+                        dataset30Days(),
+                        info.row.original.championKey,
+                        info.row.original.role,
+                        config.blend30DaysBase,
+                    );
+                return (
+                    <div class="flex items-center gap-2">
+                        <ChampionCell championKey={info.getValue<string>()} />
+                        <Show when={isHoveredSuggestion(info.row.original)}>
+                            <HoverBadge />
+                        </Show>
+                        <Show when={stabilizeInfo()}>
+                            {(stInfo) => <Stabilized30DBadge info={stInfo()} />}
+                        </Show>
+                        <Show when={isLowPickrate(info.row.original)}>
+                            <span
+                                class="text-[10px] font-body uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-400"
+                                // @ts-ignore
+                                use:tooltip={{
+                                    content: () =>
+                                        `Below ${effectiveMinPickratePct()}% pickrate threshold (off-meta / niche sample).`,
+                                }}
+                            >
+                                Low PR
+                            </span>
+                        </Show>
+                    </div>
+                );
+            },
             sortingFn: (a, b, id) =>
                 dataset()!.championData[
                     a.getValue<string>(id)
