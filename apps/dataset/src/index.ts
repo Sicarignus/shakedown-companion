@@ -33,7 +33,11 @@ import {
     mergeSkillOrders,
     storeStaticGameData,
 } from "./static-game-data";
-import { buildItemBuildsDataset, storeItemBuilds } from "./item-builds";
+import {
+    buildItemBuildsDataset,
+    needsThirtyDayBuildSnapshot,
+    storeItemBuilds,
+} from "./item-builds";
 import type { SummonerSpellData } from "@draftgap/core/src/models/dataset/SummonerSpellData";
 
 const BATCH_SIZE = 10;
@@ -174,7 +178,9 @@ async function main() {
         dataset: dataset30days,
         skillOrders: thirtyDaySkillOrders,
         roleSnapshots: thirtyDayRoleSnapshots,
-    } = await getDataset("30", champions, runes, items, summonerSpells);
+    } = await getDataset("30", champions, runes, items, summonerSpells, (champKey, roleKey) =>
+        needsThirtyDayBuildSnapshot(currentRoleSnapshots[champKey]?.[roleKey]),
+    );
 
     deleteDatasetMatchupSynergyData(datasetCurrentPatch);
 
@@ -318,6 +324,11 @@ async function getDataset(
     runes: RiotRunePath[],
     items: Record<string, RiotItem>,
     summonerSpells: Record<string, RiotSummonerSpell>,
+    shouldFetchBuildItemSet?: (
+        championKey: string,
+        roleKey: string,
+        games: number,
+    ) => boolean,
 ) {
     console.log("Getting dataset for version", version);
     const dataset: Dataset = {
@@ -354,7 +365,12 @@ async function getDataset(
                         await getChampionWithSkillOrdersFromLolalytics(
                             version,
                             champion,
-                            { items, runes, summonerSpells },
+                            {
+                                items,
+                                runes,
+                                summonerSpells,
+                                shouldFetchBuildItemSet,
+                            },
                         ),
                     ] as const,
             ),

@@ -113,12 +113,22 @@ function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
     if (!raw || typeof raw !== "object") return undefined;
     const obj = raw as Partial<RoleBuildSnapshot>;
     if (typeof obj.games !== "number" || obj.games <= 0) return undefined;
+    const earlySkillOrder =
+        Array.isArray(obj.earlySkillOrder) && obj.earlySkillOrder.length === 6
+            ? obj.earlySkillOrder
+            : undefined;
+    const supportUpgrades =
+        Array.isArray(obj.supportUpgrades) && obj.supportUpgrades.length > 0
+            ? obj.supportUpgrades
+            : undefined;
     return {
         games: obj.games,
         starters: Array.isArray(obj.starters) ? obj.starters : [],
         boots: Array.isArray(obj.boots) ? obj.boots : [],
+        ...(supportUpgrades ? { supportUpgrades } : {}),
         coreBuilds: Array.isArray(obj.coreBuilds) ? obj.coreBuilds : [],
         situational: Array.isArray(obj.situational) ? obj.situational : [],
+        ...(earlySkillOrder ? { earlySkillOrder } : {}),
         runePages: Array.isArray(obj.runePages) ? obj.runePages : [],
         summoners: Array.isArray(obj.summoners) ? obj.summoners : [],
     };
@@ -190,7 +200,7 @@ function createDatasetQuery(name: DatasetName) {
 
 function createStaticGameDataQuery() {
     return createQuery(() => ({
-        queryKey: ["dataset", DATASET_VERSION, "static-game-data", "v2"],
+        queryKey: ["dataset", DATASET_VERSION, "static-game-data", "v3"],
         queryFn: () =>
             fetchAuxJsonWithFallback(
                 "static-game-data.json",
@@ -205,7 +215,7 @@ function createStaticGameDataQuery() {
 
 function createItemBuildsQuery() {
     return createQuery(() => ({
-        queryKey: ["dataset", DATASET_VERSION, "item-builds", "v2"],
+        queryKey: ["dataset", DATASET_VERSION, "item-builds", "v3"],
         queryFn: () =>
             fetchAuxJsonWithFallback(
                 "item-builds.json",

@@ -2,11 +2,16 @@ import { describe, expect, it } from "bun:test";
 import { Role } from "../models/Role";
 import {
     evaluateItemRecipe,
+    filterSituationalItems,
     isItemOwned,
     normalizeOwnedItemId,
     resolveRoleBuild,
 } from "./itemBuilds";
-import type { ItemBuildsDataset, StaticItemMeta } from "./types";
+import type {
+    ItemBuildsDataset,
+    ItemStatEntry,
+    StaticItemMeta,
+} from "./types";
 
 const itemMeta: Record<string, StaticItemMeta> = {
     "1028": {
@@ -238,5 +243,74 @@ describe("builds helpers", () => {
             String(Role.Jungle),
         );
         expect(resolveRoleBuild(builds, "999", Role.Top)).toBeNull();
+    });
+
+    it("filterSituationalItems hides owned items, Ornn upgrades, and Riot shop mutually exclusive items while backfilling up to 6", () => {
+        const makeSit = (itemId: string): ItemStatEntry => ({
+            itemId,
+            games: 500,
+            pickrate: 0.08,
+            winrate: 0.54,
+        });
+
+        const pool: ItemStatEntry[] = [
+            makeSit("3089"), // Deathcap
+            makeSit("3137"), // Cryptbloom (blight)
+            makeSit("8010"), // Bloodletter's Curse (blight)
+            makeSit("3033"), // Mortal Reminder (armor_pen)
+            makeSit("6694"), // Serylda's Grudge (armor_pen)
+            makeSit("3302"), // Terminus (armor_pen + blight)
+            makeSit("3156"), // Maw (lifeline)
+            makeSit("3003"), // Archangel's (lifeline + tear)
+            makeSit("3074"), // Ravenous Hydra (hydra)
+            makeSit("6664"), // Hollow Radiance (immolate)
+            makeSit("3157"), // Zhonya's
+            makeSit("3102"), // Banshee's Veil
+        ];
+
+        // Owns Void Staff (3135 -> hides 3137, 8010, 3302), Lord Dominik's (3036 -> hides 3033, 6694, 3302),
+        // Sterak's (3053 -> hides 3156, 3003), Ornn Obsidian Cleaver (7005 -> base 3071),
+        // Titanic Hydra (3748 -> hides 3074), Sunfire (3068 -> hides 6664), and Deathcap (3089 -> hides 3089)
+        const result = filterSituationalItems(
+            pool,
+            [3135, 3036, 3053, 3748, 3068, 3089],
+            itemMeta,
+            6,
+        );
+        expect(result.map((r) => r.itemId)).toEqual(["3157", "3102"]);
+
+        // Loose starter Tear (3070) or Ruby Crystal (1028) must NEVER hide Archangel's (3003)
+        const withStarterTear = filterSituationalItems(
+            [makeSit("3003"), makeSit("3157"), makeSit("3089"), makeSit("3135"), makeSit("3102"), makeSit("3026"), makeSit("3165")],
+            [3070, 1028],
+            itemMeta,
+            6,
+        );
+        expect(withStarterTear.map((r) => r.itemId)).toEqual([
+            "3003",
+            "3157",
+            "3089",
+            "3135",
+            "3102",
+            "3026",
+        ]);
+
+        // Owning Manamune (3004) or Muramana (3042) hides Archangel's (3003), while keeping Maw (3156)
+        const withMuramana = filterSituationalItems(
+            [makeSit("3003"), makeSit("3156"), makeSit("3157")],
+            [3042],
+            itemMeta,
+            6,
+        );
+        expect(withMuramana.map((r) => r.itemId)).toEqual(["3156", "3157"]);
+
+        // Ornn Cleaver (7005) hides armor_pen options (3033, 6694, 3302) while leaving Zhonya's & Deathcap
+        const withOrnnCleaver = filterSituationalItems(
+            [makeSit("3033"), makeSit("6694"), makeSit("3302"), makeSit("3089"), makeSit("3157")],
+            [7005],
+            itemMeta,
+            6,
+        );
+        expect(withOrnnCleaver.map((r) => r.itemId)).toEqual(["3089", "3157"]);
     });
 });

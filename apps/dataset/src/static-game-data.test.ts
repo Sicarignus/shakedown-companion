@@ -355,6 +355,11 @@ describe("static-game-data generation", () => {
                 requiredAlly: "Ornn",
                 image: { full: "7005.png" },
             },
+            "3876": {
+                name: "Solstice Sleigh",
+                gold: { total: 400 },
+                image: { full: "3876.png" },
+            },
             "9999": {
                 name: "Unreferenced Arena Trinket",
                 gold: { total: 5000 },
@@ -372,6 +377,14 @@ describe("static-game-data generation", () => {
                             games: 1000,
                             starters: [],
                             boots: [],
+                            supportUpgrades: [
+                                {
+                                    itemId: "3876",
+                                    games: 400,
+                                    pickrate: 0.4,
+                                    winrate: 0.53,
+                                },
+                            ],
                             coreBuilds: [
                                 {
                                     label: "MOST_POPULAR",
@@ -392,6 +405,12 @@ describe("static-game-data generation", () => {
 
         const hasteMap = buildItemHasteMap(items);
         const itemMeta = buildItemMetaMap(items, hasteMap, mockItemBuilds);
+
+        expect(itemMeta["3876"]).toEqual({
+            name: "Solstice Sleigh",
+            icon: "3876.png",
+            goldTotal: 400,
+        });
 
         expect(itemMeta["3134"]).toEqual({
             name: "Serrated Dirk",

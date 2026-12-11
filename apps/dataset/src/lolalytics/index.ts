@@ -9,6 +9,10 @@ import {
 import { LOLALYTICS_ROLES, type LolalyticsRole } from "./roles";
 import { getLolalyticsQwikChampion } from "./qwik";
 import { getLolalyticsQwikChampion2 } from "./qwik-champion2";
+import {
+    getLolalyticsBuildItemSet,
+    type LolalyticsBuildItemSetResponse,
+} from "./build-itemset";
 import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
 import type {
     RiotChampion,
@@ -29,6 +33,11 @@ export async function getChampionWithSkillOrdersFromLolalytics(
         items?: Record<string, RiotItem>;
         runes?: readonly RiotRunePath[];
         summonerSpells?: Record<string, RiotSummonerSpell>;
+        shouldFetchBuildItemSet?: (
+            championKey: string,
+            roleKey: string,
+            games: number,
+        ) => boolean;
     },
 ) {
     const championData = await getLolalyticsQwikChampion(version, champion.id);
@@ -73,6 +82,41 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     const skillOrders: Partial<Record<Role, BasicSkillOrder>> = {};
     const roleSnapshots: Partial<Record<string, RoleBuildSnapshot>> = {};
 
+    const buildItemSetByRole = new Map<
+        LolalyticsRole | undefined,
+        LolalyticsBuildItemSetResponse | undefined
+    >();
+    if (options?.items) {
+        const minViableGames = version === "30" ? 30 : 15;
+        const viableRoles = roleData.filter(([, data]) => {
+            if (!data || data[0].header.n < minViableGames) return false;
+            return true;
+        });
+
+        await Promise.all(
+            viableRoles.map(async ([role, data]) => {
+                if (!data) return;
+                const roleKey = String(getRoleFromString(role!));
+                if (
+                    options.shouldFetchBuildItemSet &&
+                    !options.shouldFetchBuildItemSet(
+                        champion.key,
+                        roleKey,
+                        data[0].header.n,
+                    )
+                ) {
+                    return;
+                }
+                const itemSet = await getLolalyticsBuildItemSet(
+                    champion.id,
+                    role,
+                    version,
+                );
+                buildItemSetByRole.set(role, itemSet);
+            }),
+        );
+    }
+
     const model: ChampionData = {
         ...champion,
         statsByRole: Object.fromEntries(
@@ -93,6 +137,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
                         options.items,
                         options.runes,
                         options.summonerSpells,
+                        buildItemSetByRole.get(role),
                     );
                     if (extractedSnapshot) {
                         roleSnapshots[String(roleKey)] = extractedSnapshot;

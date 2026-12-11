@@ -23,7 +23,8 @@ import AnalysisView from "./components/views/analysis/AnalysisView";
 import IngameDashboardView from "./components/views/cooldowns/IngameDashboardView";
 import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
-import { useLolClient } from "./contexts/LolClientContext";
+import { isCompleteLocked5v5 } from "@draftgap/core/src/draft/history";
+import { ClientState, useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
 import { formatDistance } from "date-fns";
 import { ViewTabs } from "./components/common/ViewTabs";
@@ -62,8 +63,12 @@ const App: Component = () => {
     const { dataset, dataset30Days, isLoaded, isError } = useDataset();
     const { analysisPick, setAnalysisPick, showAnalysisPick } =
         useDraftAnalysis();
-    const { startLolClientIntegration, stopLolClientIntegration } =
-        useLolClient();
+    const {
+        clientState,
+        champSelectSession,
+        startLolClientIntegration,
+        stopLolClientIntegration,
+    } = useLolClient();
     const { isDesktop, isMobileLayout } = useMedia();
     const {
         selection,
@@ -92,11 +97,57 @@ const App: Component = () => {
         if (
             currentPhase === "loading" &&
             prevLifecyclePhase !== "loading" &&
-            untrack(() => currentDraftView().type === "draft")
+            untrack(() => {
+                const viewType = currentDraftView().type;
+                return viewType === "draft" || viewType === "builds";
+            })
         ) {
             setCurrentDraftView({ type: "analysis" });
         }
         prevLifecyclePhase = currentPhase;
+    });
+
+    let prevAutoBuildsClientState = clientState();
+    let prevAutoBuildsGameId = 0;
+    let autoBuildsLobbySeq = 0;
+    let autoSwitchedBuildsSeq: number | undefined;
+
+    createEffect(() => {
+        const csState = clientState();
+        const gameId = champSelectSession.gameId;
+        const currentPhase = phase();
+        const allTenLocked = isCompleteLocked5v5(allyTeam, opponentTeam);
+
+        if (csState !== ClientState.InChampSelect) {
+            prevAutoBuildsClientState = csState;
+            prevAutoBuildsGameId = 0;
+            autoSwitchedBuildsSeq = undefined;
+            return;
+        }
+
+        if (
+            prevAutoBuildsClientState !== ClientState.InChampSelect ||
+            (gameId > 0 &&
+                prevAutoBuildsGameId > 0 &&
+                gameId !== prevAutoBuildsGameId)
+        ) {
+            autoBuildsLobbySeq += 1;
+            autoSwitchedBuildsSeq = undefined;
+        }
+
+        prevAutoBuildsClientState = csState;
+        if (gameId > 0) {
+            prevAutoBuildsGameId = gameId;
+        }
+
+        if (
+            currentPhase === "not_in_game" &&
+            allTenLocked &&
+            autoSwitchedBuildsSeq !== autoBuildsLobbySeq
+        ) {
+            autoSwitchedBuildsSeq = autoBuildsLobbySeq;
+            setCurrentDraftView({ type: "builds" });
+        }
     });
 
     const livePositionSignature = createMemo(() =>

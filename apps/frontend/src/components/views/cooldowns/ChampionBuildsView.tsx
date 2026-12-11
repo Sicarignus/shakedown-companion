@@ -1,16 +1,9 @@
-import {
-    For,
-    type JSXElement,
-    Show,
-    createEffect,
-    createMemo,
-    createSignal,
-    on,
-} from "solid-js";
+import { For, type JSXElement, Show, createMemo } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import {
     evaluateItemRecipe,
+    filterSituationalItems,
     isItemOwned,
     resolveRoleBuild,
 } from "@draftgap/core/src/builds/itemBuilds";
@@ -35,15 +28,16 @@ type GroupedItemCount = {
     count: number;
 };
 
-type BuildPathComponentSlot = {
-    itemId: string;
-    goldTotal: number;
-    checked: boolean;
-};
-
 type CoreBuildDisplayBadge = {
     text: string;
     classes: string;
+};
+
+const SKILL_CHIP_STYLES: Record<"Q" | "W" | "E" | "R", string> = {
+    Q: "bg-sky-500/15 border-sky-400/50 text-sky-200",
+    W: "bg-emerald-500/15 border-emerald-400/50 text-emerald-200",
+    E: "bg-amber-500/15 border-amber-400/50 text-amber-200",
+    R: "bg-purple-500/20 border-purple-400/55 text-purple-200",
 };
 
 function formatCompactGames(games: number) {
@@ -140,47 +134,6 @@ function computeHonestCoreBadges(
             classes: "bg-neutral-800 border-white/10 text-neutral-300",
         };
     });
-}
-
-function expandDirectBuildPathComponents(
-    targetItemId: string,
-    inventoryIds: readonly number[],
-    itemMeta: Record<string, StaticItemMeta>,
-) {
-    const recipe = evaluateItemRecipe(targetItemId, inventoryIds, itemMeta);
-    const directFrom = itemMeta[targetItemId]?.from ?? [];
-
-    if (directFrom.length === 0) {
-        return {
-            owned: recipe.owned,
-            slots: [] as BuildPathComponentSlot[],
-        };
-    }
-
-    const remainingOwnedByComp = new Map<string, number>();
-    if (!recipe.owned) {
-        for (const comp of recipe.components) {
-            remainingOwnedByComp.set(comp.itemId, comp.ownedCount);
-        }
-    }
-
-    const slots: BuildPathComponentSlot[] = directFrom.map((compId) => {
-        const availableOwned = remainingOwnedByComp.get(compId) ?? 0;
-        const checked = !recipe.owned && availableOwned > 0;
-        if (checked) {
-            remainingOwnedByComp.set(compId, availableOwned - 1);
-        }
-        return {
-            itemId: compId,
-            goldTotal: itemMeta[compId]?.goldTotal ?? 0,
-            checked,
-        };
-    });
-
-    return {
-        owned: recipe.owned,
-        slots,
-    };
 }
 
 function ItemRecipeTooltipContent(props: {
@@ -326,15 +279,11 @@ function BuildItemIcon(props: {
     ddragonVersion: string;
     sizeClass?: string;
     stackCount?: number;
-    forceChecked?: boolean;
-    accentBorder?: boolean;
 }) {
-    const owned = createMemo(
-        () =>
-            props.forceChecked ??
-            (props.inventoryIds.length > 0
-                ? isItemOwned(props.itemId, props.inventoryIds, props.itemMeta)
-                : false),
+    const owned = createMemo(() =>
+        props.inventoryIds.length > 0
+            ? isItemOwned(props.itemId, props.inventoryIds, props.itemMeta)
+            : false,
     );
     const meta = () => props.itemMeta[props.itemId];
     const iconFile = () => meta()?.icon ?? `${props.itemId}.png`;
@@ -349,9 +298,7 @@ function BuildItemIcon(props: {
                 props.sizeClass ?? "w-9 h-9",
                 owned()
                     ? "border-emerald-400 ring-1 ring-emerald-400/75"
-                    : props.accentBorder
-                      ? "border-amber-400/55 ring-1 ring-amber-400/20 hover:border-amber-300"
-                      : "border-white/15 hover:border-white/35",
+                    : "border-white/15 hover:border-white/35",
             )}
             // @ts-ignore
             use:tooltip={{
@@ -393,181 +340,6 @@ function BuildItemIcon(props: {
     );
 }
 
-function CoreBuildPathStrip(props: {
-    selectedCore: CoreBuildEntry;
-    topStarter: { itemIds: string[] } | undefined;
-    topBootItemId: string | undefined;
-    inventoryIds: readonly number[];
-    itemMeta: Record<string, StaticItemMeta>;
-    ddragonVersion: string;
-}) {
-    const item1 = () => props.selectedCore.itemIds[0];
-    const item2 = () => props.selectedCore.itemIds[1];
-
-    const groupedStarter = createMemo(() =>
-        props.topStarter ? groupStarterItemIds(props.topStarter.itemIds) : [],
-    );
-    const starterGold = createMemo(() => {
-        const meta = props.itemMeta;
-        return (props.topStarter?.itemIds ?? []).reduce(
-            (sum, id) => sum + (meta[id]?.goldTotal ?? 0),
-            0,
-        );
-    });
-
-    const item1Path = createMemo(() =>
-        expandDirectBuildPathComponents(
-            item1(),
-            props.inventoryIds,
-            props.itemMeta,
-        ),
-    );
-    const item2Path = createMemo(() =>
-        expandDirectBuildPathComponents(
-            item2(),
-            props.inventoryIds,
-            props.itemMeta,
-        ),
-    );
-
-    return (
-        <div class="flex flex-col gap-1.5 min-w-0">
-            <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                Core Build Path
-            </span>
-            <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-wrap items-center gap-x-1.5 gap-y-2 min-w-0">
-                <Show when={groupedStarter().length > 0}>
-                    <div class="flex flex-col items-center gap-0.5 shrink-0">
-                        <div class="flex items-center gap-1">
-                            <For each={groupedStarter()}>
-                                {(s) => (
-                                    <BuildItemIcon
-                                        itemId={s.itemId}
-                                        stackCount={s.count}
-                                        inventoryIds={props.inventoryIds}
-                                        itemMeta={props.itemMeta}
-                                        ddragonVersion={props.ddragonVersion}
-                                        sizeClass="w-7 h-7"
-                                    />
-                                )}
-                            </For>
-                        </div>
-                        <span class="text-[10px] font-body text-neutral-400 tabular-nums leading-none">
-                            {starterGold()}g
-                        </span>
-                    </div>
-                    <span class="text-neutral-500 text-xs font-semibold px-0.5 select-none">
-                        &rarr;
-                    </span>
-                </Show>
-
-                <Show when={item1Path().slots.length > 0}>
-                    <div class="flex items-center gap-1 flex-wrap">
-                        <For each={item1Path().slots}>
-                            {(slot) => (
-                                <div class="flex flex-col items-center gap-0.5 shrink-0">
-                                    <BuildItemIcon
-                                        itemId={slot.itemId}
-                                        forceChecked={slot.checked}
-                                        inventoryIds={props.inventoryIds}
-                                        itemMeta={props.itemMeta}
-                                        ddragonVersion={props.ddragonVersion}
-                                        sizeClass="w-7 h-7"
-                                    />
-                                    <span class="text-[10px] font-body text-neutral-400 tabular-nums leading-none">
-                                        {slot.goldTotal}g
-                                    </span>
-                                </div>
-                            )}
-                        </For>
-                    </div>
-                    <span class="text-neutral-500 text-xs font-semibold px-0.5 select-none">
-                        &rarr;
-                    </span>
-                </Show>
-
-                <div class="flex flex-col items-center gap-0.5 shrink-0">
-                    <BuildItemIcon
-                        itemId={item1()}
-                        accentBorder
-                        inventoryIds={props.inventoryIds}
-                        itemMeta={props.itemMeta}
-                        ddragonVersion={props.ddragonVersion}
-                        sizeClass="w-8 h-8"
-                    />
-                    <span class="text-[10px] font-semibold text-amber-300 tabular-nums leading-none">
-                        {props.itemMeta[item1()]?.goldTotal ?? 0}g
-                    </span>
-                </div>
-
-                <Show when={props.topBootItemId}>
-                    {(bootId) => (
-                        <>
-                            <span class="text-neutral-500 text-xs font-semibold px-0.5 select-none">
-                                &rarr;
-                            </span>
-                            <div class="flex flex-col items-center gap-0.5 shrink-0">
-                                <BuildItemIcon
-                                    itemId={bootId()}
-                                    inventoryIds={props.inventoryIds}
-                                    itemMeta={props.itemMeta}
-                                    ddragonVersion={props.ddragonVersion}
-                                    sizeClass="w-7 h-7"
-                                />
-                                <span class="text-[10px] font-body text-neutral-400 tabular-nums leading-none">
-                                    {props.itemMeta[bootId()]?.goldTotal ?? 0}g
-                                </span>
-                            </div>
-                        </>
-                    )}
-                </Show>
-
-                <Show when={item2Path().slots.length > 0}>
-                    <span class="text-neutral-500 text-xs font-semibold px-0.5 select-none">
-                        &rarr;
-                    </span>
-                    <div class="flex items-center gap-1 flex-wrap">
-                        <For each={item2Path().slots}>
-                            {(slot) => (
-                                <div class="flex flex-col items-center gap-0.5 shrink-0">
-                                    <BuildItemIcon
-                                        itemId={slot.itemId}
-                                        forceChecked={slot.checked}
-                                        inventoryIds={props.inventoryIds}
-                                        itemMeta={props.itemMeta}
-                                        ddragonVersion={props.ddragonVersion}
-                                        sizeClass="w-7 h-7"
-                                    />
-                                    <span class="text-[10px] font-body text-neutral-400 tabular-nums leading-none">
-                                        {slot.goldTotal}g
-                                    </span>
-                                </div>
-                            )}
-                        </For>
-                    </div>
-                </Show>
-
-                <span class="text-neutral-500 text-xs font-semibold px-0.5 select-none">
-                    &rarr;
-                </span>
-                <div class="flex flex-col items-center gap-0.5 shrink-0">
-                    <BuildItemIcon
-                        itemId={item2()}
-                        accentBorder
-                        inventoryIds={props.inventoryIds}
-                        itemMeta={props.itemMeta}
-                        ddragonVersion={props.ddragonVersion}
-                        sizeClass="w-8 h-8"
-                    />
-                    <span class="text-[10px] font-semibold text-amber-300 tabular-nums leading-none">
-                        {props.itemMeta[item2()]?.goldTotal ?? 0}g
-                    </span>
-                </div>
-            </div>
-        </div>
-    );
-}
-
 function resolveAvailableBuildRoles(
     builds: ItemBuildsDataset["builds"],
     champId: string,
@@ -593,8 +365,6 @@ type Props = {
 export function ChampionBuildsView(props: Props) {
     const { dataset, staticGameData, itemBuilds } = useDataset();
     const { config } = useUser();
-
-    const [selectedCoreIdx, setSelectedCoreIdx] = createSignal(0);
 
     const ddragonVersion = () =>
         staticGameData()?.ddragonVersion ??
@@ -657,81 +427,125 @@ export function ChampionBuildsView(props: Props) {
     const resetToken = () =>
         `${props.resetKey ?? props.champId}:${displayedRole() ?? "none"}`;
 
-    createEffect(
-        on(resetToken, () => {
-            setSelectedCoreIdx(0);
-        }),
-    );
-
-    const renderSkillPriorityBlock = () => (
-        <Show when={skillOrder()}>
-            {(order) => (
-                <div class="flex items-center justify-between gap-2 rounded-md bg-neutral-900/90 border border-white/10 px-3 py-1.5 min-w-0">
-                    <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400 shrink-0">
-                        Skill Priority
-                    </span>
-                    <div class="flex items-center gap-1.5">
-                        <For each={order()}>
-                            {(slot, idx) => {
-                                const spell = () =>
-                                    selectedChampSpellsBySlot().get(slot);
-                                return (
-                                    <>
-                                        <Show when={idx() > 0}>
-                                            <span class="text-neutral-500 text-xs font-semibold select-none">
-                                                &rarr;
-                                            </span>
-                                        </Show>
-                                        <Show
-                                            when={spell()}
-                                            fallback={
-                                                <span class="w-7 h-7 rounded border border-white/15 bg-neutral-800 flex items-center justify-center text-xs font-bold text-neutral-100">
-                                                    {slot}
-                                                </span>
-                                            }
-                                        >
-                                            {(s) => (
-                                                <div
-                                                    data-tooltip-delay="100"
-                                                    class="relative w-7 h-7 xl:w-8 xl:h-8 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0"
-                                                    // @ts-ignore
-                                                    use:tooltip={{
-                                                        placement: "top",
-                                                        content: () => (
-                                                            <span class="text-xs font-body font-medium text-neutral-100">
-                                                                {s().name} (
-                                                                {slot})
-                                                            </span>
-                                                        ),
-                                                    }}
-                                                >
-                                                    <img
-                                                        src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
-                                                        alt={s().name}
-                                                        loading="lazy"
-                                                        class="w-full h-full object-cover"
-                                                    />
-                                                    <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
-                                                        {slot}
+    const renderSkillPriorityBlock = (
+        earlySkillOrder: readonly ("Q" | "W" | "E" | "R")[] | undefined,
+    ) => (
+        <Show when={skillOrder() || (earlySkillOrder && earlySkillOrder.length === 6)}>
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md bg-neutral-900/90 border border-white/10 px-3 py-1.5 min-w-0">
+                <Show when={skillOrder()}>
+                    {(order) => (
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400 shrink-0">
+                                Skill Max
+                            </span>
+                            <div class="flex items-center gap-1.5">
+                                <For each={order()}>
+                                    {(slot, idx) => {
+                                        const spell = () =>
+                                            selectedChampSpellsBySlot().get(slot);
+                                        return (
+                                            <>
+                                                <Show when={idx() > 0}>
+                                                    <span class="text-neutral-500 text-xs font-semibold select-none">
+                                                        &rarr;
                                                     </span>
-                                                </div>
-                                            )}
-                                        </Show>
-                                    </>
-                                );
-                            }}
-                        </For>
+                                                </Show>
+                                                <Show
+                                                    when={spell()}
+                                                    fallback={
+                                                        <span class="w-7 h-7 rounded border border-white/15 bg-neutral-800 flex items-center justify-center text-xs font-bold text-neutral-100">
+                                                            {slot}
+                                                        </span>
+                                                    }
+                                                >
+                                                    {(s) => (
+                                                        <div
+                                                            data-tooltip-delay="100"
+                                                            class="relative w-7 h-7 xl:w-8 xl:h-8 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0"
+                                                            // @ts-ignore
+                                                            use:tooltip={{
+                                                                placement: "top",
+                                                                content: () => (
+                                                                    <span class="text-xs font-body font-medium text-neutral-100">
+                                                                        {s().name} ({slot})
+                                                                    </span>
+                                                                ),
+                                                            }}
+                                                        >
+                                                            <img
+                                                                src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
+                                                                alt={s().name}
+                                                                loading="lazy"
+                                                                class="w-full h-full object-cover"
+                                                            />
+                                                            <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
+                                                                {slot}
+                                                            </span>
+                                                        </div>
+                                                    )}
+                                                </Show>
+                                            </>
+                                        );
+                                    }}
+                                </For>
+                            </div>
+                        </div>
+                    )}
+                </Show>
+
+                <Show when={earlySkillOrder && earlySkillOrder.length === 6}>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400 mr-0.5">
+                            Lv 1-6
+                        </span>
+                        <div class="flex items-center gap-1">
+                            <For each={earlySkillOrder}>
+                                {(slot, idx) => (
+                                    <div
+                                        class={cn(
+                                            "w-6 h-7 rounded border flex flex-col items-center justify-center leading-none shrink-0 tabular-nums",
+                                            SKILL_CHIP_STYLES[slot],
+                                        )}
+                                        // @ts-ignore
+                                        use:tooltip={{
+                                            placement: "top",
+                                            content: () => (
+                                                <span class="text-xs font-body font-medium text-neutral-100">
+                                                    Level {idx() + 1}:{" "}
+                                                    {selectedChampSpellsBySlot().get(slot)?.name ?? slot} ({slot})
+                                                </span>
+                                            ),
+                                        }}
+                                    >
+                                        <span class="text-[8px] font-body text-neutral-400 leading-none">
+                                            {idx() + 1}
+                                        </span>
+                                        <span class="text-[11px] font-bold leading-tight">
+                                            {slot}
+                                        </span>
+                                    </div>
+                                )}
+                            </For>
+                        </div>
                     </div>
-                </div>
-            )}
+                </Show>
+            </div>
         </Show>
     );
 
     const renderItemBuildSections = (res: NonNullable<ReturnType<typeof resolvedBuild>>) => {
         const snap = () => res.snapshot;
         const badges = createMemo(() => computeHonestCoreBadges(snap().coreBuilds));
-        const activeCore = () =>
-            snap().coreBuilds[selectedCoreIdx()] ?? snap().coreBuilds[0];
+        const displayedSituational = createMemo(() =>
+            props.mode === "in_game"
+                ? filterSituationalItems(
+                      snap().situational,
+                      effectiveInventoryIds(),
+                      itemMeta(),
+                      6,
+                  )
+                : snap().situational.slice(0, 6),
+        );
 
         return (
             <div class="flex flex-col gap-2.5 min-w-0">
@@ -747,7 +561,7 @@ export function ChampionBuildsView(props: Props) {
                             }
                         >
                             <div class="flex flex-col gap-1.5">
-                                <For each={snap().starters.slice(0, 2)}>
+                                <For each={snap().starters.slice(0, 3)}>
                                     {(starter) => {
                                         const grouped = () =>
                                             groupStarterItemIds(starter.itemIds);
@@ -858,6 +672,55 @@ export function ChampionBuildsView(props: Props) {
                     </div>
                 </div>
 
+                <Show when={(snap().supportUpgrades?.length ?? 0) > 0}>
+                    <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
+                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
+                            Support Upgrade
+                        </span>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <For each={(snap().supportUpgrades ?? []).slice(0, 3)}>
+                                {(upgrade) => (
+                                    <div class="flex items-center justify-between gap-2 rounded bg-neutral-950/75 border border-white/10 px-2 py-1.5 min-w-0">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <BuildItemIcon
+                                                itemId={upgrade.itemId}
+                                                inventoryIds={effectiveInventoryIds()}
+                                                itemMeta={itemMeta()}
+                                                ddragonVersion={ddragonVersion()}
+                                                sizeClass="w-8 h-8"
+                                            />
+                                            <span class="text-xs font-body text-neutral-200 truncate">
+                                                {itemMeta()[upgrade.itemId]
+                                                    ?.name ??
+                                                    `Upgrade ${upgrade.itemId}`}
+                                            </span>
+                                        </div>
+                                        <div class="text-right tabular-nums leading-tight shrink-0">
+                                            <div
+                                                class={cn(
+                                                    "text-xs font-bold",
+                                                    getWinrateClass(
+                                                        upgrade.winrate,
+                                                    ),
+                                                )}
+                                            >
+                                                {formatPct(upgrade.winrate)}
+                                            </div>
+                                            <div class="text-[11px] font-body text-neutral-400">
+                                                {formatPct(upgrade.pickrate)} (
+                                                {formatCompactGames(
+                                                    upgrade.games,
+                                                )}
+                                                )
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </For>
+                        </div>
+                    </div>
+                </Show>
+
                 <div class="flex flex-col gap-1.5 min-w-0">
                     <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
                         Core Builds
@@ -865,8 +728,6 @@ export function ChampionBuildsView(props: Props) {
                     <div class="flex flex-col gap-1.5">
                         <For each={snap().coreBuilds.slice(0, 5)}>
                             {(core, idx) => {
-                                const isSelected = () =>
-                                    selectedCoreIdx() === idx();
                                 const badge = () =>
                                     badges()[idx()] ?? {
                                         text: "ALT",
@@ -875,26 +736,7 @@ export function ChampionBuildsView(props: Props) {
                                     };
 
                                 return (
-                                    <div
-                                        role="button"
-                                        tabindex={0}
-                                        onClick={() => setSelectedCoreIdx(idx())}
-                                        onKeyDown={(e) => {
-                                            if (
-                                                e.key === "Enter" ||
-                                                e.key === " "
-                                            ) {
-                                                e.preventDefault();
-                                                setSelectedCoreIdx(idx());
-                                            }
-                                        }}
-                                        class={cn(
-                                            "flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border min-w-0 cursor-pointer transition",
-                                            isSelected()
-                                                ? "bg-blue-500/[0.08] border-blue-400/55 ring-1 ring-blue-400/25"
-                                                : "bg-neutral-900/90 border-white/10 hover:border-white/25",
-                                        )}
-                                    >
+                                    <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-neutral-900/90 border border-white/10 min-w-0">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span
                                                 class={cn(
@@ -963,26 +805,13 @@ export function ChampionBuildsView(props: Props) {
                     </div>
                 </div>
 
-                <Show when={activeCore()}>
-                    {(core) => (
-                        <CoreBuildPathStrip
-                            selectedCore={core()}
-                            topStarter={snap().starters[0]}
-                            topBootItemId={snap().boots[0]?.itemId}
-                            inventoryIds={effectiveInventoryIds()}
-                            itemMeta={itemMeta()}
-                            ddragonVersion={ddragonVersion()}
-                        />
-                    )}
-                </Show>
-
-                <Show when={snap().situational.length > 0}>
+                <Show when={displayedSituational().length > 0}>
                     <div class="flex flex-col gap-1.5 min-w-0">
                         <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
                             Situational (4th / 5th)
                         </span>
                         <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                            <For each={snap().situational.slice(0, 6)}>
+                            <For each={displayedSituational()}>
                                 {(item) => (
                                     <div class="flex flex-col items-center p-1.5 rounded-md bg-neutral-900/80 border border-white/10 min-w-0">
                                         <BuildItemIcon
@@ -1184,7 +1013,7 @@ export function ChampionBuildsView(props: Props) {
                                         resetKey={resetToken()}
                                         used30DayData={res().used30DayData}
                                     />
-                                    {renderSkillPriorityBlock()}
+                                    {renderSkillPriorityBlock(res().snapshot.earlySkillOrder)}
                                     {renderItemBuildSections(res())}
                                 </div>
                             }
@@ -1199,7 +1028,7 @@ export function ChampionBuildsView(props: Props) {
                                         resetKey={resetToken()}
                                         used30DayData={res().used30DayData}
                                     />
-                                    {renderSkillPriorityBlock()}
+                                    {renderSkillPriorityBlock(res().snapshot.earlySkillOrder)}
                                 </div>
                                 <div class="flex flex-col gap-2.5 min-w-0">
                                     {renderItemBuildSections(res())}

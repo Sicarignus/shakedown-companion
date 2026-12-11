@@ -3,10 +3,93 @@ import type {
     EvaluatedItemRecipe,
     EvaluatedRecipeComponent,
     ItemBuildsDataset,
+    ItemStatEntry,
     ResolvedRoleBuild,
     RoleItemBuildData,
     StaticItemMeta,
 } from "./types";
+
+export const TEAR_FAMILY_MAP: Record<string, string> = {
+    "3040": "3003", // Seraph's Embrace -> Archangel's Staff
+    "3042": "3004", // Muramana -> Manamune
+    "3121": "3119", // Fimbulwinter -> Winter's Approach
+};
+
+export const MUTUAL_EXCLUSION_GROUPS: ReadonlyArray<
+    readonly [string, ReadonlySet<string>]
+> = [
+    ["lifeline", new Set(["2525", "3156", "3053", "6673", "3003", "3040"])],
+    ["armor_pen", new Set(["3033", "3036", "6694", "3302", "3071"])],
+    ["blight", new Set(["3135", "3137", "8010", "3302"])],
+    ["tear", new Set(["3003", "3040", "3004", "3042", "3119", "3121"])],
+    ["hydra", new Set(["3074", "3748", "6698", "6631"])],
+    ["immolate", new Set(["3068", "6664"])],
+];
+
+export function normalizeFamilyId(itemId: string) {
+    return TEAR_FAMILY_MAP[itemId] ?? itemId;
+}
+
+export function getItemExclusionGroups(
+    itemId: string,
+    itemMeta?: Record<string, StaticItemMeta>,
+) {
+    const normalized = normalizeOwnedItemId(itemId, itemMeta);
+    const familyId = normalizeFamilyId(normalized);
+    const groups = new Set<string>([`id:${familyId}`]);
+
+    for (const [groupName, members] of MUTUAL_EXCLUSION_GROUPS) {
+        if (members.has(normalized) || members.has(String(itemId).trim())) {
+            groups.add(groupName);
+        }
+    }
+
+    return groups;
+}
+
+export function filterSituationalItems(
+    situational: readonly ItemStatEntry[],
+    ownedItemIds: readonly number[],
+    itemMeta?: Record<string, StaticItemMeta>,
+    limit = 6,
+) {
+    if (limit <= 0 || situational.length === 0) return [] as ItemStatEntry[];
+
+    const ownedGroups = new Set<string>();
+    for (const rawId of ownedItemIds) {
+        if (!Number.isFinite(rawId) || rawId <= 0) continue;
+        for (const group of getItemExclusionGroups(String(Math.trunc(rawId)), itemMeta)) {
+            ownedGroups.add(group);
+        }
+    }
+
+    const filtered: ItemStatEntry[] = [];
+    const seenFamilies = new Set<string>();
+
+    for (const entry of situational) {
+        if (filtered.length >= limit) break;
+        if (isItemOwned(entry.itemId, ownedItemIds, itemMeta)) continue;
+
+        const baseId = normalizeOwnedItemId(entry.itemId, itemMeta);
+        const famId = normalizeFamilyId(baseId);
+        if (seenFamilies.has(famId)) continue;
+
+        const candidateGroups = getItemExclusionGroups(entry.itemId, itemMeta);
+        let conflicts = false;
+        for (const group of candidateGroups) {
+            if (ownedGroups.has(group)) {
+                conflicts = true;
+                break;
+            }
+        }
+        if (conflicts) continue;
+
+        seenFamilies.add(famId);
+        filtered.push(entry);
+    }
+
+    return filtered;
+}
 
 export function normalizeOwnedItemId(
     itemId: string | number,

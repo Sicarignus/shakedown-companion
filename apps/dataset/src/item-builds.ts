@@ -1,4 +1,8 @@
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
+import {
+    getItemExclusionGroups,
+    normalizeFamilyId,
+} from "@draftgap/core/src/builds/itemBuilds";
 import type {
     CoreBuildEntry,
     ItemBuildsDataset,
@@ -12,6 +16,7 @@ import type {
 import { DATASET_VERSION } from "@draftgap/core/src/models/dataset/Dataset";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { LolalyticsBuildItemSetResponse } from "./lolalytics/build-itemset";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type { RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 import { getS3Client } from "./storage/client";
@@ -25,6 +30,13 @@ const MIN_BOOTS_GOLD = 500;
 const MAX_CORE_BUILDS = 5;
 const MAX_RUNE_PAGES = 4;
 const MAX_SUMMONER_PAIRS = 3;
+const MAX_STARTERS = 3;
+const MAX_BOOTS = 3;
+const MAX_SUPPORT_UPGRADES = 3;
+const MAX_SITUATIONAL_ITEMS = 12;
+const BAYESIAN_PRIOR_GAMES = 35;
+const BAYESIAN_PRIOR_WR = 0.5;
+const MEJAIS_ITEM_ID = "3041";
 
 const SHARD_ROW_OFFENSE = new Set([5008, 5005, 5007]);
 const SHARD_ROW_FLEX = new Set([5008, 5010, 5001]);
@@ -42,20 +54,13 @@ const KNOWN_SUPPORT_QUEST_ITEMS = new Set([
     "3877", // Bloodsong
 ]);
 
-const TEAR_FAMILY_MAP: Record<string, string> = {
-    "3040": "3003", // Seraph's Embrace -> Archangel's Staff
-    "3042": "3004", // Muramana -> Manamune
-    "3121": "3119", // Fimbulwinter -> Winter's Approach
+type SkillSlot = "Q" | "W" | "E" | "R";
+const SKILL_DIGIT_TO_SLOT: Record<string, SkillSlot> = {
+    "1": "Q",
+    "2": "W",
+    "3": "E",
+    "4": "R",
 };
-
-const MUTUAL_EXCLUSION_GROUPS: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
-    ["lifeline", new Set(["3156", "3053", "6673", "3003", "3040"])],
-    ["armor_pen", new Set(["3033", "3036", "6694", "3302", "3071"])],
-    ["blight", new Set(["3135", "3137", "8010", "3302"])],
-    ["tear", new Set(["3003", "3040", "3004", "3042", "3119", "3121"])],
-    ["hydra", new Set(["3074", "3748", "6698", "6631"])],
-    ["immolate", new Set(["3068", "6664"])],
-];
 
 type AggregatePairStat = {
     games: number;
@@ -64,7 +69,7 @@ type AggregatePairStat = {
 
 type CandidateCorePath = {
     itemIds: [string, string, string];
-    canonicalKey: string;
+    pathKey: string;
     games: number;
     rawWeight: number;
     winrate: number;
@@ -109,19 +114,8 @@ export function isCompletedCoreItem(
     return (item.gold?.total ?? 0) >= MIN_CORE_ITEM_GOLD;
 }
 
-function normalizeFamilyId(itemId: string) {
-    return TEAR_FAMILY_MAP[itemId] ?? itemId;
-}
-
 function getExclusiveGroups(itemId: string, item: RiotItem | undefined) {
-    const groups = new Set<string>();
-    groups.add(`id:${normalizeFamilyId(itemId)}`);
-
-    for (const [groupName, members] of MUTUAL_EXCLUSION_GROUPS) {
-        if (members.has(itemId)) {
-            groups.add(groupName);
-        }
-    }
+    const groups = getItemExclusionGroups(itemId);
 
     if (item?.description && /<passive>\s*Lifeline\s*<\/passive>/i.test(item.description)) {
         groups.add("lifeline");
@@ -185,14 +179,17 @@ function parseSlotItemEntries(
     };
 }
 
+function nonPotionStarterSig(itemIds: readonly string[]) {
+    const core = itemIds.filter((id) => id !== "2003" && id !== "2055");
+    return (core.length > 0 ? core : itemIds).join("_");
+}
+
 function extractStarters(
     qwik: QwikLolalyticsData,
     ddragonItems: Record<string, RiotItem>,
     totalGames: number,
 ) {
-    const parsed: StarterBuildEntry[] = [];
-    const seenKeys = new Set<string>();
-    const minGamesFloor = Math.min(15, Math.max(5, Math.round(totalGames * 0.015)));
+    const parsedBySig = new Map<string, StarterBuildEntry>();
 
     for (const row of qwik.startSet ?? []) {
         const rawIds = String(row[0] ?? "")
@@ -204,20 +201,27 @@ function extractStarters(
         const wrPct = Number(row[1] ?? 0);
         const prPct = Number(row[2] ?? 0);
         const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
-        if (games < minGamesFloor && parsed.length > 0) continue;
+        if (games <= 0 || !Number.isFinite(prPct)) continue;
 
-        const dedupKey = rawIds.join("_");
-        if (seenKeys.has(dedupKey)) continue;
-        seenKeys.add(dedupKey);
-
-        parsed.push({
+        const entry: StarterBuildEntry = {
             itemIds: rawIds,
             games,
-            pickrate: clamp01(prPct / 100),
-            winrate: clamp01(wrPct / 100),
-        });
+            pickrate: round4(clamp01(prPct / 100)),
+            winrate: round4(clamp01(wrPct / 100)),
+        };
+
+        const sig = nonPotionStarterSig(rawIds);
+        const existing = parsedBySig.get(sig);
+        if (
+            !existing ||
+            entry.pickrate > existing.pickrate ||
+            (entry.pickrate === existing.pickrate && entry.games > existing.games)
+        ) {
+            parsedBySig.set(sig, entry);
+        }
     }
 
+    const parsed = Array.from(parsedBySig.values());
     if (parsed.length === 0) {
         const pickStart = qwik.summary?.pick?.items?.start;
         if (pickStart?.set?.length && pickStart.n > 0) {
@@ -228,8 +232,8 @@ function extractStarters(
                 parsed.push({
                     itemIds: ids,
                     games: Math.round(pickStart.n),
-                    pickrate: clamp01(pickStart.n / totalGames),
-                    winrate: clamp01(pickStart.wr / 100),
+                    pickrate: round4(clamp01(pickStart.n / totalGames)),
+                    winrate: round4(clamp01(pickStart.wr / 100)),
                 });
             }
         }
@@ -240,33 +244,19 @@ function extractStarters(
     const primary = parsed[0];
     if (!primary) return [];
 
-    const nonPotionSig = (itemIds: readonly string[]) => {
-        const core = itemIds.filter((id) => id !== "2003" && id !== "2055");
-        return (core.length > 0 ? core : itemIds).join("_");
-    };
+    const isSmallRole = totalGames < 400;
+    const minExtraPr = isSmallRole ? 0.04 : 0.03;
+    const minExtraGames = isSmallRole ? 10 : 20;
 
-    const primarySig = nonPotionSig(primary.itemIds);
-    const minSecondaryFloor = Math.min(10, minGamesFloor);
+    const selected: StarterBuildEntry[] = [primary];
+    for (let i = 1; i < parsed.length && selected.length < MAX_STARTERS; i++) {
+        const candidate = parsed[i]!;
+        if (candidate.pickrate >= minExtraPr && candidate.games >= minExtraGames) {
+            selected.push(candidate);
+        }
+    }
 
-    // Prefer a genuinely distinct 2nd starter path (e.g. Doran's Ring + 2 Pots AND
-    // Sapphire Crystal + Refillable) over a potion-count variant of the primary starter.
-    const distinctSecondary = parsed.find(
-        (entry, index) =>
-            index > 0 &&
-            nonPotionSig(entry.itemIds) !== primarySig &&
-            entry.pickrate >= 0.02 &&
-            entry.games >= minSecondaryFloor,
-    );
-    const fallbackSecondary =
-        distinctSecondary ??
-        parsed.find(
-            (entry, index) =>
-                index > 0 &&
-                entry.pickrate >= 0.05 &&
-                entry.games >= minGamesFloor,
-        );
-
-    return fallbackSecondary ? [primary, fallbackSecondary] : [primary];
+    return selected;
 }
 
 function extractBoots(
@@ -275,7 +265,9 @@ function extractBoots(
     totalGames: number,
 ) {
     const valid: ItemStatEntry[] = [];
-    const minBootsGames = Math.min(15, Math.max(5, Math.round(totalGames * 0.015)));
+    const isSmallRole = totalGames < 400;
+    const minExtraPr = isSmallRole ? 0.04 : 0.03;
+    const minExtraGames = isSmallRole ? 10 : 20;
 
     for (const row of qwik.boots ?? []) {
         const idNum = Number(row[0]);
@@ -294,8 +286,8 @@ function extractBoots(
         valid.push({
             itemId,
             games,
-            pickrate: clamp01(prPct / 100),
-            winrate: clamp01(wrPct / 100),
+            pickrate: round4(clamp01(prPct / 100)),
+            winrate: round4(clamp01(wrPct / 100)),
         });
     }
 
@@ -303,17 +295,104 @@ function extractBoots(
 
     const selected: ItemStatEntry[] = [];
     for (const entry of valid) {
-        if (selected.length === 0 && entry.games >= 5) {
-            selected.push(entry);
+        if (selected.length === 0) {
+            if (entry.games >= 5) {
+                selected.push(entry);
+            }
             continue;
         }
-        if (selected.length >= 3) break;
-        if (entry.pickrate >= 0.03 && entry.games >= minBootsGames) {
+        if (selected.length >= MAX_BOOTS) break;
+        if (entry.pickrate >= minExtraPr && entry.games >= minExtraGames) {
             selected.push(entry);
         }
     }
 
     return selected;
+}
+
+export function extractSupportUpgrades(
+    qwik: QwikLolalyticsData,
+    ddragonItems: Record<string, RiotItem>,
+    totalGames: number,
+) {
+    const valid: ItemStatEntry[] = [];
+    const seen = new Set<string>();
+
+    for (const row of qwik.supportItem ?? []) {
+        const idNum = Number(row[0]);
+        if (!Number.isFinite(idNum) || idNum <= 0) continue;
+        const itemId = String(Math.trunc(idNum));
+        if (itemId === "3865" || itemId === "3866" || itemId === "3867") continue;
+        if (!ddragonItems[itemId] || seen.has(itemId)) continue;
+
+        const wrPct = Number(row[1] ?? 0);
+        const prPct = Number(row[2] ?? 0);
+        const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
+        if (games <= 0 || !Number.isFinite(prPct)) continue;
+
+        seen.add(itemId);
+        valid.push({
+            itemId,
+            games,
+            pickrate: round4(clamp01(prPct / 100)),
+            winrate: round4(clamp01(wrPct / 100)),
+        });
+    }
+
+    valid.sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+    const primary = valid[0];
+    const isSmallRole = totalGames < 400;
+    const minPrimaryGames = isSmallRole ? 10 : 15;
+    if (!primary || primary.pickrate < 0.05 || primary.games < minPrimaryGames) {
+        return [] as ItemStatEntry[];
+    }
+
+    const minExtraPr = isSmallRole ? 0.05 : 0.04;
+    const minExtraGames = isSmallRole ? 10 : 20;
+    const selected: ItemStatEntry[] = [primary];
+
+    for (let i = 1; i < valid.length && selected.length < MAX_SUPPORT_UPGRADES; i++) {
+        const entry = valid[i]!;
+        if (entry.pickrate >= minExtraPr && entry.games >= minExtraGames) {
+            selected.push(entry);
+        }
+    }
+
+    return selected;
+}
+
+function parseSkill6Code(rawCode: string | number | undefined) {
+    const str = String(rawCode ?? "").trim();
+    if (str.length < 6) return undefined;
+    const slots: SkillSlot[] = [];
+    for (let i = 0; i < 6; i++) {
+        const mapped = SKILL_DIGIT_TO_SLOT[str[i]!];
+        if (!mapped) return undefined;
+        slots.push(mapped);
+    }
+    return slots;
+}
+
+export function extractEarlySkillOrder(qwik: QwikLolalyticsData) {
+    if (Array.isArray(qwik.skill6) && qwik.skill6.length > 0) {
+        const sorted = [...qwik.skill6].sort((a, b) => {
+            const gamesDiff = Number(b[3] ?? 0) - Number(a[3] ?? 0);
+            if (gamesDiff !== 0) return gamesDiff;
+            return Number(b[2] ?? 0) - Number(a[2] ?? 0);
+        });
+
+        for (const row of sorted) {
+            const parsed = parseSkill6Code(row[0]);
+            if (parsed) return parsed;
+        }
+    }
+
+    const fallbackId = qwik.summary?.pick?.skillorder?.id;
+    if (fallbackId !== undefined) {
+        return parseSkill6Code(fallbackId);
+    }
+
+    return undefined;
 }
 
 function weightedSlotWinrate(entries: readonly ItemStatEntry[]) {
@@ -331,36 +410,153 @@ function weightedSlotWinrate(entries: readonly ItemStatEntry[]) {
     };
 }
 
-function hasLethalityTag(item: RiotItem | undefined) {
-    return Boolean(item?.description && /\bLethality\b/i.test(item.description));
+function computeBayesianScore(games: number, winrate: number) {
+    const wins = games * clamp01(winrate);
+    return (wins + BAYESIAN_PRIOR_GAMES * BAYESIAN_PRIOR_WR) / (games + BAYESIAN_PRIOR_GAMES);
 }
 
-function isPureOffensiveApItem(item: RiotItem | undefined) {
-    const tags = item?.tags ?? [];
-    return (
-        tags.includes("SpellDamage") &&
-        !tags.includes("Health") &&
-        !tags.includes("Armor") &&
-        !tags.includes("SpellBlock") &&
-        !tags.includes("MagicResist")
-    );
+function resolveCoreItemId(
+    rawId: string,
+    ddragonItems: Record<string, RiotItem>,
+) {
+    let candidate = rawId.trim();
+    const item = ddragonItems[candidate];
+    if (
+        item &&
+        (item.requiredAlly === "Ornn" ||
+            (/^\d+$/.test(candidate) &&
+                Number(candidate) >= 7000 &&
+                Number(candidate) < 7050)) &&
+        item.from?.length === 1
+    ) {
+        const baseId = item.from[0];
+        if (baseId && ddragonItems[baseId]) {
+            candidate = baseId;
+        }
+    }
+    return normalizeFamilyId(candidate);
 }
 
-function isPureDefenseOnlyItem(item: RiotItem | undefined) {
-    const tags = item?.tags ?? [];
-    const hasDefensive =
-        tags.includes("Health") ||
-        tags.includes("Armor") ||
-        tags.includes("SpellBlock") ||
-        tags.includes("MagicResist");
-    const hasOffensive =
-        tags.includes("SpellDamage") ||
-        tags.includes("Damage") ||
-        tags.includes("AttackSpeed") ||
-        tags.includes("CriticalStrike") ||
-        tags.includes("OnHit") ||
-        hasLethalityTag(item);
-    return hasDefensive && !hasOffensive;
+function extractEmpiricalCoreCandidates(
+    buildItemSet: LolalyticsBuildItemSetResponse | undefined,
+    ddragonItems: Record<string, RiotItem>,
+    extraSupportIds: ReadonlySet<string>,
+) {
+    const itemSets = buildItemSet?.itemSets;
+    if (!itemSets) {
+        return {
+            candidates: [] as CandidateCorePath[],
+            totalAggregatedGames: 0,
+        };
+    }
+
+    const triples = new Map<
+        string,
+        { itemIds: [string, string, string]; games: number; wins: number }
+    >();
+
+    for (const setKey of ["itemSet3", "itemSet4", "itemSet5"]) {
+        for (const row of itemSets[setKey] ?? []) {
+            const rawCombo = row[0];
+            const games = Math.max(0, Math.round(Number(row[1] ?? 0)));
+            const wins = Math.max(0, Number(row[2] ?? 0));
+            if (games <= 0 || !Number.isFinite(games) || !Number.isFinite(wins)) {
+                continue;
+            }
+
+            const rawParts = String(rawCombo ?? "")
+                .split("_")
+                .map((s) => s.trim())
+                .filter(Boolean);
+            if (rawParts.some((part) => part === MEJAIS_ITEM_ID)) {
+                continue;
+            }
+
+            const cleanLegendaries: string[] = [];
+            const seenInCombo = new Set<string>();
+            let invalidCombo = false;
+
+            for (const part of rawParts) {
+                if (isSupportQuestItem(part, ddragonItems[part], extraSupportIds)) {
+                    continue;
+                }
+                const normalized = resolveCoreItemId(part, ddragonItems);
+                if (normalized === MEJAIS_ITEM_ID) {
+                    invalidCombo = true;
+                    break;
+                }
+                if (
+                    isSupportQuestItem(
+                        normalized,
+                        ddragonItems[normalized],
+                        extraSupportIds,
+                    )
+                ) {
+                    continue;
+                }
+                if (
+                    !isCompletedCoreItem(
+                        normalized,
+                        ddragonItems[normalized],
+                        extraSupportIds,
+                    )
+                ) {
+                    continue;
+                }
+                if (!seenInCombo.has(normalized)) {
+                    seenInCombo.add(normalized);
+                    cleanLegendaries.push(normalized);
+                }
+            }
+
+            if (invalidCombo || cleanLegendaries.length < 3) {
+                continue;
+            }
+            if (!areCoreItemsCompatible(cleanLegendaries, ddragonItems)) {
+                continue;
+            }
+
+            const tuple: [string, string, string] = [
+                cleanLegendaries[0]!,
+                cleanLegendaries[1]!,
+                cleanLegendaries[2]!,
+            ];
+            const pathKey = tuple.join("_");
+            const existing = triples.get(pathKey) ?? {
+                itemIds: tuple,
+                games: 0,
+                wins: 0,
+            };
+            existing.games += games;
+            existing.wins += wins;
+            triples.set(pathKey, existing);
+        }
+    }
+
+    let totalAggregatedGames = 0;
+    for (const entry of triples.values()) {
+        totalAggregatedGames += entry.games;
+    }
+
+    if (totalAggregatedGames <= 0) {
+        return {
+            candidates: [] as CandidateCorePath[],
+            totalAggregatedGames: 0,
+        };
+    }
+
+    const candidates: CandidateCorePath[] = [];
+    for (const [pathKey, entry] of triples.entries()) {
+        candidates.push({
+            itemIds: entry.itemIds,
+            pathKey,
+            games: entry.games,
+            rawWeight: entry.games / totalAggregatedGames,
+            winrate: clamp01(entry.wins / entry.games),
+        });
+    }
+
+    return { candidates, totalAggregatedGames };
 }
 
 function extractCoreBuilds(
@@ -371,247 +567,312 @@ function extractCoreBuilds(
     ddragonItems: Record<string, RiotItem>,
     extraSupportIds: ReadonlySet<string>,
     totalGames: number,
+    buildItemSet?: LolalyticsBuildItemSetResponse,
 ) {
-    const unorderedPairs = new Map<string, AggregatePairStat>();
-    const triples = new Map<string, { itemIds: [string, string, string]; games: number; wins: number }>();
-    let totalPairGames = 0;
-    let directTripleGames = 0;
+    const isSmallRole = totalGames < 500;
+    const minPathGames = isSmallRole ? 15 : 25;
 
-    for (const row of qwik.builtBootSet3 ?? []) {
-        const rawParts = String(row[0] ?? "").split("_").map((s) => s.trim());
-        const coreIds: string[] = [];
-        const seenInCombo = new Set<string>();
+    const empirical = extractEmpiricalCoreCandidates(
+        buildItemSet,
+        ddragonItems,
+        extraSupportIds,
+    );
+    const hasViableEmpirical = empirical.candidates.some(
+        (c) => c.games >= minPathGames,
+    );
 
-        for (const part of rawParts) {
-            if (!part || !isCompletedCoreItem(part, ddragonItems[part], extraSupportIds)) {
-                continue;
+    const candidates: CandidateCorePath[] = hasViableEmpirical
+        ? [...empirical.candidates]
+        : [];
+
+    if (!hasViableEmpirical) {
+        const orderedPairs = new Map<string, AggregatePairStat>();
+        const unorderedPairs = new Map<string, AggregatePairStat>();
+        const triples = new Map<
+            string,
+            { itemIds: [string, string, string]; games: number; wins: number }
+        >();
+        let totalOrderedPairGames = 0;
+        let totalUnorderedPairGames = 0;
+        let directTripleGames = 0;
+
+        for (const row of qwik.builtBootSet3 ?? []) {
+            const rawParts = String(row[0] ?? "")
+                .split("_")
+                .map((s) => s.trim())
+                .filter(Boolean);
+            if (rawParts.includes(MEJAIS_ITEM_ID)) continue;
+
+            const coreIds: string[] = [];
+            const seenInCombo = new Set<string>();
+
+            for (const part of rawParts) {
+                const normalized = resolveCoreItemId(part, ddragonItems);
+                if (
+                    normalized === MEJAIS_ITEM_ID ||
+                    !isCompletedCoreItem(
+                        normalized,
+                        ddragonItems[normalized],
+                        extraSupportIds,
+                    )
+                ) {
+                    continue;
+                }
+                if (!seenInCombo.has(normalized)) {
+                    seenInCombo.add(normalized);
+                    coreIds.push(normalized);
+                }
             }
-            const fam = normalizeFamilyId(part);
-            if (!seenInCombo.has(fam)) {
-                seenInCombo.add(fam);
-                coreIds.push(part);
+
+            const wrPct = Number(row[1] ?? 0);
+            const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
+            if (games <= 0 || !Number.isFinite(wrPct)) continue;
+            const wins = games * clamp01(wrPct / 100);
+
+            if (coreIds.length >= 2) {
+                const orderedKey = `${coreIds[0]!}_${coreIds[1]!}`;
+                const ordExisting = orderedPairs.get(orderedKey) ?? {
+                    games: 0,
+                    wins: 0,
+                };
+                ordExisting.games += games;
+                ordExisting.wins += wins;
+                orderedPairs.set(orderedKey, ordExisting);
+                totalOrderedPairGames += games;
+
+                const unorderedKey = [coreIds[0]!, coreIds[1]!].sort().join("_");
+                const unordExisting = unorderedPairs.get(unorderedKey) ?? {
+                    games: 0,
+                    wins: 0,
+                };
+                unordExisting.games += games;
+                unordExisting.wins += wins;
+                unorderedPairs.set(unorderedKey, unordExisting);
+                totalUnorderedPairGames += games;
+            }
+
+            if (coreIds.length === 3 && areCoreItemsCompatible(coreIds, ddragonItems)) {
+                const tuple: [string, string, string] = [
+                    coreIds[0]!,
+                    coreIds[1]!,
+                    coreIds[2]!,
+                ];
+                const pathKey = tuple.join("_");
+                const existing = triples.get(pathKey) ?? {
+                    itemIds: tuple,
+                    games: 0,
+                    wins: 0,
+                };
+                existing.games += games;
+                existing.wins += wins;
+                triples.set(pathKey, existing);
+                directTripleGames += games;
             }
         }
 
-        const wrPct = Number(row[1] ?? 0);
-        const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
-        if (games <= 0 || !Number.isFinite(wrPct)) continue;
-        const wins = games * clamp01(wrPct / 100);
+        const coreSlot1 = slot1.filter((e) => e.itemId !== MEJAIS_ITEM_ID);
+        const coreSlot2 = slot2.filter((e) => e.itemId !== MEJAIS_ITEM_ID);
+        const coreSlot3 = slot3.filter((e) => e.itemId !== MEJAIS_ITEM_ID);
+        const directCoverage = totalGames > 0 ? directTripleGames / totalGames : 0;
 
-        if (coreIds.length >= 2) {
-            const pairKey = [coreIds[0]!, coreIds[1]!].sort().join("_");
-            const existing = unorderedPairs.get(pairKey) ?? { games: 0, wins: 0 };
-            existing.games += games;
-            existing.wins += wins;
-            unorderedPairs.set(pairKey, existing);
-            totalPairGames += games;
-        }
+        if (directCoverage >= 0.2 && triples.size >= 2) {
+            for (const t of triples.values()) {
+                candidates.push({
+                    itemIds: t.itemIds,
+                    pathKey: t.itemIds.join("_"),
+                    games: t.games,
+                    rawWeight: t.games / totalGames,
+                    winrate: t.games > 0 ? clamp01(t.wins / t.games) : 0.5,
+                });
+            }
+        } else if (
+            coreSlot1.length > 0 &&
+            coreSlot2.length > 0 &&
+            coreSlot3.length > 0
+        ) {
+            const minSlotItemGames =
+                totalGames >= 1000
+                    ? 50
+                    : Math.min(40, Math.max(10, Math.round(totalGames * 0.03)));
 
-        if (coreIds.length === 3 && areCoreItemsCompatible(coreIds, ddragonItems)) {
-            const tuple: [string, string, string] = [coreIds[0]!, coreIds[1]!, coreIds[2]!];
-            const key = tuple.join("_");
-            const existing = triples.get(key) ?? { itemIds: tuple, games: 0, wins: 0 };
-            existing.games += games;
-            existing.wins += wins;
-            triples.set(key, existing);
-            directTripleGames += games;
-        }
-    }
+            const pickTopForSlot = (
+                list: readonly ItemStatEntry[],
+                maxCount: number,
+            ) => {
+                const filtered = list.filter(
+                    (entry) =>
+                        entry.pickrate >= 0.015 &&
+                        entry.games >= Math.min(10, minSlotItemGames),
+                );
+                const source = filtered.length > 0 ? filtered : list;
+                return source.slice(0, maxCount);
+            };
 
-    const candidates: CandidateCorePath[] = [];
-    const directCoverage = totalGames > 0 ? directTripleGames / totalGames : 0;
+            const c1 = pickTopForSlot(coreSlot1, 6);
+            const c2 = pickTopForSlot(coreSlot2, 8);
+            const c3 = pickTopForSlot(coreSlot3, 12);
 
-    if (directCoverage >= 0.2 && triples.size >= 2) {
-        for (const t of triples.values()) {
-            const canonicalKey = [...t.itemIds].map(normalizeFamilyId).sort().join("_");
-            candidates.push({
-                itemIds: t.itemIds,
-                canonicalKey,
-                games: t.games,
-                rawWeight: t.games / totalGames,
-                winrate: t.games > 0 ? clamp01(t.wins / t.games) : 0.5,
-            });
-        }
-    } else if (slot1.length > 0 && slot2.length > 0 && slot3.length > 0) {
-        const minSlotItemGames =
-            totalGames >= 1000
-                ? 50
-                : Math.min(40, Math.max(10, Math.round(totalGames * 0.03)));
+            const s1Stats = weightedSlotWinrate(c1);
+            const s2Stats = weightedSlotWinrate(c2);
+            const s3Stats = weightedSlotWinrate(c3);
 
-        const pickTopForSlot = (list: readonly ItemStatEntry[], maxCount: number) => {
-            const filtered = list.filter(
-                (entry) => entry.pickrate >= 0.015 && entry.games >= Math.min(10, minSlotItemGames),
+            const minStrongTotal = Math.max(40, totalGames * 0.08);
+            const useOrderedPairs = totalOrderedPairGames >= minStrongTotal;
+            const hasStrongPairEvidence =
+                useOrderedPairs || totalUnorderedPairGames >= minStrongTotal;
+            const minPairGamesRequired = Math.min(
+                8,
+                Math.max(3, Math.round(totalGames * 0.004)),
             );
-            const source = filtered.length > 0 ? filtered : list;
-            return source.slice(0, maxCount);
-        };
 
-        const c1 = pickTopForSlot(slot1, 6);
-        const c2 = pickTopForSlot(slot2, 8);
-        const c3 = pickTopForSlot(slot3, 10);
+            const seenPaths = new Map<string, CandidateCorePath>();
 
-        const s1Stats = weightedSlotWinrate(c1);
-        const s2Stats = weightedSlotWinrate(c2);
-        const s3Stats = weightedSlotWinrate(c3);
-
-        const hasStrongPairEvidence = totalPairGames >= Math.max(40, totalGames * 0.08);
-        const minPairGamesRequired = Math.min(8, Math.max(3, Math.round(totalGames * 0.004)));
-
-        const seenPaths = new Map<string, CandidateCorePath>();
-
-        for (const a of c1) {
-            for (const b of c2) {
-                if (!areCoreItemsCompatible([a.itemId, b.itemId], ddragonItems)) {
-                    continue;
-                }
-
-                const pairKey = [a.itemId, b.itemId].sort().join("_");
-                const pair = unorderedPairs.get(pairKey);
-
-                if (hasStrongPairEvidence && (!pair || pair.games < minPairGamesRequired)) {
-                    continue;
-                }
-
-                const pairBasePr = pair
-                    ? hasStrongPairEvidence
-                        ? Math.min(Math.max(a.pickrate, b.pickrate), pair.games / totalGames)
-                        : Math.min(
-                              Math.max(a.pickrate, b.pickrate),
-                              Math.max(pair.games / totalGames, a.pickrate * b.pickrate),
-                          )
-                    : a.pickrate * (b.pickrate / Math.max(0.1, s2Stats.totalPr));
-
-                const pairAvgWr =
-                    pair && pair.games > 0
-                        ? pair.wins / pair.games
-                        : (a.winrate + b.winrate) / 2;
-
-                const isPureLethalityPair =
-                    hasLethalityTag(ddragonItems[a.itemId]) &&
-                    hasLethalityTag(ddragonItems[b.itemId]);
-                const isPureApPair =
-                    isPureOffensiveApItem(ddragonItems[a.itemId]) &&
-                    isPureOffensiveApItem(ddragonItems[b.itemId]);
-
-                const eligibleThirds: Array<{
-                    c: ItemStatEntry;
-                    itemIds: [string, string, string];
-                    tripleEntry: { itemIds: [string, string, string]; games: number; wins: number } | undefined;
-                }> = [];
-
-                for (const c of c3) {
-                    const itemIds: [string, string, string] = [
-                        a.itemId,
-                        b.itemId,
-                        c.itemId,
-                    ];
-                    if (!areCoreItemsCompatible(itemIds, ddragonItems)) {
+            for (const a of c1) {
+                for (const b of c2) {
+                    if (!areCoreItemsCompatible([a.itemId, b.itemId], ddragonItems)) {
                         continue;
                     }
 
-                    // Keep Lethality 1-2 paths from picking unrelated pure On-Hit AttackSpeed 3rd items
-                    // and pure offensive AP 1-2 paths from picking pure Tank 3rd items unless directly supported.
-                    const tripleEntry = triples.get(itemIds.join("_"));
+                    const orderedKey = `${a.itemId}_${b.itemId}`;
+                    const unorderedKey = [a.itemId, b.itemId].sort().join("_");
+                    const pair = useOrderedPairs
+                        ? orderedPairs.get(orderedKey)
+                        : (orderedPairs.get(orderedKey) ??
+                          unorderedPairs.get(unorderedKey));
+
                     if (
-                        isPureLethalityPair &&
-                        !hasLethalityTag(ddragonItems[c.itemId]) &&
-                        ddragonItems[c.itemId]?.tags?.includes("AttackSpeed") &&
-                        (!tripleEntry || tripleEntry.games < 20)
+                        hasStrongPairEvidence &&
+                        (!pair || pair.games < minPairGamesRequired)
                     ) {
                         continue;
                     }
-                    if (
-                        isPureApPair &&
-                        isPureDefenseOnlyItem(ddragonItems[c.itemId]) &&
-                        (!tripleEntry || tripleEntry.games < 20)
-                    ) {
-                        continue;
+
+                    const pairBasePr = pair
+                        ? hasStrongPairEvidence
+                            ? Math.min(
+                                  Math.max(a.pickrate, b.pickrate),
+                                  pair.games / totalGames,
+                              )
+                            : Math.min(
+                                  Math.max(a.pickrate, b.pickrate),
+                                  Math.max(
+                                      pair.games / totalGames,
+                                      a.pickrate * b.pickrate,
+                                  ),
+                              )
+                        : a.pickrate *
+                          (b.pickrate / Math.max(0.1, s2Stats.totalPr));
+
+                    const pairAvgWr =
+                        pair && pair.games > 0
+                            ? pair.wins / pair.games
+                            : (a.winrate + b.winrate) / 2;
+
+                    const eligibleThirds: Array<{
+                        c: ItemStatEntry;
+                        itemIds: [string, string, string];
+                        tripleEntry:
+                            | {
+                                  itemIds: [string, string, string];
+                                  games: number;
+                                  wins: number;
+                              }
+                            | undefined;
+                    }> = [];
+
+                    for (const c of c3) {
+                        const itemIds: [string, string, string] = [
+                            a.itemId,
+                            b.itemId,
+                            c.itemId,
+                        ];
+                        if (!areCoreItemsCompatible(itemIds, ddragonItems)) {
+                            continue;
+                        }
+
+                        const pathKey = itemIds.map(normalizeFamilyId).join("_");
+                        const tripleEntry = triples.get(pathKey);
+                        eligibleThirds.push({ c, itemIds, tripleEntry });
                     }
-                    eligibleThirds.push({ c, itemIds, tripleEntry });
-                }
 
-                const compatibleS3Pr = eligibleThirds.reduce(
-                    (sum, entry) => sum + entry.c.pickrate,
-                    0,
-                );
-                const s3Denom = Math.max(
-                    0.04,
-                    isPureApPair || isPureLethalityPair
-                        ? compatibleS3Pr
-                        : Math.max(compatibleS3Pr, s3Stats.totalPr * 0.5),
-                );
-
-                for (const { c, itemIds, tripleEntry } of eligibleThirds) {
-                    const cConditionalShare = Math.min(0.65, c.pickrate / s3Denom);
-                    const rawWeight = Math.min(
-                        pairBasePr,
-                        pairBasePr * cConditionalShare,
+                    const compatibleS3Pr = eligibleThirds.reduce(
+                        (sum, entry) => sum + entry.c.pickrate,
+                        0,
+                    );
+                    const s3Denom = Math.max(
+                        0.04,
+                        compatibleS3Pr,
+                        s3Stats.totalPr * 0.5,
                     );
 
-                    let estGames = Math.round(
-                        Math.min(
-                            pair ? pair.games : a.games,
+                    for (const { c, itemIds, tripleEntry } of eligibleThirds) {
+                        const cConditionalShare = Math.min(
+                            0.65,
+                            c.pickrate / s3Denom,
+                        );
+                        const rawWeight = Math.min(
+                            pairBasePr,
+                            pairBasePr * cConditionalShare,
+                        );
+
+                        let estGames = Math.round(
+                            Math.min(
+                                pair ? pair.games : a.games,
+                                b.games,
+                                c.games,
+                                totalGames * rawWeight,
+                            ),
+                        );
+                        if (
+                            tripleEntry &&
+                            tripleEntry.games > estGames &&
+                            tripleEntry.games >= 20
+                        ) {
+                            estGames = tripleEntry.games;
+                        }
+
+                        const d1 = a.winrate - s1Stats.avgWr;
+                        const d2 = b.winrate - s2Stats.avgWr;
+                        const d3 = c.winrate - s3Stats.avgWr;
+                        let estWr = s3Stats.avgWr + d1 * 0.7 + d2 * 0.8 + d3;
+
+                        if (pair && pair.games >= 50) {
+                            estWr = estWr * 0.7 + (pairAvgWr + d3) * 0.3;
+                        }
+                        if (tripleEntry && tripleEntry.games >= 50) {
+                            const empiricalTripleWr =
+                                tripleEntry.wins / tripleEntry.games;
+                            estWr = estWr * 0.4 + empiricalTripleWr * 0.6;
+                        }
+
+                        const minConstituentGames = Math.min(
+                            a.games,
                             b.games,
                             c.games,
-                            totalGames * rawWeight,
-                        ),
-                    );
-                    if (
-                        tripleEntry &&
-                        tripleEntry.games > estGames &&
-                        tripleEntry.games >= 20
-                    ) {
-                        estGames = tripleEntry.games;
-                    }
+                        );
+                        const pathKey = itemIds.map(normalizeFamilyId).join("_");
 
-                    const d1 = a.winrate - s1Stats.avgWr;
-                    const d2 = b.winrate - s2Stats.avgWr;
-                    const d3 = c.winrate - s3Stats.avgWr;
-                    let estWr = s3Stats.avgWr + d1 * 0.7 + d2 * 0.8 + d3;
+                        const existing = seenPaths.get(pathKey);
+                        const candidate: CandidateCorePath = {
+                            itemIds,
+                            pathKey,
+                            games: Math.min(estGames, minConstituentGames),
+                            rawWeight,
+                            winrate: clamp01(estWr),
+                        };
 
-                    if (pair && pair.games >= 50) {
-                        estWr = estWr * 0.7 + (pairAvgWr + d3) * 0.3;
-                    }
-                    if (tripleEntry && tripleEntry.games >= 50) {
-                        const empiricalTripleWr = tripleEntry.wins / tripleEntry.games;
-                        estWr = estWr * 0.4 + empiricalTripleWr * 0.6;
-                    }
-
-                    const minConstituentGames = Math.min(a.games, b.games, c.games);
-                    const canonicalKey = itemIds.map(normalizeFamilyId).sort().join("_");
-
-                    const existing = seenPaths.get(canonicalKey);
-                    const candidate: CandidateCorePath = {
-                        itemIds,
-                        canonicalKey,
-                        games: Math.min(estGames, minConstituentGames),
-                        rawWeight,
-                        winrate: clamp01(estWr),
-                    };
-
-                    if (!existing || candidate.rawWeight > existing.rawWeight) {
-                        seenPaths.set(canonicalKey, candidate);
+                        if (!existing || candidate.rawWeight > existing.rawWeight) {
+                            seenPaths.set(pathKey, candidate);
+                        }
                     }
                 }
             }
-        }
 
-        candidates.push(...seenPaths.values());
+            candidates.push(...seenPaths.values());
+        }
     }
 
     if (candidates.length === 0) return [];
-
-    const totalWeight = candidates.reduce((sum, c) => sum + c.rawWeight, 0);
-    const minSampleFloor =
-        totalGames >= 1000
-            ? 50
-            : Math.min(50, Math.max(15, Math.round(totalGames * 0.05)));
-    const minAltGames = Math.min(20, Math.max(8, Math.round(totalGames * 0.015)));
-    const slot1PrByFamily = new Map<string, number>();
-    for (const s of slot1) {
-        const fam = normalizeFamilyId(s.itemId);
-        slot1PrByFamily.set(fam, (slot1PrByFamily.get(fam) ?? 0) + s.pickrate);
-    }
 
     const sortedByPick = [...candidates].sort(
         (a, b) => b.rawWeight - a.rawWeight || b.games - a.games,
@@ -619,31 +880,28 @@ function extractCoreBuilds(
     const mostPopular = sortedByPick[0]!;
     const mostPopularWr = round4(mostPopular.winrate);
 
-    const isRelevantBuild = (c: CandidateCorePath, forNewFirstItem: boolean) => {
-        if (c.games < minAltGames) return false;
-        const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
-        if (relPr >= 0.02 || c.rawWeight >= 0.02) return true;
-        if (forNewFirstItem) {
-            const firstItemPr = slot1PrByFamily.get(normalizeFamilyId(c.itemIds[0])) ?? 0;
-            return firstItemPr >= 0.04 && relPr >= 0.008;
-        }
-        return false;
-    };
+    const clearsAltFloor = (c: CandidateCorePath) =>
+        c.games >= minPathGames &&
+        (c.rawWeight >= 0.02 || c.games >= 0.15 * mostPopular.games);
 
     const highestWr = candidates
-        .filter((c) => {
-            const relPr = totalWeight > 0 ? c.rawWeight / totalWeight : 0;
-            return (
-                relPr >= 0.05 &&
-                c.games >= minSampleFloor &&
-                c.canonicalKey !== mostPopular.canonicalKey &&
-                round4(c.winrate) > mostPopularWr
-            );
-        })
-        .sort((a, b) => b.winrate - a.winrate || b.rawWeight - a.rawWeight)[0];
+        .filter(
+            (c) =>
+                c.pathKey !== mostPopular.pathKey &&
+                c.games >= minPathGames &&
+                round4(c.winrate) > mostPopularWr,
+        )
+        .sort((a, b) => {
+            const scoreDiff =
+                computeBayesianScore(b.games, b.winrate) -
+                computeBayesianScore(a.games, a.winrate);
+            if (scoreDiff !== 0) return scoreDiff;
+            return b.winrate - a.winrate || b.rawWeight - a.rawWeight;
+        })[0];
 
-    const usedKeys = new Set<string>([mostPopular.canonicalKey]);
+    const usedKeys = new Set<string>([mostPopular.pathKey]);
     const usedFirstItems = new Set<string>([normalizeFamilyId(mostPopular.itemIds[0])]);
+    const primaryFirstFam = normalizeFamilyId(mostPopular.itemIds[0]);
 
     const result: CoreBuildEntry[] = [
         {
@@ -656,7 +914,7 @@ function extractCoreBuilds(
     ];
 
     if (highestWr) {
-        usedKeys.add(highestWr.canonicalKey);
+        usedKeys.add(highestWr.pathKey);
         usedFirstItems.add(normalizeFamilyId(highestWr.itemIds[0]));
         result.push({
             label: "HIGHEST_WR",
@@ -667,16 +925,15 @@ function extractCoreBuilds(
         });
     }
 
-    // Forced 1st-item archetype diversity pass so genuine alternative styles
-    // (e.g. AP Malphite, Blackfire Ahri) aren't crowded out by #1 variants.
+    // Reserve slots for genuine alternative 1st-item archetypes without capping ALT_STYLE count
     for (const candidate of sortedByPick) {
         if (result.length >= MAX_CORE_BUILDS) break;
-        if (usedKeys.has(candidate.canonicalKey)) continue;
+        if (usedKeys.has(candidate.pathKey)) continue;
         const firstFam = normalizeFamilyId(candidate.itemIds[0]);
         if (usedFirstItems.has(firstFam)) continue;
-        if (!isRelevantBuild(candidate, true)) continue;
+        if (!clearsAltFloor(candidate)) continue;
 
-        usedKeys.add(candidate.canonicalKey);
+        usedKeys.add(candidate.pathKey);
         usedFirstItems.add(firstFam);
         result.push({
             label: "ALT_STYLE",
@@ -687,23 +944,16 @@ function extractCoreBuilds(
         });
     }
 
-    // Fill remaining slots up to 5 with next strongest distinct builds.
+    // Fill remaining slots up to 5 with qualifying distinct paths
     for (const candidate of sortedByPick) {
         if (result.length >= MAX_CORE_BUILDS) break;
-        if (usedKeys.has(candidate.canonicalKey)) continue;
-        const relPr = totalWeight > 0 ? candidate.rawWeight / totalWeight : 0;
-        const isDistinctFromPrimary =
-            normalizeFamilyId(candidate.itemIds[0]) !==
-            normalizeFamilyId(mostPopular.itemIds[0]);
-        const clearsVariantFloor = isDistinctFromPrimary
-            ? isRelevantBuild(candidate, true)
-            : candidate.games >= minAltGames &&
-              (relPr >= 0.035 || candidate.rawWeight >= 0.03);
-        if (!clearsVariantFloor) continue;
+        if (usedKeys.has(candidate.pathKey)) continue;
+        if (!clearsAltFloor(candidate)) continue;
 
-        usedKeys.add(candidate.canonicalKey);
+        usedKeys.add(candidate.pathKey);
+        const firstFam = normalizeFamilyId(candidate.itemIds[0]);
         result.push({
-            label: isDistinctFromPrimary ? "ALT_STYLE" : "ALT_POPULAR",
+            label: firstFam !== primaryFirstFam ? "ALT_STYLE" : "ALT_POPULAR",
             itemIds: candidate.itemIds,
             games: Math.max(1, candidate.games),
             pickrate: round4(candidate.rawWeight),
@@ -765,14 +1015,14 @@ function extractSituationalItems(
             return scoreB - scoreA || b.games - a.games;
         });
 
-        return list.slice(0, 6);
+        return list.slice(0, MAX_SITUATIONAL_ITEMS);
     };
 
     let selected = toEntries(true);
-    if (selected.length < 4 && (qwik.popularItem?.length ?? 0) > 0) {
+    if (selected.length < MAX_SITUATIONAL_ITEMS && (qwik.popularItem?.length ?? 0) > 0) {
         const existingIds = new Set(selected.map((e) => e.itemId));
         for (const row of qwik.popularItem ?? []) {
-            if (selected.length >= 6) break;
+            if (selected.length >= MAX_SITUATIONAL_ITEMS) break;
             const idNum = Number(row[0]);
             if (!Number.isFinite(idNum) || idNum <= 0) continue;
             const itemId = String(Math.trunc(idNum));
@@ -1230,7 +1480,20 @@ export function extractRunePages(
     }
 
     pages.sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
-    return pages.slice(0, MAX_RUNE_PAGES);
+    const firstPage = pages[0];
+    if (!firstPage) return [];
+
+    const filtered: RunePageEntry[] = [firstPage];
+    for (let i = 1; i < pages.length && filtered.length < MAX_RUNE_PAGES; i++) {
+        const page = pages[i]!;
+        const meetsAbsolute = page.pickrate >= 0.05 && page.games >= 50;
+        const meetsRelative = page.games >= 0.15 * firstPage.games && page.games >= 30;
+        if (meetsAbsolute || meetsRelative) {
+            filtered.push(page);
+        }
+    }
+
+    return filtered;
 }
 
 export function extractSummonerPairs(
@@ -1321,6 +1584,7 @@ export function extractRoleBuildSnapshot(
     ddragonItems: Record<string, RiotItem>,
     runes: readonly RiotRunePath[] = [],
     summonerSpells: Record<string, RiotSummonerSpell> = {},
+    buildItemSet?: LolalyticsBuildItemSetResponse,
 ): RoleBuildSnapshot | undefined {
     const totalGames = Math.max(0, Math.round(Number(qwik.header?.n ?? 0)));
     if (totalGames <= 0) return undefined;
@@ -1353,6 +1617,8 @@ export function extractRoleBuildSnapshot(
 
     const starters = extractStarters(qwik, ddragonItems, totalGames);
     const boots = extractBoots(qwik, ddragonItems, totalGames);
+    const supportUpgrades = extractSupportUpgrades(qwik, ddragonItems, totalGames);
+    const earlySkillOrder = extractEarlySkillOrder(qwik);
     const coreBuilds = extractCoreBuilds(
         qwik,
         core1List,
@@ -1361,6 +1627,7 @@ export function extractRoleBuildSnapshot(
         ddragonItems,
         extraSupportIds,
         totalGames,
+        buildItemSet,
     );
 
     const primaryIds = new Set(
@@ -1378,7 +1645,7 @@ export function extractRoleBuildSnapshot(
     const runePages = extractRunePages(qwik, runes, totalGames);
     const summoners = extractSummonerPairs(qwik, summonerSpells, totalGames);
 
-    return {
+    const snapshot: RoleBuildSnapshot = {
         games: totalGames,
         starters,
         boots,
@@ -1387,6 +1654,27 @@ export function extractRoleBuildSnapshot(
         runePages,
         summoners,
     };
+
+    if (supportUpgrades.length > 0) {
+        snapshot.supportUpgrades = supportUpgrades;
+    }
+    if (earlySkillOrder) {
+        snapshot.earlySkillOrder = earlySkillOrder;
+    }
+
+    return snapshot;
+}
+
+export function needsThirtyDayBuildSnapshot(
+    current: RoleBuildSnapshot | undefined,
+    minPatchGames = STABILIZE_MIN_PATCH_GAMES,
+) {
+    return !(
+        current !== undefined &&
+        current.games >= minPatchGames &&
+        current.coreBuilds.length > 0 &&
+        current.runePages.length > 0
+    );
 }
 
 export function mergeRoleItemBuilds(
@@ -1419,11 +1707,7 @@ export function mergeRoleItemBuilds(
                 current.games >= MIN_PATCH_SNAPSHOT_GAMES &&
                 current.coreBuilds.length > 0;
 
-            const currentIsStrong =
-                current !== undefined &&
-                current.games >= minPatchGames &&
-                current.coreBuilds.length > 0 &&
-                current.runePages.length > 0;
+            const needsThirty = needsThirtyDayBuildSnapshot(current, minPatchGames);
 
             const hasUsableThirty =
                 thirty !== undefined &&
@@ -1436,7 +1720,7 @@ export function mergeRoleItemBuilds(
             if (hasUsableCurrent) {
                 roleEntry.currentPatch = current;
             }
-            if (!currentIsStrong && hasUsableThirty) {
+            if (needsThirty && hasUsableThirty) {
                 roleEntry.thirtyDays = thirty;
             }
 

@@ -378,6 +378,9 @@ function collectSnapshotItemIds(
     for (const boot of snapshot.boots) {
         ids.add(boot.itemId);
     }
+    for (const sup of snapshot.supportUpgrades ?? []) {
+        ids.add(sup.itemId);
+    }
     for (const core of snapshot.coreBuilds) {
         for (const id of core.itemIds) ids.add(id);
     }

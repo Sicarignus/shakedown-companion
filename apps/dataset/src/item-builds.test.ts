@@ -3,6 +3,7 @@ import {
     extractRoleBuildSnapshot,
     mergeRoleItemBuilds,
 } from "./item-builds";
+import type { LolalyticsBuildItemSetResponse } from "./lolalytics/build-itemset";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type { RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 
@@ -10,10 +11,14 @@ const mockDdragonItems: Record<string, RiotItem> = {
     "1001": { name: "Boots", gold: { total: 300 }, tags: ["Boots"] },
     "1055": { name: "Doran's Blade", gold: { total: 450 } },
     "1056": { name: "Doran's Ring", gold: { total: 400 } },
+    "3070": { name: "Tear of the Goddess", gold: { total: 400 } },
+    "1027": { name: "Sapphire Crystal", gold: { total: 300 } },
     "2003": { name: "Health Potion", gold: { total: 50 } },
+    "2031": { name: "Refillable Potion", gold: { total: 150 } },
     "3865": { name: "World Atlas", gold: { total: 400 }, tags: ["GoldPer", "Lane"] },
     "3869": { name: "Celestial Opposition", gold: { total: 400 }, from: ["3867"], tags: ["GoldPer", "Lane"] },
     "3876": { name: "Solstice Sleigh", gold: { total: 400 }, from: ["3867"], tags: ["GoldPer", "Lane"] },
+    "3877": { name: "Bloodsong", gold: { total: 400 }, from: ["3867"], tags: ["GoldPer", "Lane"] },
     "3006": { name: "Berserker's Greaves", gold: { total: 1100 }, from: ["1001"], tags: ["Boots"] },
     "3009": { name: "Boots of Swiftness", gold: { total: 1000 }, from: ["1001"], tags: ["Boots"] },
     "3020": { name: "Sorcerer's Shoes", gold: { total: 1100 }, from: ["1001"], tags: ["Boots"] },
@@ -57,6 +62,25 @@ const mockDdragonItems: Record<string, RiotItem> = {
     "4646": { name: "Stormsurge", gold: { total: 2800 } },
     "3100": { name: "Lich Bane", gold: { total: 2900 } },
     "3222": { name: "Mikael's Blessing", gold: { total: 2300 } },
+    "6653": { name: "Liandry's Torment", gold: { total: 3000 }, tags: ["SpellDamage", "Health"] },
+    "3116": { name: "Rylai's Crystal Scepter", gold: { total: 2600 }, tags: ["SpellDamage", "Health"] },
+    "3135": { name: "Void Staff", gold: { total: 3000 }, tags: ["SpellDamage"] },
+    "3137": { name: "Cryptbloom", gold: { total: 2850 }, tags: ["SpellDamage"] },
+    "3165": { name: "Morellonomicon", gold: { total: 2950 }, tags: ["SpellDamage", "Health"] },
+    "3102": { name: "Banshee's Veil", gold: { total: 3000 }, tags: ["SpellDamage", "SpellBlock"] },
+    "8010": { name: "Bloodletter's Curse", gold: { total: 2900 }, tags: ["SpellDamage", "Health"] },
+    "6694": { name: "Serylda's Grudge", gold: { total: 3000 } },
+    "6631": { name: "Stridebreaker", gold: { total: 3300 } },
+    "3003": { name: "Archangel's Staff", gold: { total: 2900 } },
+    "3040": { name: "Seraph's Embrace", gold: { total: 2900 } },
+    "3071": { name: "Black Cleaver", gold: { total: 3000 } },
+    "7005": {
+        name: "Obsidian Cleaver",
+        gold: { total: 3000 },
+        from: ["3071"],
+        requiredAlly: "Ornn",
+    },
+    "6664": { name: "Hollow Radiance", gold: { total: 2800 }, tags: ["Health", "SpellBlock"] },
 };
 
 const mockRunes: RiotRunePath[] = [
@@ -240,6 +264,7 @@ describe("item-builds extraction", () => {
             expect(path.itemIds).not.toContain("3869");
         }
         expect(build.coreBuilds[0]?.itemIds[0]).toBe("3190");
+        expect(build.supportUpgrades?.map((u) => u.itemId)).toEqual(["3876", "3869"]);
         expect(build.situational.length).toBeGreaterThanOrEqual(2);
     });
 
@@ -549,5 +574,276 @@ describe("item-builds extraction", () => {
         // Missing currentPatch keeps thirtyDays only
         expect(merged["69"]?.["4"]?.currentPatch).toBeUndefined();
         expect(merged["69"]?.["4"]?.thirtyDays?.games).toBe(2400);
+    });
+
+    it("preserves exact purchase order (Malzahar Liandry vs Rylai 2nd), removes AP/Tank censorship, extracts earlySkillOrder & up to 12 situational", () => {
+        const malzLikeQwik = {
+            header: { n: 15000 },
+            skill6: [
+                [321334, 51.5, 68.8, 10243],
+                [312334, 53.1, 19.0, 2826],
+            ],
+            startSet: [
+                ["1056_2003_2003", 51.6, 88.6, 13290],
+                ["3070_2003_2003", 51.2, 4.6, 690],
+                ["1027_2031", 51.4, 3.8, 570],
+                ["1055_2003", 48.0, 1.0, 150], // < 3% omitted
+            ],
+            supportItem: [[0, 51.7, 100, 15000]],
+            boots: [
+                [3020, 52.2, 74.0, 11100],
+                [3158, 52.6, 15.0, 2250],
+                [3009, 49.7, 3.1, 465],
+            ],
+            builtBootSet3: [
+                ["2503_3020_6653", 53.2, 30.0, 4500],
+                ["2503_3020_3116", 54.7, 20.0, 3000],
+                ["3118_3020_6653", 52.5, 8.0, 1200],
+            ],
+            item1: [
+                [2503, 51.7, 77.0, 11550],
+                [3118, 51.5, 17.0, 2550],
+                [6653, 53.2, 3.2, 480],
+            ],
+            item2: [
+                [6653, 52.9, 50.0, 7500],
+                [3116, 54.5, 31.0, 4650],
+                [3110, 51.0, 4.0, 600],
+            ],
+            item3: [
+                [3116, 55.0, 31.0, 4650],
+                [6653, 56.7, 20.0, 3000],
+                [3075, 58.2, 3.0, 450], // Pure AP 1 + Tank 3 -> no longer censored!
+            ],
+            item4: [
+                [3157, 57.0, 9.0, 1350],
+                [4645, 55.4, 7.0, 1050],
+                [3089, 56.3, 6.0, 900],
+                [3135, 53.9, 4.0, 600],
+                [3165, 53.4, 3.0, 450],
+                [8010, 55.8, 2.5, 375],
+                [3102, 54.2, 2.0, 300],
+                [3137, 56.0, 1.8, 270],
+                [4646, 54.8, 1.5, 225],
+                [3100, 53.0, 1.2, 180],
+                [6655, 52.5, 1.0, 150],
+                [6665, 56.5, 0.9, 135],
+            ],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const snap = extractRoleBuildSnapshot(malzLikeQwik, mockDdragonItems)!;
+        expect(snap.earlySkillOrder).toEqual(["E", "W", "Q", "E", "E", "R"]);
+        expect(snap.supportUpgrades).toBeUndefined();
+        expect(snap.starters.map((s) => s.itemIds)).toEqual([
+            ["1056", "2003", "2003"],
+            ["3070", "2003", "2003"],
+            ["1027", "2031"],
+        ]);
+        expect(snap.boots.map((b) => b.itemId)).toEqual(["3020", "3158", "3009"]);
+
+        // Ordered deduplication keeps BOTH [2503, 6653, 3116] AND [2503, 3116, 6653]
+        expect(snap.coreBuilds.some((b) => b.itemIds.join("-") === "2503-6653-3116")).toBe(true);
+        expect(snap.coreBuilds.some((b) => b.itemIds.join("-") === "2503-3116-6653")).toBe(true);
+        // Malignance ALT_STYLE stays reserved despite two 2503 order variants
+        expect(snap.coreBuilds.some((b) => b.itemIds[0] === "3118" && b.label === "ALT_STYLE")).toBe(true);
+        // Up to 12 situational candidates preserved
+        expect(snap.situational.length).toBeGreaterThanOrEqual(8);
+        expect(snap.situational.length).toBeLessThanOrEqual(12);
+    });
+
+    it("uses Bayesian shrinkage for ~1% HIGHEST_WR builds, allows >2 ALT_STYLE builds, and filters rune pages by smart relevance", () => {
+        const qwik = {
+            header: { n: 20000 },
+            startSet: [["1056_2003_2003", 52.0, 96.0, 19200]],
+            boots: [[3020, 52.5, 95.0, 19000]],
+            builtBootSet3: [
+                ["3118_3020_4645", 52.0, 40.0, 8000],
+                ["2503_3020_4645", 52.5, 12.0, 2400],
+                ["6655_3020_4645", 53.0, 8.0, 1600],
+                ["3100_3020_4645", 52.2, 5.0, 1000],
+                ["3068_3020_4645", 60.5, 1.5, 300], // ~1% 3-item pickrate high-WR build -> qualifies for HIGHEST_WR
+            ],
+            item1: [
+                [3118, 52.0, 50.0, 10000],
+                [2503, 52.5, 20.0, 4000],
+                [6655, 53.0, 12.0, 2400],
+                [3100, 52.2, 8.0, 1600],
+                [3068, 59.5, 3.0, 600],
+            ],
+            item2: [
+                [4645, 53.0, 85.0, 17000],
+                [3157, 51.0, 10.0, 2000],
+            ],
+            item3: [
+                [3089, 53.5, 80.0, 16000],
+                [3102, 54.0, 5.0, 1000],
+            ],
+            item4: [],
+            item5: [],
+            summary: {
+                pick: {
+                    runes: {
+                        wr: 52.5,
+                        n: 16000,
+                        set: { pri: [8112, 8139, 8140, 8106], sec: [8226, 8210], mod: [5005, 5008, 5001] },
+                    },
+                },
+            },
+            runes: {
+                stats: {
+                    "8112": [[80.0, 52.5, 16000]],
+                    "8229": [[8.0, 52.0, 1600]],
+                    "8226": [[20.0, 52.0, 4000], [80.0, 52.5, 16000]],
+                    "8210": [[20.0, 52.0, 4000], [80.0, 52.5, 16000]],
+                    "8237": [[20.0, 52.0, 4000], [2.0, 50.0, 400]],
+                    "8473": [[0.1, 50.0, 20], [10.0, 53.0, 2000]],
+                    "8444": [[0.1, 50.0, 20], [10.0, 53.0, 2000]],
+                    "8304": [[0.1, 50.0, 20], [0.2, 51.0, 45]], // 45 games -> filtered out by rune relevance gate!
+                    "8345": [[0.1, 50.0, 20], [0.2, 51.0, 45]],
+                    "999999": [[15.0, 55.0, 3000]], // unknown ghost ID not in runesReforged -> ignored!
+                },
+            },
+        } as unknown as QwikLolalyticsData;
+
+        const snap = extractRoleBuildSnapshot(qwik, mockDdragonItems, mockRunes, mockSums)!;
+        // Single starter & single boots when #2+ are absent/below floor
+        expect(snap.starters).toHaveLength(1);
+        expect(snap.boots).toHaveLength(1);
+
+        // Multiple ALT_STYLE entries allowed without arbitrary cap (all 5 slots can use distinct 1st items)
+        const distinctFirstItems = new Set(snap.coreBuilds.map((b) => b.itemIds[0]));
+        expect(distinctFirstItems.size).toBe(5);
+        expect(snap.coreBuilds.filter((b) => b.label === "ALT_STYLE").length).toBeGreaterThanOrEqual(3);
+        expect(snap.coreBuilds.some((b) => b.label === "HIGHEST_WR")).toBe(true);
+
+        // Rune pages: 8112+8200 (16k), 8229+8400 (1.6k, 8%), 8112+8400 (etc.) kept; 45-game Inspiration filler dropped
+        expect(snap.runePages.every((p) => p.primaryPerks[0] !== 999999)).toBe(true);
+        expect(snap.runePages.some((p) => p.subStyleId === 8300)).toBe(false);
+    });
+
+    it("aggregates empirical itemSet3..5 preserving order, excluding Mejai's 3041, stripping support items, and falling back cleanly when null", () => {
+        const malzQwik = {
+            header: { n: 15000 },
+            startSet: [["1056_2003_2003", 51.6, 88.6, 13290]],
+            boots: [[3020, 52.2, 74.0, 11100]],
+            item1: [[2503, 51.7, 77.0, 11550]],
+            item2: [[6653, 52.9, 50.0, 7500]],
+            item3: [[3116, 55.0, 31.0, 4650]],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const empiricalBuildItemSet: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["2503_6653_3116", 2000, 1080], // Blackfire -> Liandry's -> Rylai's
+                    ["2503_3116_6653", 1500, 840],  // Blackfire -> Rylai's -> Liandry's
+                    ["3118_4646_4645", 450, 243],   // Malignance -> Stormsurge -> Shadowflame (ALT_STYLE)
+                    ["2503_3041_3089", 600, 490],   // Contains Mejai's (3041) -> MUST be skipped
+                    ["3040_6653_3165", 250, 135],   // Seraph's (3040) -> normalized to Archangel's (3003)
+                ],
+                itemSet4: [
+                    ["2503_6653_3116_3157", 1000, 570], // Adds to [2503, 6653, 3116]
+                    ["2503_3116_6653_3089", 800, 470],  // Adds to [2503, 3116, 6653]
+                    ["2503_3116_6653_3041", 150, 130],  // Contains Mejai's (3041) -> MUST be skipped
+                ],
+                itemSet5: [
+                    ["2503_6653_3116_3157_3089", 300, 150], // Total 2503->6653->3116: 3300 games, 1800 wins
+                    ["3003_6653_3165_3157_3089", 50, 27],   // Total 3003->6653->3165: 300 games, 162 wins
+                ],
+            },
+        };
+
+        const empSnap = extractRoleBuildSnapshot(
+            malzQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            empiricalBuildItemSet,
+        )!;
+
+        // Mejai's never in coreBuilds
+        expect(empSnap.coreBuilds.some((b) => b.itemIds.includes("3041"))).toBe(false);
+
+        const liandryFirst = empSnap.coreBuilds.find(
+            (b) => b.itemIds.join("_") === "2503_6653_3116",
+        )!;
+        const rylaiFirst = empSnap.coreBuilds.find(
+            (b) => b.itemIds.join("_") === "2503_3116_6653",
+        )!;
+        const malignanceStyle = empSnap.coreBuilds.find(
+            (b) => b.itemIds.join("_") === "3118_4646_4645",
+        )!;
+        const tearStyle = empSnap.coreBuilds.find(
+            (b) => b.itemIds.join("_") === "3003_6653_3165",
+        )!;
+
+        expect(liandryFirst.label).toBe("MOST_POPULAR");
+        expect(liandryFirst.games).toBe(3300);
+        expect(liandryFirst.winrate).toBeCloseTo(1800 / 3300, 3);
+        expect(liandryFirst.pickrate).toBeCloseTo(3300 / 6350, 3);
+
+        expect(rylaiFirst.games).toBe(2300);
+        expect(rylaiFirst.winrate).toBeCloseTo(1310 / 2300, 3);
+        expect(rylaiFirst.label).toBe("HIGHEST_WR");
+
+        expect(malignanceStyle.label).toBe("ALT_STYLE");
+        expect(tearStyle.label).toBe("ALT_STYLE");
+        expect(tearStyle.games).toBe(300);
+
+        // Support champion stripping in itemSet3..5: itemSet3 (support+2 items) skipped; itemSet4/5 stripped cleanly
+        const supportQwik = {
+            header: { n: 10000 },
+            startSet: [["3865_2003_2003", 52.0, 95.0, 9500]],
+            supportItem: [
+                [3876, 53.7, 50.0, 5000],
+                [3869, 51.0, 47.0, 4700],
+            ],
+            boots: [[3009, 53.5, 60.0, 6000]],
+            item1: [],
+            item2: [],
+            item3: [],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const supBuilds: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [["3869_3190_3109", 3000, 1500]], // only 2 legendaries after stripping 3869 -> skipped
+                itemSet4: [["3876_3190_3109_3050", 900, 531]], // strips 3876 -> Locket, Vow, Zeke
+                itemSet5: [["3869_3190_3109_3050_3222", 100, 64]], // adds to [3190, 3109, 3050]
+            },
+        };
+
+        const supSnap = extractRoleBuildSnapshot(
+            supportQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            supBuilds,
+        )!;
+        expect(supSnap.coreBuilds).toHaveLength(1);
+        expect(supSnap.coreBuilds[0]?.itemIds).toEqual(["3190", "3109", "3050"]);
+        expect(supSnap.coreBuilds[0]?.games).toBe(1000);
+        expect(supSnap.coreBuilds[0]?.winrate).toBeCloseTo(0.595, 3);
+
+        // Graceful fallback when buildItemSet is undefined/unavailable (also rejects Mejai's 3041 in slot fallback)
+        const fallbackQwik = {
+            ...malzQwik,
+            item3: [
+                [3041, 82.0, 5.0, 750],
+                [3116, 55.0, 31.0, 4650],
+            ],
+        } as unknown as QwikLolalyticsData;
+        const fallbackSnap = extractRoleBuildSnapshot(
+            fallbackQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            undefined,
+        )!;
+        expect(fallbackSnap.coreBuilds.length).toBeGreaterThanOrEqual(1);
+        expect(fallbackSnap.coreBuilds.some((b) => b.itemIds.includes("3041"))).toBe(false);
     });
 });

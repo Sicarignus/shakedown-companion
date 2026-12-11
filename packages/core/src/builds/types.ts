@@ -48,8 +48,10 @@ export type RoleBuildSnapshot = {
     games: number;
     starters: StarterBuildEntry[];
     boots: ItemStatEntry[];
+    supportUpgrades?: ItemStatEntry[];
     coreBuilds: CoreBuildEntry[];
     situational: ItemStatEntry[];
+    earlySkillOrder?: Array<"Q" | "W" | "E" | "R">;
     runePages: RunePageEntry[];
     summoners: SummonerPairEntry[];
 };
