@@ -662,7 +662,7 @@ describe("item-builds extraction", () => {
                 ["2503_3020_4645", 52.5, 12.0, 2400],
                 ["6655_3020_4645", 53.0, 8.0, 1600],
                 ["3100_3020_4645", 52.2, 5.0, 1000],
-                ["3068_3020_4645", 60.5, 1.5, 300], // ~1% 3-item pickrate high-WR build -> qualifies for HIGHEST_WR
+                ["3068_3020_4645", 60.5, 1.7, 340], // ~1.1% 3-item pickrate high-WR build -> qualifies for HIGHEST_WR
             ],
             item1: [
                 [3118, 52.0, 50.0, 10000],
@@ -845,5 +845,110 @@ describe("item-builds extraction", () => {
         )!;
         expect(fallbackSnap.coreBuilds.length).toBeGreaterThanOrEqual(1);
         expect(fallbackSnap.coreBuilds.some((b) => b.itemIds.includes("3041"))).toBe(false);
+    });
+
+    it("excludes 0.4% / 40-game flukes from HIGHEST_WR, respects tiered game floors, and applies 60-game Bayesian prior", () => {
+        const baseQwik = {
+            header: { n: 20000 },
+            startSet: [["1056_2003_2003", 52.0, 90.0, 18000]],
+            boots: [[3020, 52.0, 90.0, 18000]],
+            builtBootSet3: [],
+            item1: [],
+            item2: [],
+            item3: [],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        // Case 1: 10,000 empirical 3-item games: 0.4% / 40g cheese at 72.5% WR must be excluded,
+        // while a genuine >= 1% high-WR build qualifies and wins HIGHEST_WR cleanly.
+        const largeEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["2503_3020_3116_6653", 5000, 2600], // 50% PR, 52.0% WR (MOST_POPULAR)
+                    ["2503_3020_6653_3116", 120, 72],    // 1.2% PR, 60.0% WR -> qualifies & wins HIGHEST_WR
+                    ["3118_3020_4645_3089", 40, 29],     // 0.4% PR, 72.5% WR -> fluke excluded (< 1% PR)
+                    ["6655_3020_4645_3089", 4840, 2500], // filler to total 10,000 empirical games
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+        const largeSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            largeEmp,
+        )!;
+        const largeHighest = largeSnap.coreBuilds.find((b) => b.label === "HIGHEST_WR");
+        expect(largeHighest).toBeDefined();
+        expect(largeHighest!.itemIds).toEqual(["2503", "6653", "3116"]);
+        expect(largeSnap.coreBuilds.some((b) => b.itemIds.join("_") === "3118_4645_3089")).toBe(false);
+
+        // Case 2: 60-game Bayesian prior prefers 140g @ 57.5% WR ((80.5+30)/200 = 0.5525)
+        // over 32g @ 63.5% WR ((20.32+30)/92 = 0.5470), whereas prior=35 would flip them.
+        const priorEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["2503_3020_3116_6653", 1828, 950],       // MOST_POPULAR (~52.0% WR)
+                    ["2503_3020_6653_3116", 140, 80.5],      // 7.0% PR, 57.5% WR
+                    ["3118_3020_4645_3089", 32, 20.32],      // 1.6% PR, 63.5% WR
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+        const priorSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            priorEmp,
+        )!;
+        const priorHighest = priorSnap.coreBuilds.find((b) => b.label === "HIGHEST_WR");
+        expect(priorHighest).toBeDefined();
+        expect(priorHighest!.itemIds).toEqual(["2503", "6653", "3116"]);
+
+        // Case 3: Tiered games floor: < 1000 empirical games uses >= 20g; < 500 uses >= 15g.
+        const midEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["2503_3020_3116_6653", 782, 400], // total = 800 (< 1000), ~51.15% WR
+                    ["3118_3020_4645_3089", 18, 13],  // 2.25% PR (> 1%), 72.2% WR, but 18g < 20g -> excluded
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+        const midSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            midEmp,
+        )!;
+        expect(midSnap.coreBuilds.some((b) => b.label === "HIGHEST_WR")).toBe(false);
+
+        const smallEmp: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["2503_3020_3116_6653", 384, 196], // total = 400 (< 500), ~51.04% WR
+                    ["3118_3020_4645_3089", 16, 11],  // 4.0% PR (>= 1%), 68.75% WR, 16g >= 15g -> wins!
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+        const smallSnap = extractRoleBuildSnapshot(
+            baseQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            smallEmp,
+        )!;
+        const smallHighest = smallSnap.coreBuilds.find((b) => b.label === "HIGHEST_WR");
+        expect(smallHighest).toBeDefined();
+        expect(smallHighest!.itemIds).toEqual(["3118", "4645", "3089"]);
     });
 });

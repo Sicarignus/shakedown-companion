@@ -34,7 +34,7 @@ const MAX_STARTERS = 3;
 const MAX_BOOTS = 3;
 const MAX_SUPPORT_UPGRADES = 3;
 const MAX_SITUATIONAL_ITEMS = 12;
-const BAYESIAN_PRIOR_GAMES = 35;
+const BAYESIAN_PRIOR_GAMES = 60;
 const BAYESIAN_PRIOR_WR = 0.5;
 const MEJAIS_ITEM_ID = "3041";
 
@@ -880,6 +880,12 @@ function extractCoreBuilds(
     const mostPopular = sortedByPick[0]!;
     const mostPopularWr = round4(mostPopular.winrate);
 
+    const totalCoreGames = hasViableEmpirical
+        ? empirical.totalAggregatedGames
+        : totalGames;
+    const minHighestWrGames =
+        totalCoreGames < 500 ? 15 : totalCoreGames < 1000 ? 20 : 30;
+
     const clearsAltFloor = (c: CandidateCorePath) =>
         c.games >= minPathGames &&
         (c.rawWeight >= 0.02 || c.games >= 0.15 * mostPopular.games);
@@ -888,7 +894,8 @@ function extractCoreBuilds(
         .filter(
             (c) =>
                 c.pathKey !== mostPopular.pathKey &&
-                c.games >= minPathGames &&
+                c.games >= minHighestWrGames &&
+                c.rawWeight >= 0.01 &&
                 round4(c.winrate) > mostPopularWr,
         )
         .sort((a, b) => {
