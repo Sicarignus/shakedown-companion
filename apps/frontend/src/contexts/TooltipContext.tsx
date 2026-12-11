@@ -9,11 +9,13 @@ import {
     Show,
     useContext,
 } from "solid-js";
+import { Portal } from "solid-js/web";
 
 export type HelpPopoverParams = {
     content: JSX.Element | (() => JSX.Element);
     placement?: Placement;
     delay?: number;
+    variant?: "default" | "rich";
 };
 
 export type TooltipRequest = {
@@ -54,6 +56,7 @@ function TooltipBubble(props: {
 
     const params = createMemo(() => props.request.getParams());
     const placement = () => params().placement ?? "top";
+    const isRich = () => params().variant === "rich";
     const renderedContent = () => {
         const content = params().content;
         return typeof content === "function" ? content() : content;
@@ -82,18 +85,40 @@ function TooltipBubble(props: {
                     name: "preventOverflow",
                     options: {
                         padding: 10,
+                        altAxis: true,
+                        rootBoundary: "viewport",
                     },
                 },
                 {
                     name: "flip",
                     options: {
-                        fallbackPlacements: ["top", "bottom", "left", "right"],
+                        padding: 10,
+                        rootBoundary: "viewport",
+                        fallbackPlacements: [
+                            "top",
+                            "bottom",
+                            "right",
+                            "left",
+                            "top-start",
+                            "bottom-start",
+                            "top-end",
+                            "bottom-end",
+                        ],
                     },
                 },
             ],
         });
 
+        const observer =
+            typeof ResizeObserver !== "undefined"
+                ? new ResizeObserver(() => {
+                      void instance.update();
+                  })
+                : undefined;
+        observer?.observe(el);
+
         onCleanup(() => {
+            observer?.disconnect();
             instance.destroy();
         });
     });
@@ -104,9 +129,20 @@ function TooltipBubble(props: {
                 <div
                     ref={setBubbleEl}
                     id="tooltip"
-                    class="max-w-xs w-max pointer-events-none"
+                    data-variant={isRich() ? "rich" : "default"}
+                    class={
+                        isRich()
+                            ? "w-max max-w-[min(360px,calc(100vw-20px))] pointer-events-none"
+                            : "max-w-xs w-max pointer-events-none"
+                    }
                 >
-                    <div class="rounded-md bg-neutral-800 shadow-lg px-4 py-2 font-body text-sm ring-1 ring-white/20">
+                    <div
+                        class={
+                            isRich()
+                                ? "rounded-lg bg-[#16171c] shadow-2xl px-3.5 py-2.5 font-body text-xs ring-1 ring-white/20 max-h-[calc(100vh-20px)] overflow-hidden"
+                                : "rounded-md bg-neutral-800 shadow-lg px-4 py-2 font-body text-sm ring-1 ring-white/20"
+                        }
+                    >
                         {content()}
                     </div>
                     <div data-popper-arrow id="arrow" />
@@ -132,16 +168,18 @@ export function TooltipProvider(props: { children: JSX.Element }) {
     return (
         <TooltipContext.Provider value={ctx}>
             {props.children}
-            <div class="fixed z-1000 top-0 left-0 pointer-events-none">
-                <Show when={ctx.popover()} keyed>
-                    {(request) => (
-                        <TooltipBubble
-                            request={request}
-                            onClose={() => ctx.hidePopover()}
-                        />
-                    )}
-                </Show>
-            </div>
+            <Portal>
+                <div class="fixed z-[9999] top-0 left-0 pointer-events-none">
+                    <Show when={ctx.popover()} keyed>
+                        {(request) => (
+                            <TooltipBubble
+                                request={request}
+                                onClose={() => ctx.hidePopover()}
+                            />
+                        )}
+                    </Show>
+                </div>
+            </Portal>
         </TooltipContext.Provider>
     );
 }

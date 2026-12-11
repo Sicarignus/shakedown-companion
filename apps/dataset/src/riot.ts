@@ -32,9 +32,21 @@ export async function getChampions(version: string, locale = "en_US") {
 export type RiotChampionSpell = {
     id: string;
     name: string;
+    description?: string;
+    cooldownBurn?: string;
+    costBurn?: string;
+    rangeBurn?: string;
     maxrank: number;
     cooldown: number[];
     image: {
+        full: string;
+    };
+};
+
+export type RiotChampionPassive = {
+    name: string;
+    description?: string;
+    image?: {
         full: string;
     };
 };
@@ -43,6 +55,7 @@ export type RiotChampionFull = {
     id: string;
     key: string;
     name: string;
+    passive?: RiotChampionPassive;
     spells: RiotChampionSpell[];
 };
 
@@ -95,6 +108,7 @@ export async function getRunes(version: string) {
 export type RiotItem = {
     name: string;
     description?: string;
+    plaintext?: string;
     from?: string[];
     into?: string[];
     tags?: string[];
@@ -104,6 +118,7 @@ export type RiotItem = {
         full: string;
     };
     gold: {
+        base?: number;
         total: number;
     };
 };

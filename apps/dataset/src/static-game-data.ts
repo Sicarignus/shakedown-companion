@@ -2,10 +2,15 @@ import type {
     ItemBuildsDataset,
     RoleBuildSnapshot,
     StaticItemMeta,
+    StaticRuneMeta,
     StaticRuneTree,
     StaticStatShard,
     StaticSummonerSpell,
 } from "@draftgap/core/src/builds/types";
+import type {
+    StaticAbilityDetail,
+    StaticChampionAbilityMeta,
+} from "@draftgap/core/src/cooldowns/types";
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +63,9 @@ export type StaticGameData = {
     itemMeta: Record<string, StaticItemMeta>;
     runeTrees: Record<string, StaticRuneTree>;
     statShards: Record<string, StaticStatShard>;
+    runeMeta: Record<string, StaticRuneMeta>;
     summonerSpells: Record<string, StaticSummonerSpell>;
+    abilityMeta: Record<string, StaticChampionAbilityMeta>;
 };
 
 export type CDragonSpell = {
@@ -88,6 +95,28 @@ function stripHtmlTags(html: string) {
         .replace(/&nbsp;/gi, " ")
         .replace(/\s+/g, " ")
         .trim();
+}
+
+export function normalizeDDragonMarkup(raw: string | undefined) {
+    if (!raw) return "";
+    return raw
+        .replace(/\{\{[^}]*\}\}/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/<\/?mainText\b[^>]*>/gi, "")
+        .replace(/<\/?lol-uikit-tooltipped-keyword\b[^>]*>/gi, "")
+        .replace(/<\/?font\b[^>]*>/gi, "")
+        .replace(/\s+/g, " ")
+        .replace(/\s*(?:<br\s*\/?>\s*){3,}/gi, "<br><br>")
+        .replace(/^(?:\s*<br\s*\/?>\s*)+/gi, "")
+        .replace(/(?:\s*<br\s*\/?>\s*)+$/gi, "")
+        .trim();
+}
+
+function normalizeBurnStat(raw: string | undefined) {
+    const trimmed = raw?.trim() ?? "";
+    if (!trimmed || trimmed === "0") return undefined;
+    if (/^0+(?:\.0+)?(?:\/0+(?:\.0+)?)*$/.test(trimmed)) return undefined;
+    return trimmed;
 }
 
 function sumRegexNumbers(text: string, regex: RegExp) {
@@ -416,7 +445,10 @@ export function buildItemMetaMap(
     ];
 
     for (const [id, item] of Object.entries(ddragonItems)) {
-        if (isOrnnMasterworkItem(id, item)) {
+        if (
+            isOrnnMasterworkItem(id, item) ||
+            (item.maps?.["11"] === true && (item.gold?.total ?? 0) > 0)
+        ) {
             queue.push(id);
         }
     }
@@ -431,18 +463,36 @@ export function buildItemMetaMap(
         if (!item) continue;
 
         const meta: StaticItemMeta = {
-            name: item.name,
+            name: item.name.trim(),
             icon: item.image?.full ?? `${id}.png`,
             goldTotal: item.gold?.total ?? 0,
         };
 
         if (item.from && item.from.length > 0) {
             meta.from = [...item.from];
+            if (
+                typeof item.gold?.base === "number" &&
+                Number.isFinite(item.gold.base)
+            ) {
+                meta.goldBase = item.gold.base;
+            }
             for (const compId of item.from) {
                 if (!visited.has(compId)) {
                     queue.push(compId);
                 }
             }
+        }
+
+        const cleanPlaintext = item.plaintext
+            ? stripHtmlTags(item.plaintext)
+            : "";
+        if (cleanPlaintext) {
+            meta.plaintext = cleanPlaintext;
+        }
+
+        const cleanDescription = normalizeDDragonMarkup(item.description);
+        if (cleanDescription) {
+            meta.description = cleanDescription;
         }
 
         if (isOrnnMasterworkItem(id, item)) {
@@ -469,36 +519,43 @@ export const DEFAULT_STAT_SHARDS: Record<string, StaticStatShard> = {
         id: 5001,
         name: "Health Scaling",
         icon: "perk-images/StatMods/StatModsHealthPlusIcon.png",
+        description: "+10-180 Health (based on level)",
     },
     "5005": {
         id: 5005,
         name: "Attack Speed",
         icon: "perk-images/StatMods/StatModsAttackSpeedIcon.png",
+        description: "+10% Attack Speed",
     },
     "5007": {
         id: 5007,
         name: "Ability Haste",
         icon: "perk-images/StatMods/StatModsCDRScalingIcon.png",
+        description: "+8 Ability Haste",
     },
     "5008": {
         id: 5008,
         name: "Adaptive Force",
         icon: "perk-images/StatMods/StatModsAdaptiveForceIcon.png",
+        description: "+9 Adaptive Force",
     },
     "5010": {
         id: 5010,
         name: "Move Speed",
         icon: "perk-images/StatMods/StatModsMovementSpeedIcon.png",
+        description: "+2.5% Move Speed",
     },
     "5011": {
         id: 5011,
         name: "Health",
         icon: "perk-images/StatMods/StatModsHealthScalingIcon.png",
+        description: "+65 Health",
     },
     "5013": {
         id: 5013,
         name: "Tenacity and Slow Resist",
         icon: "perk-images/StatMods/StatModsTenacityIcon.png",
+        description: "+15% Tenacity and Slow Resist",
     },
 };
 
@@ -506,6 +563,8 @@ export type CDragonPerkEntry = {
     id?: number;
     name?: string;
     iconPath?: string;
+    shortDesc?: string;
+    longDesc?: string;
 };
 
 export function buildRuneTreesMap(runes: readonly RiotRunePath[]) {
@@ -545,14 +604,124 @@ export function buildStatShardsMap(cdragonPerks?: readonly CDragonPerkEntry[]) {
                 icon = perk.iconPath.slice(markerIdx);
             }
         }
+        const cleanedDesc = normalizeDDragonMarkup(
+            perk.longDesc || perk.shortDesc,
+        );
+        const description =
+            cleanedDesc && !/@[a-z0-9_]+@/i.test(cleanedDesc)
+                ? cleanedDesc
+                : existing.description;
         shards[key] = {
             id: perk.id,
             name: perk.name?.trim() || existing.name,
             icon,
+            ...(description ? { description } : {}),
         };
     }
 
     return shards;
+}
+
+export function buildRuneMetaMap(
+    runes: readonly RiotRunePath[],
+    statShards: Record<string, StaticStatShard>,
+) {
+    const runeMeta: Record<string, StaticRuneMeta> = {};
+
+    for (const tree of runes) {
+        for (const slot of tree.slots) {
+            for (const rune of slot.runes) {
+                const description =
+                    normalizeDDragonMarkup(rune.longDesc || rune.shortDesc) ||
+                    rune.name;
+                runeMeta[String(rune.id)] = {
+                    name: rune.name,
+                    icon: rune.icon,
+                    treeName: tree.name,
+                    description,
+                };
+            }
+        }
+    }
+
+    for (const shard of Object.values(statShards)) {
+        runeMeta[String(shard.id)] = {
+            name: shard.name,
+            icon: shard.icon,
+            treeName: "Stat Shards",
+            description: shard.description ?? shard.name,
+        };
+    }
+
+    return runeMeta;
+}
+
+export function buildAbilityMetaMap(
+    championsFull: readonly RiotChampionFull[],
+    cdragonById: Record<string, CDragonChampion | undefined> = {},
+) {
+    const abilityMeta: Record<string, StaticChampionAbilityMeta> = {};
+
+    for (const champ of championsFull) {
+        const cdragon = cdragonById[champ.key];
+        const cdSpellBySlot = new Map<SpellSlot, CDragonSpell>();
+        for (const cdSpell of cdragon?.spells ?? []) {
+            const key = cdSpell.spellKey?.toUpperCase();
+            if (key === "Q" || key === "W" || key === "E" || key === "R") {
+                cdSpellBySlot.set(key, cdSpell);
+            }
+        }
+
+        const passive: StaticAbilityDetail = {
+            slot: "P",
+            name: champ.passive?.name?.trim() || "Passive",
+            icon: champ.passive?.image?.full ?? "",
+            description: normalizeDDragonMarkup(champ.passive?.description),
+        };
+
+        const spells: StaticAbilityDetail[] = [];
+        for (let i = 0; i < SPELL_SLOTS.length; i++) {
+            const slot = SPELL_SLOTS[i]!;
+            const ddSpell = champ.spells[i];
+            if (!ddSpell) continue;
+
+            const maxrank = ddSpell.maxrank;
+            const cooldown = ddSpell.cooldown.slice(0, maxrank);
+            const rechargeTime = extractCDragonSpellRecharge(
+                cdSpellBySlot.get(slot),
+                maxrank,
+                cooldown,
+            );
+            const rechargeBurn = rechargeTime
+                ? rechargeTime.every((n) => n === rechargeTime[0])
+                    ? String(rechargeTime[0])
+                    : rechargeTime.join("/")
+                : undefined;
+
+            const cooldownBurn =
+                rechargeBurn ?? normalizeBurnStat(ddSpell.cooldownBurn);
+            const costBurn = normalizeBurnStat(ddSpell.costBurn);
+            const rangeBurn = normalizeBurnStat(ddSpell.rangeBurn);
+
+            const detail: StaticAbilityDetail = {
+                slot,
+                name: ddSpell.name,
+                icon: ddSpell.image.full,
+                description: normalizeDDragonMarkup(ddSpell.description),
+            };
+            if (cooldownBurn) detail.cooldownBurn = cooldownBurn;
+            if (costBurn) detail.costBurn = costBurn;
+            if (rangeBurn) detail.rangeBurn = rangeBurn;
+            spells.push(detail);
+        }
+
+        abilityMeta[champ.key] = {
+            passive,
+            spells,
+        };
+    }
+
+    return abilityMeta;
 }
 
 export function buildSummonerSpellsMap(
@@ -664,7 +833,9 @@ export function buildStaticGameData({
     const itemMeta = buildItemMetaMap(items, itemHasteMap, itemBuilds);
     const runeTrees = buildRuneTreesMap(runes);
     const statShards = buildStatShardsMap(cdragonPerks);
+    const runeMeta = buildRuneMetaMap(runes, statShards);
     const mappedSummonerSpells = buildSummonerSpellsMap(summonerSpells);
+    const abilityMeta = buildAbilityMetaMap(championsFull, cdragonById);
 
     return {
         ddragonVersion,
@@ -675,7 +846,9 @@ export function buildStaticGameData({
         itemMeta,
         runeTrees,
         statShards,
+        runeMeta,
         summonerSpells: mappedSummonerSpells,
+        abilityMeta,
     };
 }
 

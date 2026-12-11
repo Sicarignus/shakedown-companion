@@ -3,8 +3,10 @@ import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type { RiotChampionFull, RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
 import {
+    buildAbilityMetaMap,
     buildItemHasteMap,
     buildItemMetaMap,
+    buildRuneMetaMap,
     buildRuneTreesMap,
     buildStaticGameData,
     buildStatShardsMap,
@@ -506,5 +508,176 @@ describe("static-game-data generation", () => {
             icon: "SummonerFlash.png",
         });
         expect(sums["721"]).toBeUndefined();
+    });
+
+    it("builds item descriptions/combine costs, runeMeta (runes + shards), and placeholder-free abilityMeta", () => {
+        const items: Record<string, RiotItem> = {
+            "1036": {
+                name: "Long Sword",
+                gold: { base: 350, total: 350 },
+                plaintext: "Slightly increases Attack Damage",
+                description: "<mainText><stats><attention>10</attention> Attack Damage</stats><br><br></mainText>",
+                maps: { "11": true },
+                image: { full: "1036.png" },
+            },
+            "3134": {
+                name: "Serrated Dirk",
+                gold: { base: 300, total: 1000 },
+                from: ["1036", "1036"],
+                description: "<mainText><stats><attention>20</attention> Attack Damage</stats></mainText>",
+                maps: { "11": true },
+                image: { full: "3134.png" },
+            },
+        };
+
+        const itemMeta = buildItemMetaMap(items, {}, undefined);
+        expect(itemMeta["3134"]).toEqual({
+            name: "Serrated Dirk",
+            icon: "3134.png",
+            goldTotal: 1000,
+            goldBase: 300,
+            from: ["1036", "1036"],
+            description: "<stats><attention>20</attention> Attack Damage</stats>",
+        });
+        expect(itemMeta["1036"]?.goldBase).toBeUndefined();
+        expect(itemMeta["1036"]?.plaintext).toBe("Slightly increases Attack Damage");
+        expect(itemMeta["1036"]?.description).toBe("<stats><attention>10</attention> Attack Damage</stats>");
+
+        const shards = buildStatShardsMap([
+            {
+                id: 5008,
+                name: "Adaptive Force",
+                longDesc: "+9 <lol-uikit-tooltipped-keyword key='k'><font color='#48C4B7'>Adaptive Force</font></lol-uikit-tooltipped-keyword>",
+            },
+        ]);
+        const runeMeta = buildRuneMetaMap(
+            [
+                {
+                    id: 8200,
+                    key: "Sorcery",
+                    name: "Sorcery",
+                    icon: "perk-images/Styles/7202_Sorcery.png",
+                    slots: [
+                        {
+                            runes: [
+                                {
+                                    id: 8229,
+                                    key: "ArcaneComet",
+                                    name: "Arcane Comet",
+                                    icon: "comet.png",
+                                    shortDesc: "Short",
+                                    longDesc: "Long <lol-uikit-tooltipped-keyword key='k'><font color='#fff'>comet</font></lol-uikit-tooltipped-keyword> text<br><br>Cooldown: 20 - 8s",
+                                },
+                            ],
+                        },
+                        { runes: [] },
+                        { runes: [] },
+                        { runes: [] },
+                    ],
+                },
+            ],
+            shards,
+        );
+        expect(runeMeta["8229"]).toEqual({
+            name: "Arcane Comet",
+            icon: "comet.png",
+            treeName: "Sorcery",
+            description: "Long comet text<br><br>Cooldown: 20 - 8s",
+        });
+        expect(runeMeta["5008"]?.description).toBe("+9 Adaptive Force");
+        expect(runeMeta["5013"]?.description).toBe("+15% Tenacity and Slow Resist");
+
+        const abilityMeta = buildAbilityMetaMap(
+            [
+                {
+                    id: "Teemo",
+                    key: "17",
+                    name: "Teemo",
+                    passive: {
+                        name: "Guerrilla Warfare",
+                        description: "If Teemo stands still he becomes Invisible.",
+                        image: { full: "Teemo_P.png" },
+                    },
+                    spells: [
+                        {
+                            id: "TeemoQ",
+                            name: "Blinding Dart",
+                            description: "Blinds an enemy unit.",
+                            cooldownBurn: "7",
+                            costBurn: "70/75/80/85/90",
+                            rangeBurn: "680",
+                            maxrank: 5,
+                            cooldown: [7, 7, 7, 7, 7],
+                            image: { full: "TeemoQ.png" },
+                        },
+                        {
+                            id: "TeemoW",
+                            name: "Move Quick",
+                            description: "Teemo scampers around.",
+                            cooldownBurn: "14",
+                            costBurn: "40",
+                            rangeBurn: "0",
+                            maxrank: 5,
+                            cooldown: [14, 14, 14, 14, 14],
+                            image: { full: "TeemoW.png" },
+                        },
+                        {
+                            id: "TeemoE",
+                            name: "Toxic Shot",
+                            description: "Basic attacks poison the target.",
+                            cooldownBurn: "0",
+                            costBurn: "0",
+                            rangeBurn: "0",
+                            maxrank: 5,
+                            cooldown: [0, 0, 0, 0, 0],
+                            image: { full: "TeemoE.png" },
+                        },
+                        {
+                            id: "TeemoR",
+                            name: "Noxious Trap",
+                            description: "Places a mushroom trap.",
+                            cooldownBurn: "0.25",
+                            costBurn: "75/55/35",
+                            rangeBurn: "600/750/900",
+                            maxrank: 3,
+                            cooldown: [0.25, 0.25, 0.25],
+                            image: { full: "TeemoR.png" },
+                        },
+                    ],
+                },
+            ],
+            {
+                "17": {
+                    spells: [
+                        {
+                            spellKey: "r",
+                            ammo: {
+                                maxAmmo: [3, 4, 5],
+                                ammoRechargeTime: [35, 30, 25],
+                            },
+                        },
+                    ],
+                },
+            },
+        );
+        expect(abilityMeta["17"]?.passive).toEqual({
+            slot: "P",
+            name: "Guerrilla Warfare",
+            icon: "Teemo_P.png",
+            description: "If Teemo stands still he becomes Invisible.",
+        });
+        expect(abilityMeta["17"]?.spells[0]).toEqual({
+            slot: "Q",
+            name: "Blinding Dart",
+            icon: "TeemoQ.png",
+            description: "Blinds an enemy unit.",
+            cooldownBurn: "7",
+            costBurn: "70/75/80/85/90",
+            rangeBurn: "680",
+        });
+        expect(abilityMeta["17"]?.spells[2]?.cooldownBurn).toBeUndefined();
+        expect(abilityMeta["17"]?.spells[2]?.costBurn).toBeUndefined();
+        expect(abilityMeta["17"]?.spells[2]?.rangeBurn).toBeUndefined();
+        expect(abilityMeta["17"]?.spells[3]?.cooldownBurn).toBe("35/30/25");
     });
 });

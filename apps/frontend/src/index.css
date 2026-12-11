@@ -152,6 +152,10 @@
     border-right: rgba(255, 255, 255, 0.2) solid 1px;
 }
 
+#tooltip[data-variant="rich"] #arrow::before {
+    background-color: #16171c;
+}
+
 #tooltip[data-popper-placement^="top"] #arrow {
     bottom: -4px;
 }

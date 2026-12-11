@@ -30,7 +30,7 @@ const DEFAULT_CONFIG: DraftGapConfig = {
     analyzeHovers: true,
 
     // UI
-    showFavouritesAtTop: false,
+    showFavouritesAtTop: true,
     unownedPlacement: "bottom",
     showAdvancedWinrates: false,
     language: "en_US",
@@ -97,6 +97,10 @@ function createConfig() {
             typeof partialInitialConfig.blend30DaysBase === "boolean"
                 ? partialInitialConfig.blend30DaysBase
                 : DEFAULT_CONFIG.blend30DaysBase,
+        showFavouritesAtTop:
+            typeof partialInitialConfig.showFavouritesAtTop === "boolean"
+                ? partialInitialConfig.showFavouritesAtTop
+                : DEFAULT_CONFIG.showFavouritesAtTop,
         minPickratePct: migratedMinPickrate,
     });
     createEffect(() => {

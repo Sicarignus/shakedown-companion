@@ -1,5 +1,6 @@
 import type {
     StaticItemMeta,
+    StaticRuneMeta,
     StaticRuneTree,
     StaticStatShard,
     StaticSummonerSpell,
@@ -7,6 +8,7 @@ import type {
 import type { Role } from "../models/Role";
 
 export type SpellSlot = "Q" | "W" | "E" | "R";
+export type AbilitySlot = "P" | SpellSlot;
 export type BasicSpellSlot = "Q" | "W" | "E";
 export type BasicSkillOrder = [BasicSpellSlot, BasicSpellSlot, BasicSpellSlot];
 
@@ -19,6 +21,21 @@ export type StaticSpellData = {
     cooldown: number[];
     rechargeTime?: number[];
     isChargeSpell?: boolean;
+};
+
+export type StaticAbilityDetail = {
+    slot: AbilitySlot;
+    name: string;
+    icon: string;
+    description: string;
+    cooldownBurn?: string;
+    costBurn?: string;
+    rangeBurn?: string;
+};
+
+export type StaticChampionAbilityMeta = {
+    passive: StaticAbilityDetail;
+    spells: StaticAbilityDetail[];
 };
 
 export type StaticChampionData = {
@@ -44,7 +61,9 @@ export type StaticGameData = {
     itemMeta?: Record<string, StaticItemMeta>;
     runeTrees?: Record<string, StaticRuneTree>;
     statShards?: Record<string, StaticStatShard>;
+    runeMeta?: Record<string, StaticRuneMeta>;
     summonerSpells?: Record<string, StaticSummonerSpell>;
+    abilityMeta?: Record<string, StaticChampionAbilityMeta>;
 };
 
 export type LiveGamePhase = "not_in_game" | "loading" | "in_game";

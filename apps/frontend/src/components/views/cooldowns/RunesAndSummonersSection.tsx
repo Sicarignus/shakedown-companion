@@ -1,5 +1,6 @@
 import {
     For,
+    type JSXElement,
     Show,
     createEffect,
     createMemo,
@@ -15,6 +16,7 @@ import type {
 import type { StaticGameData } from "@draftgap/core/src/cooldowns/types";
 import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
+import { RuneRichTooltipContent } from "../../common/RichGameTooltips";
 // eslint-disable-next-line
 tooltip;
 
@@ -29,36 +31,43 @@ const FALLBACK_SHARDS: Record<number, StaticStatShard> = {
         id: 5001,
         name: "Health Scaling",
         icon: "perk-images/StatMods/StatModsHealthPlusIcon.png",
+        description: "+10-180 Health (based on level)",
     },
     5005: {
         id: 5005,
         name: "Attack Speed",
         icon: "perk-images/StatMods/StatModsAttackSpeedIcon.png",
+        description: "+10% Attack Speed",
     },
     5007: {
         id: 5007,
         name: "Ability Haste",
         icon: "perk-images/StatMods/StatModsCDRScalingIcon.png",
+        description: "+8 Ability Haste",
     },
     5008: {
         id: 5008,
         name: "Adaptive Force",
         icon: "perk-images/StatMods/StatModsAdaptiveForceIcon.png",
+        description: "+9 Adaptive Force",
     },
     5010: {
         id: 5010,
         name: "Move Speed",
         icon: "perk-images/StatMods/StatModsMovementSpeedIcon.png",
+        description: "+2.5% Move Speed",
     },
     5011: {
         id: 5011,
         name: "Health",
         icon: "perk-images/StatMods/StatModsHealthScalingIcon.png",
+        description: "+65 Health",
     },
     5013: {
         id: 5013,
         name: "Tenacity and Slow Resist",
         icon: "perk-images/StatMods/StatModsTenacityIcon.png",
+        description: "+15% Tenacity and Slow Resist",
     },
 };
 
@@ -83,7 +92,8 @@ function getWinrateClass(winrate: number) {
 function DdragonAssetIcon(props: {
     src: string;
     alt: string;
-    tooltipText: string;
+    tooltipText?: string;
+    richContent?: () => JSXElement;
     sizeClass: string;
     class?: string;
     imgClass?: string;
@@ -110,12 +120,16 @@ function DdragonAssetIcon(props: {
             )}
             // @ts-ignore
             use:tooltip={{
+                variant: props.richContent ? "rich" : "default",
                 placement: "top",
-                content: () => (
-                    <span class="text-xs font-body font-medium text-neutral-100">
-                        {props.tooltipText}
-                    </span>
-                ),
+                content: () =>
+                    props.richContent ? (
+                        props.richContent()
+                    ) : (
+                        <span class="text-xs font-body font-medium text-neutral-100">
+                            {props.tooltipText}
+                        </span>
+                    ),
             }}
         >
             <Show
@@ -199,6 +213,29 @@ export function RunesAndSummonersSection(props: Props) {
         props.staticGameData?.statShards?.[String(shardId)] ??
         FALLBACK_SHARDS[shardId];
 
+    const renderRuneRichTooltip = (
+        runeId: number | undefined,
+        fallbackName: string,
+        fallbackIcon = "",
+        fallbackTreeName?: string,
+        fallbackDesc?: string,
+        fallbackLabel?: string,
+    ) => {
+        const meta =
+            runeId !== undefined
+                ? props.staticGameData?.runeMeta?.[String(runeId)]
+                : undefined;
+        return (
+            <RuneRichTooltipContent
+                icon={meta?.icon ?? fallbackIcon}
+                name={meta?.name ?? fallbackName}
+                treeName={meta?.treeName ?? fallbackTreeName}
+                description={meta?.description ?? fallbackDesc}
+                fallbackLabel={fallbackLabel}
+            />
+        );
+    };
+
     const hasContent = () =>
         visiblePages().length > 0 || visibleSummoners().length > 0;
 
@@ -234,9 +271,16 @@ export function RunesAndSummonersSection(props: Props) {
                                                     topKeystone()?.name ??
                                                     "Keystone"
                                                 }
-                                                tooltipText={
-                                                    topKeystone()?.name ??
-                                                    "Primary Keystone"
+                                                richContent={() =>
+                                                    renderRuneRichTooltip(
+                                                        topKeystone()?.id,
+                                                        topKeystone()?.name ??
+                                                            "Primary Keystone",
+                                                        topKeystone()?.icon ?? "",
+                                                        undefined,
+                                                        undefined,
+                                                        "K",
+                                                    )
                                                 }
                                                 fallbackLabel="R"
                                                 sizeClass="w-7 h-7 rounded-full border border-amber-400/50 bg-neutral-950"
@@ -246,7 +290,19 @@ export function RunesAndSummonersSection(props: Props) {
                                                     <DdragonAssetIcon
                                                         src={`https://ddragon.leagueoflegends.com/cdn/img/${tree().icon}`}
                                                         alt={tree().name}
-                                                        tooltipText={`${tree().name} Secondary`}
+                                                        richContent={() => (
+                                                            <RuneRichTooltipContent
+                                                                icon={
+                                                                    tree().icon
+                                                                }
+                                                                name={`${tree().name} Secondary`}
+                                                                treeName="Secondary Rune Path"
+                                                                fallbackLabel={tree().name.slice(
+                                                                    0,
+                                                                    1,
+                                                                )}
+                                                            />
+                                                        )}
                                                         fallbackLabel={tree().name.slice(
                                                             0,
                                                             1,
@@ -487,9 +543,17 @@ export function RunesAndSummonersSection(props: Props) {
                                                                 ks()?.name ??
                                                                 "Keystone"
                                                             }
-                                                            tooltipText={
-                                                                ks()?.name ??
-                                                                "Keystone"
+                                                            richContent={() =>
+                                                                renderRuneRichTooltip(
+                                                                    ks()?.id,
+                                                                    ks()?.name ??
+                                                                        "Keystone",
+                                                                    ks()?.icon ??
+                                                                        "",
+                                                                    undefined,
+                                                                    undefined,
+                                                                    "K",
+                                                                )
                                                             }
                                                             fallbackLabel="K"
                                                             sizeClass="w-7 h-7 rounded-full border border-amber-400/45 bg-neutral-900"
@@ -502,7 +566,20 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         tree()
                                                                             .name
                                                                     }
-                                                                    tooltipText={`${tree().name} Secondary`}
+                                                                    richContent={() => (
+                                                                        <RuneRichTooltipContent
+                                                                            icon={
+                                                                                tree()
+                                                                                    .icon
+                                                                            }
+                                                                            name={`${tree().name} Secondary`}
+                                                                            treeName="Secondary Rune Path"
+                                                                            fallbackLabel={tree().name.slice(
+                                                                                0,
+                                                                                1,
+                                                                            )}
+                                                                        />
+                                                                    )}
                                                                     fallbackLabel={tree().name.slice(
                                                                         0,
                                                                         1,
@@ -572,10 +649,23 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         tree()
                                                                             .name
                                                                     }
-                                                                    tooltipText={
-                                                                        tree()
-                                                                            .name
-                                                                    }
+                                                                    richContent={() => (
+                                                                        <RuneRichTooltipContent
+                                                                            icon={
+                                                                                tree()
+                                                                                    .icon
+                                                                            }
+                                                                            name={
+                                                                                tree()
+                                                                                    .name
+                                                                            }
+                                                                            treeName="Primary Rune Path"
+                                                                            fallbackLabel={tree().name.slice(
+                                                                                0,
+                                                                                1,
+                                                                            )}
+                                                                        />
+                                                                    )}
                                                                     fallbackLabel={tree().name.slice(
                                                                         0,
                                                                         1,
@@ -619,8 +709,19 @@ export function RunesAndSummonersSection(props: Props) {
                                                                                         alt={
                                                                                             rune.name
                                                                                         }
-                                                                                        tooltipText={
-                                                                                            rune.name
+                                                                                        richContent={() =>
+                                                                                            renderRuneRichTooltip(
+                                                                                                rune.id,
+                                                                                                rune.name,
+                                                                                                rune.icon,
+                                                                                                tree()
+                                                                                                    .name,
+                                                                                                undefined,
+                                                                                                rune.name.slice(
+                                                                                                    0,
+                                                                                                    1,
+                                                                                                ),
+                                                                                            )
                                                                                         }
                                                                                         fallbackLabel={rune.name.slice(
                                                                                             0,
@@ -659,10 +760,23 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         tree()
                                                                             .name
                                                                     }
-                                                                    tooltipText={
-                                                                        tree()
-                                                                            .name
-                                                                    }
+                                                                    richContent={() => (
+                                                                        <RuneRichTooltipContent
+                                                                            icon={
+                                                                                tree()
+                                                                                    .icon
+                                                                            }
+                                                                            name={
+                                                                                tree()
+                                                                                    .name
+                                                                            }
+                                                                            treeName="Secondary Rune Path"
+                                                                            fallbackLabel={tree().name.slice(
+                                                                                0,
+                                                                                1,
+                                                                            )}
+                                                                        />
+                                                                    )}
                                                                     fallbackLabel={tree().name.slice(
                                                                         0,
                                                                         1,
@@ -699,8 +813,19 @@ export function RunesAndSummonersSection(props: Props) {
                                                                                         alt={
                                                                                             rune.name
                                                                                         }
-                                                                                        tooltipText={
-                                                                                            rune.name
+                                                                                        richContent={() =>
+                                                                                            renderRuneRichTooltip(
+                                                                                                rune.id,
+                                                                                                rune.name,
+                                                                                                rune.icon,
+                                                                                                tree()
+                                                                                                    .name,
+                                                                                                undefined,
+                                                                                                rune.name.slice(
+                                                                                                    0,
+                                                                                                    1,
+                                                                                                ),
+                                                                                            )
                                                                                         }
                                                                                         fallbackLabel={rune.name.slice(
                                                                                             0,
@@ -765,10 +890,24 @@ export function RunesAndSummonersSection(props: Props) {
                                                                                         ?.name ??
                                                                                     `Shard ${shardId}`
                                                                                 }
-                                                                                tooltipText={
-                                                                                    shardMeta()
-                                                                                        ?.name ??
-                                                                                    `Shard ${shardId}`
+                                                                                richContent={() =>
+                                                                                    renderRuneRichTooltip(
+                                                                                        shardId,
+                                                                                        shardMeta()
+                                                                                            ?.name ??
+                                                                                            `Shard ${shardId}`,
+                                                                                        shardMeta()
+                                                                                            ?.icon ??
+                                                                                            "",
+                                                                                        "Stat Shards",
+                                                                                        shardMeta()
+                                                                                            ?.description ??
+                                                                                            FALLBACK_SHARDS[
+                                                                                                shardId
+                                                                                            ]
+                                                                                                ?.description,
+                                                                                        "+",
+                                                                                    )
                                                                                 }
                                                                                 fallbackLabel="+"
                                                                                 sizeClass="w-6 h-6"

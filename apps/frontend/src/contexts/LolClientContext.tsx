@@ -126,6 +126,7 @@ export const createLolClientContext = () => {
             createChampSelectSession(),
         );
     const [localPlayerLocked, setLocalPlayerLocked] = createSignal(false);
+    const [allAlliesLocked, setAllAlliesLocked] = createSignal(false);
     const [hasCurrentSummoner, setHasCurrentSummoner] = createSignal(false);
     const [currentSummoner, setCurrentSummoner] =
         createStore<LolSummonerSummoner>({
@@ -461,6 +462,33 @@ export const createLolClientContext = () => {
             }
 
             setLocalPlayerLocked(nextLocalPlayerLocked);
+            const allyPickActions = flatActions.filter(
+                (a) => a.type === "pick" && a.isAllyAction,
+            );
+            const hasAllAllyPickActionsCompleted =
+                !hasAnyPickActions ||
+                (allyPickActions.length > 0 &&
+                    allyPickActions.every((a) => a.completed));
+            const nextAllAlliesLocked =
+                session.myTeam.length > 0 &&
+                hasAllAllyPickActionsCompleted &&
+                session.myTeam.every((playerSel) => {
+                    const completedAction = flatActions.find(
+                        (a) =>
+                            a.type === "pick" &&
+                            a.actorCellId === playerSel.cellId &&
+                            a.completed,
+                    );
+                    const champId = hasAnyPickActions
+                        ? completedAction
+                            ? playerSel.championId > 0
+                                ? playerSel.championId
+                                : completedAction.championId
+                            : 0
+                        : playerSel.championId;
+                    return champId > 0;
+                });
+            setAllAlliesLocked(nextAllAlliesLocked);
             setAutoSelfChampionKey(nextAutoSelfChampionKey);
             setChampSelectSession(session);
         });
@@ -527,6 +555,7 @@ export const createLolClientContext = () => {
                     }
 
                     setLocalPlayerLocked(false);
+                    setAllAlliesLocked(false);
                     setClientState(ClientState.MainMenu);
 
                     const isDodgeOrLobbyPhase =
@@ -769,6 +798,7 @@ export const createLolClientContext = () => {
         pollGeneration++;
         clearIntegrationTimeout();
         setLocalPlayerLocked(false);
+        setAllAlliesLocked(false);
         setClientState(ClientState.Disabled);
     };
 
@@ -781,6 +811,7 @@ export const createLolClientContext = () => {
         clientState,
         champSelectSession,
         localPlayerLocked,
+        allAlliesLocked,
         startLolClientIntegration,
         stopLolClientIntegration,
         clientError,

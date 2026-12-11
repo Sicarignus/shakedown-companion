@@ -4,6 +4,7 @@ import type {
     CalculatedSpellCooldown,
     EnemyCooldownStatus,
     EnemyHasteBreakdown,
+    StaticAbilityDetail,
 } from "@draftgap/core/src/cooldowns/types";
 import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
@@ -12,6 +13,7 @@ import { useUser } from "../../../contexts/UserContext";
 import { tooltip } from "../../../directives/tooltip";
 import { championName } from "../../../utils/i18n";
 import { cn } from "../../../utils/style";
+import { AbilityRichTooltipContent } from "../../common/RichGameTooltips";
 import { RoleIcon } from "../../icons/roles/RoleIcon";
 // eslint-disable-next-line
 tooltip;
@@ -81,53 +83,56 @@ function SpellHasteTooltip(props: {
     spell: CalculatedSpellCooldown;
     haste: EnemyHasteBreakdown;
     displayRank: number;
+    ddragonVersion: string;
+    abilityDetail?: StaticAbilityDetail;
 }) {
     const details = createMemo(() =>
         buildApplicableHasteDetails(props.spell, props.haste),
     );
-    const baseCdText = () => formatCooldownSeconds(props.spell.baseCooldown);
+    const rankLabel = () =>
+        props.spell.isUnlearned
+            ? "Pre-6 (Rank 1)"
+            : `Rank ${props.displayRank}/${props.spell.maxrank}`;
 
     return (
-        <div class="flex flex-col gap-1 text-xs font-body max-w-[260px]">
-            <div class="flex items-center justify-between gap-3 border-b border-white/10 pb-1">
-                <span class="font-semibold text-neutral-100 truncate">
-                    {props.spell.name} ({props.spell.slot})
-                </span>
-                <span class="text-[11px] text-neutral-400 shrink-0">
-                    {props.spell.isUnlearned
-                        ? "Pre-6 (Rank 1)"
-                        : `Rank ${props.displayRank}/${props.spell.maxrank}`}
-                </span>
-            </div>
-            <div class="text-neutral-200 tabular-nums">
-                Base <span class="font-semibold">{baseCdText()}</span> &middot;{" "}
-                <span class="font-semibold text-sky-300">
-                    {formatHasteValue(details().totalAh)} AH
-                </span>
-                <Show
-                    when={details().parts.length > 0}
-                    fallback={
-                        <span class="text-neutral-400"> &mdash; No haste</span>
-                    }
-                >
-                    <span class="text-neutral-300">
-                        {" "}
-                        &mdash; {details().parts.join(", ")}
-                    </span>
-                </Show>
-            </div>
-        </div>
+        <AbilityRichTooltipContent
+            slot={props.spell.slot}
+            name={props.abilityDetail?.name ?? props.spell.name}
+            icon={props.abilityDetail?.icon ?? props.spell.icon}
+            ddragonVersion={props.ddragonVersion}
+            cooldownBurn={props.abilityDetail?.cooldownBurn}
+            costBurn={props.abilityDetail?.costBurn}
+            rangeBurn={props.abilityDetail?.rangeBurn}
+            description={props.abilityDetail?.description}
+            liveStatus={{
+                rankLabel: rankLabel(),
+                baseCdText: formatCooldownSeconds(props.spell.baseCooldown),
+                effectiveCdText: formatCooldownSeconds(
+                    props.spell.effectiveCooldown,
+                ),
+                totalAhText: formatHasteValue(details().totalAh),
+                parts: details().parts,
+                isUnlearned: props.spell.isUnlearned,
+            }}
+        />
     );
 }
 
 function CompactSpellCell(props: {
     enemyKey: string;
+    championId: string;
     spell: CalculatedSpellCooldown;
     haste: EnemyHasteBreakdown;
     ddragonVersion: string;
 }) {
+    const { staticGameData } = useDataset();
     const { isSpellManuallyOverridden, setSpellRankOverride } = useLiveGame();
 
+    const abilityDetail = () =>
+        staticGameData()
+            ?.abilityMeta?.[props.championId]?.spells?.find(
+                (s) => s.slot === props.spell.slot,
+            );
     const isOverridden = () =>
         isSpellManuallyOverridden(props.enemyKey, props.spell.slot);
     const minRank = () => (props.spell.slot === "R" ? 0 : 1);
@@ -148,12 +153,15 @@ function CompactSpellCell(props: {
             )}
             // @ts-ignore
             use:tooltip={{
+                variant: "rich",
                 placement: "top",
                 content: () => (
                     <SpellHasteTooltip
                         spell={props.spell}
                         haste={props.haste}
                         displayRank={displayRank()}
+                        ddragonVersion={props.ddragonVersion}
+                        abilityDetail={abilityDetail()}
                     />
                 ),
             }}
@@ -252,7 +260,7 @@ function SlimUltimateEnemyRow(props: {
     enemy: EnemyCooldownStatus;
     ddragonVersion: string;
 }) {
-    const { dataset } = useDataset();
+    const { dataset, staticGameData } = useDataset();
     const { config } = useUser();
     const { isSpellManuallyOverridden, setSpellRankOverride } = useLiveGame();
 
@@ -266,6 +274,11 @@ function SlimUltimateEnemyRow(props: {
     const roleLabel = () =>
         props.enemy.role !== null ? SHORT_ROLE_LABELS[props.enemy.role] : "ENM";
     const ultSpell = () => props.enemy.spells.find((s) => s.slot === "R");
+    const ultAbilityDetail = () =>
+        staticGameData()
+            ?.abilityMeta?.[props.enemy.championId]?.spells?.find(
+                (s) => s.slot === "R",
+            );
 
     return (
         <div class="bg-[#16171b] border border-white/10 border-l-2 border-l-red-500/80 rounded-md px-2.5 py-1 flex items-center justify-between gap-2.5 min-w-0">
@@ -315,12 +328,15 @@ function SlimUltimateEnemyRow(props: {
                             )}
                             // @ts-ignore
                             use:tooltip={{
+                                variant: "rich",
                                 placement: "top",
                                 content: () => (
                                     <SpellHasteTooltip
                                         spell={spell()}
                                         haste={props.enemy.haste}
                                         displayRank={displayRank()}
+                                        ddragonVersion={props.ddragonVersion}
+                                        abilityDetail={ultAbilityDetail()}
                                     />
                                 ),
                             }}
@@ -463,6 +479,7 @@ function CompactEnemyRow(props: {
                     {(spell) => (
                         <CompactSpellCell
                             enemyKey={enemyKey()}
+                            championId={props.enemy.championId}
                             spell={spell}
                             haste={props.enemy.haste}
                             ddragonVersion={props.ddragonVersion}

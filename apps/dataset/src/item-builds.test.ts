@@ -30,6 +30,7 @@ const mockDdragonItems: Record<string, RiotItem> = {
     "3124": { name: "Guinsoo's Rageblade", gold: { total: 3000 }, tags: ["AttackSpeed"] },
     "3302": { name: "Terminus", gold: { total: 3000 }, tags: ["AttackSpeed"] },
     "3115": { name: "Nashor's Tooth", gold: { total: 3000 }, tags: ["AttackSpeed"] },
+    "3031": { name: "Infinity Edge", gold: { total: 3600 } },
     "3046": { name: "Phantom Dancer", gold: { total: 2650 }, tags: ["AttackSpeed"] },
     "3157": { name: "Zhonya's Hourglass", gold: { total: 3250 } },
     "3026": { name: "Guardian Angel", gold: { total: 3200 } },
@@ -1086,6 +1087,55 @@ describe("item-builds extraction", () => {
         ]);
         expect(
             singleRushSnap.coreBuilds.some((b) => b.itemIds[0] === "3087"),
+        ).toBe(false);
+    });
+
+    it("allows >= 300-game builds on mega-popular champions (Kai'Sa ~0.99%) to win HIGHEST_WR while keeping 40-150g flukes excluded", () => {
+        const kaisaLikeQwik = {
+            header: { n: 80000 },
+            startSet: [["1055_2003", 51.0, 90.0, 72000]],
+            boots: [[3006, 51.2, 85.0, 68000]],
+            builtBootSet3: [],
+            item1: [],
+            item2: [],
+            item3: [],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        // Total empirical 3-item games = 55,800:
+        // - 0.99% / 555g @ 58.9% WR MUST qualify via games >= 300 and beat 2.5% / 1400g @ 56.3% WR
+        // - 0.07% / 40g @ 70.0% WR and 0.21% / 120g @ 65.0% WR MUST remain excluded
+        const empirical: LolalyticsBuildItemSetResponse = {
+            itemSets: {
+                itemSet3: [
+                    ["6672_3006_3124_3302", 53685, 28185], // ~96.2% PR, 52.5% WR -> MOST_POPULAR
+                    ["3031_3006_3046_3302", 1400, 788],   // ~2.51% PR, 56.29% WR
+                    ["3087_3006_3031_3046", 555, 327],    // ~0.995% PR (< 1%!), 58.92% WR, 555g >= 300 -> MUST WIN!
+                    ["3142_3006_3814_3036", 120, 78],     // ~0.215% PR, 65.0% WR, 120g < 300 -> EXCLUDED!
+                    ["6694_3006_3036_3814", 40, 28],      // ~0.07% PR, 70.0% WR, 40g < 300 -> EXCLUDED!
+                ],
+                itemSet4: [],
+                itemSet5: [],
+            },
+        };
+
+        const snap = extractRoleBuildSnapshot(
+            kaisaLikeQwik,
+            mockDdragonItems,
+            mockRunes,
+            mockSums,
+            empirical,
+        )!;
+        const highestWr = snap.coreBuilds.find((b) => b.label === "HIGHEST_WR");
+        expect(highestWr).toBeDefined();
+        expect(highestWr!.itemIds).toEqual(["3087", "3031", "3046"]);
+        expect(highestWr!.games).toBe(555);
+        expect(
+            snap.coreBuilds.some((b) => b.itemIds.join("_") === "3142_3814_3036"),
+        ).toBe(false);
+        expect(
+            snap.coreBuilds.some((b) => b.itemIds.join("_") === "6694_3036_3814"),
         ).toBe(false);
     });
 });

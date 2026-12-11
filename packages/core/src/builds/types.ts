@@ -85,6 +85,14 @@ export type StaticStatShard = {
     id: number;
     name: string;
     icon: string;
+    description?: string;
+};
+
+export type StaticRuneMeta = {
+    name: string;
+    icon: string;
+    treeName?: string;
+    description: string;
 };
 
 export type StaticSummonerSpell = {
@@ -104,8 +112,11 @@ export type StaticItemMeta = {
     name: string;
     icon: string;
     goldTotal: number;
+    goldBase?: number;
     from?: string[];
     baseItemId?: string;
+    plaintext?: string;
+    description?: string;
 };
 
 export type EvaluatedRecipeComponent = {

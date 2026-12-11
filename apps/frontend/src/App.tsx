@@ -68,6 +68,7 @@ const App: Component = () => {
         clientState,
         champSelectSession,
         localPlayerLocked,
+        allAlliesLocked,
         startLolClientIntegration,
         stopLolClientIntegration,
     } = useLolClient();
@@ -98,17 +99,20 @@ const App: Component = () => {
     let prevAutoBuildsGameId = 0;
     let autoBuildsLobbySeq = 0;
     let autoSwitchedBuildsSeq: number | undefined;
+    let autoSwitchedAllAlliesBuildsSeq: number | undefined;
 
     createEffect(() => {
         const csState = clientState();
         const gameId = champSelectSession.gameId;
         const currentPhase = phase();
         const ownLocked = localPlayerLocked();
+        const everyAllyLocked = allAlliesLocked();
 
         if (csState !== ClientState.InChampSelect) {
             prevAutoBuildsClientState = csState;
             prevAutoBuildsGameId = 0;
             autoSwitchedBuildsSeq = undefined;
+            autoSwitchedAllAlliesBuildsSeq = undefined;
             return;
         }
 
@@ -120,6 +124,7 @@ const App: Component = () => {
         ) {
             autoBuildsLobbySeq += 1;
             autoSwitchedBuildsSeq = undefined;
+            autoSwitchedAllAlliesBuildsSeq = undefined;
         }
 
         prevAutoBuildsClientState = csState;
@@ -133,6 +138,19 @@ const App: Component = () => {
             autoSwitchedBuildsSeq !== autoBuildsLobbySeq
         ) {
             autoSwitchedBuildsSeq = autoBuildsLobbySeq;
+            if (everyAllyLocked) {
+                autoSwitchedAllAlliesBuildsSeq = autoBuildsLobbySeq;
+            }
+            setCurrentDraftView({ type: "builds" });
+            return;
+        }
+
+        if (
+            currentPhase === "not_in_game" &&
+            everyAllyLocked &&
+            autoSwitchedAllAlliesBuildsSeq !== autoBuildsLobbySeq
+        ) {
+            autoSwitchedAllAlliesBuildsSeq = autoBuildsLobbySeq;
             setCurrentDraftView({ type: "builds" });
         }
     });

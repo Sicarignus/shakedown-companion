@@ -200,7 +200,7 @@ function createDatasetQuery(name: DatasetName) {
 
 function createStaticGameDataQuery() {
     return createQuery(() => ({
-        queryKey: ["dataset", DATASET_VERSION, "static-game-data", "v3"],
+        queryKey: ["dataset", DATASET_VERSION, "static-game-data", "v4"],
         queryFn: () =>
             fetchAuxJsonWithFallback(
                 "static-game-data.json",
@@ -215,7 +215,7 @@ function createStaticGameDataQuery() {
 
 function createItemBuildsQuery() {
     return createQuery(() => ({
-        queryKey: ["dataset", DATASET_VERSION, "item-builds", "v3"],
+        queryKey: ["dataset", DATASET_VERSION, "item-builds", "v4"],
         queryFn: () =>
             fetchAuxJsonWithFallback(
                 "item-builds.json",

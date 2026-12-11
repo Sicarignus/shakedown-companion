@@ -902,7 +902,7 @@ function extractCoreBuilds(
             (c) =>
                 c.pathKey !== mostPopular.pathKey &&
                 c.games >= minHighestWrGames &&
-                c.rawWeight >= 0.01 &&
+                (c.rawWeight >= 0.01 || c.games >= 300) &&
                 round4(c.winrate) > mostPopularWr,
         )
         .sort((a, b) => {
