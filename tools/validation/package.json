@@ -1,0 +1,15 @@
+{
+    "name": "@shakedown/validation",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "snapshot": "bun run src/cli.ts snapshot",
+        "collect": "bun run src/cli.ts collect",
+        "audit": "bun run src/cli.ts audit",
+        "evaluate": "bun run src/cli.ts evaluate",
+        "calibrate": "bun run src/cli.ts calibrate",
+        "test": "bun test",
+        "typecheck": "bun ../../packages/core/node_modules/typescript/bin/tsc --noEmit"
+    }
+}
