@@ -83,7 +83,7 @@ export const STRATIFIED_SEED_BUCKETS: readonly SeedBucketSpec[] = [
 
 export const RANKED_SOLO_QUEUE_ID = 420;
 export const RANKED_SOLO_QUEUE_NAME = "RANKED_SOLO_5x5";
-export const MIN_MATCH_DURATION_SECONDS = 300;
+export const MIN_MATCH_DURATION_SECONDS = 600;
 export const DEFAULT_TARGET_MATCHES = 50_000;
 export const DEFAULT_MAX_PER_SEED = 4;
 export const DEFAULT_MAX_PER_HOP_SEED = 2;

@@ -172,7 +172,7 @@ describe("Patch parsing & Match-V5 filters + leakage guards", () => {
             expect(aborted.rejectReason).toBe("aborted_game");
         }
 
-        const base = createValidMatchDto({ gameDuration: 340 });
+        const base = createValidMatchDto({ gameDuration: 640 });
         base.info!.participants![3]!.gameEndedInEarlySurrender = true;
         const remake = filterAndExtractMatch(base, ctx);
         expect(remake.accepted).toBe(false);
