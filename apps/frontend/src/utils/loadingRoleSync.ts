@@ -1,7 +1,7 @@
 import type {
     LiveGameSnapshot,
     LivePlayerData,
-} from "@draftgap/core/src/cooldowns/types";
+} from "@draftgap/core/src/builds/types";
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
 import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
 import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";

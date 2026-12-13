@@ -10,10 +10,10 @@ import {
 } from "solid-js";
 import type {
     RunePageEntry,
+    StaticGameData,
     StaticStatShard,
     SummonerPairEntry,
 } from "@draftgap/core/src/builds/types";
-import type { StaticGameData } from "@draftgap/core/src/cooldowns/types";
 import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
 import { RuneRichTooltipContent } from "../../common/RichGameTooltips";

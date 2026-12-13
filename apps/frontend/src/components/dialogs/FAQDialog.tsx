@@ -67,7 +67,7 @@ export function FAQDialog() {
             ),
         },
         {
-            question: "How are Builds, Runes, Lv 1–6 Skills & Support Upgrades selected?",
+            question: "How are Builds, Runes, Lv 1–11 Skills & Anomalies selected?",
             answer: () => (
                 <p>
                     All build paths come empirically from Lolalytics{" "}
@@ -75,30 +75,42 @@ export function FAQDialog() {
                     (preserving exact purchase order, excluding Mejai&apos;s and
                     mutual shop conflicts): <strong>POPULAR</strong> is #1
                     pickrate, <strong>HIGHEST WR</strong> uses a Bayesian-weighted
-                    score (requires &ge;1% pickrate and strictly higher raw WR
-                    than Popular), and rows <strong>#3&ndash;#5</strong> sort by
-                    games descending. You also get interactive rune pages,
-                    summoner pairs, starter sets, boots, Support Quest upgrades,
-                    a Lv 1&ndash;6 opening skill order, and up to 12 situational
-                    4th/5th items. In-game Situational slots automatically hide
-                    items you already own or cannot co-purchase.
+                    score (requires &ge;1% pickrate or &ge;300 games, with
+                    strictly higher raw WR than Popular), and rows{" "}
+                    <strong>#3&ndash;#5</strong> sort by games descending. You
+                    also get interactive rune pages, summoner pairs, starter
+                    sets, boots, Support Quest upgrades, a{" "}
+                    <strong>Lv 1&ndash;11</strong> skill progression strip
+                    with automatic <strong>Skill Anomaly</strong> highlights
+                    (such as <code>3&times; Q &rarr; W MAX</code> split pauses
+                    and <code>2&times; @ LV3</code> spikes with marked pivot
+                    levels), qualified{" "}
+                    <strong>Alternative Skill-Max Orders</strong> (&ge;5%
+                    pickrate and &ge;100 games, highlighting &ge;+1.0% WR
+                    options), and up to 12 situational 4th/5th items. In-game
+                    Situational slots automatically hide items you already own
+                    or cannot co-purchase.
                 </p>
             ),
         },
         {
-            question: "How do Auto Phase Switching & the Ingame tab work?",
+            question: "How does Auto Phase Switching work during matches?",
             answer: () => (
                 <>
                     <p>
-                        When linked to the League Client, Shakedown follows your
-                        match automatically:
+                        Shakedown streamlines live play into{" "}
+                        <strong>Draft</strong>, <strong>Draft Analysis</strong>,{" "}
+                        <strong>Builds</strong>, and{" "}
+                        <strong>Draft History</strong> (with no external OP.GG
+                        links or Riot API key needed):
                     </p>
                     <ul class="list-disc pl-5 mt-1.5 space-y-1 text-neutral-300">
                         <li>
-                            <strong>Champ Select:</strong> Switches to{" "}
-                            <strong>Builds</strong> once when your own champion
-                            locks in (defaulting to your champ, or preserving any
-                            teammate/champ lookup you pick).
+                            <strong>Champ Select:</strong> Automatically switches
+                            to <strong>Builds</strong> once when your champion
+                            locks in (and again once all allies lock), defaulting
+                            to your champion while preserving manual teammate or
+                            lookup selections.
                         </li>
                         <li>
                             <strong>Loading Screen:</strong> Opens{" "}
@@ -107,36 +119,15 @@ export function FAQDialog() {
                         </li>
                         <li>
                             <strong>Live Game (Late-Join Ready):</strong>{" "}
-                            Transitions to the full-width{" "}
-                            <strong>Ingame</strong> dashboard (even if opened
-                            mid-game) featuring live{" "}
-                            <strong>Enemy Cooldowns</strong>,{" "}
-                            <strong>Match Brief</strong> counter callouts &amp;
-                            damage split, and your team&apos;s{" "}
-                            <strong>Builds</strong>. Use the{" "}
-                            <strong>Full / R-Only</strong> toggle in Enemy
-                            Cooldowns to collapse rows to enemy ultimates only.
+                            Transitions directly to <strong>Builds</strong> with
+                            the collapsible <strong>Match Brief</strong>{" "}
+                            (tactical comp callouts, enemy damage split &amp;
+                            Power Curve) and live inventory item/recipe tracking
+                            via the local Riot Live Client Data API (even if
+                            opened mid-game).
                         </li>
                     </ul>
                 </>
-            ),
-        },
-        {
-            question: "Do I need a Riot API key for live Enemy Cooldowns?",
-            answer: () => (
-                <p>
-                    No &mdash; Enemy Cooldowns work out of the box using live
-                    items, Hextech Drakes (+5 Ability Haste each), and
-                    role-aware Q/W/E/R rank inference (with manual{" "}
-                    <code>-</code>/<code>+</code> rank adjustments). Optionally,
-                    adding a Riot API key under{" "}
-                    <strong>Settings &rarr; Live Runes (Riot API)</strong> lets
-                    Shakedown pull enemy haste runes (Transcendence, Ability Haste
-                    Shard, Legend: Haste, Ultimate Hunter) at match start and
-                    switches the status pill from{" "}
-                    <strong>Items + Drakes</strong> to{" "}
-                    <strong>Runes: Active</strong>.
-                </p>
             ),
         },
         {

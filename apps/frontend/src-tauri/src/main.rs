@@ -4,7 +4,6 @@
 )]
 
 mod live_client;
-mod riot_api;
 
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -605,7 +604,6 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
-        .manage(riot_api::RiotApiState::new())
         .manage(live_client::LiveGameState::new())
         .setup(|app| {
             live_client::spawn_live_game_poller(app.handle().clone());
@@ -622,11 +620,7 @@ fn main() {
             copy_png_to_clipboard,
             save_png_file,
             open_external_url,
-            live_client::get_live_game_snapshot,
-            riot_api::set_riot_api_key,
-            riot_api::get_riot_api_key_status,
-            riot_api::set_riot_platform,
-            riot_api::test_riot_api_key
+            live_client::get_live_game_snapshot
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

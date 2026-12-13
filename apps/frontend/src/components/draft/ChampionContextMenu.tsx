@@ -1,6 +1,5 @@
 import { Show } from "solid-js";
 import {
-    arrowTopRightOnSquare,
     noSymbol,
     presentationChartLine,
     star,
@@ -12,8 +11,6 @@ import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useUser } from "../../contexts/UserContext";
 import { championName } from "../../utils/i18n";
-import { opGgChampionBuildUrl, openExternalUrl } from "../../utils/sites";
-import { useMedia } from "../../hooks/useMedia";
 import { ContextMenuContent } from "../common/ContextMenu";
 import {
     DropdownMenuGroup,
@@ -32,7 +29,6 @@ type Props = {
 export function ChampionContextMenuContent(props: Props) {
     const { dataset } = useDataset();
     const { config, isFavourite, setFavourite } = useUser();
-    const { isDesktop } = useMedia();
     const {
         pickChampion,
         addBan,
@@ -112,20 +108,6 @@ export function ChampionContextMenuContent(props: Props) {
                         <span>
                             {favourite() ? "Unfavourite" : "Favourite"}
                         </span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                        onSelect={() =>
-                            openExternalUrl(
-                                opGgChampionBuildUrl(
-                                    champion()!.id,
-                                    props.role,
-                                ),
-                                isDesktop,
-                            )
-                        }
-                    >
-                        <DropdownMenuIcon path={arrowTopRightOnSquare} />
-                        <span>OP.GG</span>
                     </DropdownMenuItem>
                     <Show when={props.onAnalysis}>
                         <DropdownMenuItem onSelect={() => props.onAnalysis!()}>

@@ -3,7 +3,7 @@ import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import { evaluateItemRecipe } from "@draftgap/core/src/builds/itemBuilds";
 import type { StaticItemMeta } from "@draftgap/core/src/builds/types";
-import type { AbilitySlot } from "@draftgap/core/src/cooldowns/types";
+import type { AbilitySlot } from "@draftgap/core/src/builds/types";
 import {
     renderDDragonMarkup,
     splitItemStatsAndBody,
@@ -258,14 +258,6 @@ export function AbilityRichTooltipContent(props: {
     rangeBurn?: string;
     description?: string;
     subtitle?: string;
-    liveStatus?: {
-        rankLabel: string;
-        baseCdText: string;
-        effectiveCdText: string;
-        totalAhText: string;
-        parts: readonly string[];
-        isUnlearned?: boolean;
-    };
 }) {
     const iconUrl = () => {
         if (!props.ddragonVersion || !props.icon) return "";
@@ -311,12 +303,6 @@ export function AbilityRichTooltipContent(props: {
                         </Show>
                     </div>
                 </div>
-
-                <Show when={props.liveStatus?.rankLabel}>
-                    <span class="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-300 shrink-0 leading-none">
-                        {props.liveStatus!.rankLabel}
-                    </span>
-                </Show>
             </div>
 
             {/* Meta bar: Cooldown, Cost, Range */}
@@ -347,38 +333,6 @@ export function AbilityRichTooltipContent(props: {
                         </span>
                     </Show>
                 </div>
-            </Show>
-
-            {/* Live Enemy Cooldown + Haste Breakdown */}
-            <Show when={props.liveStatus}>
-                {(live) => (
-                    <div class="text-[11px] tabular-nums rounded bg-sky-500/10 border border-sky-400/25 px-2 py-1 text-neutral-200">
-                        <div>
-                            Base <span class="font-semibold">{live().baseCdText}</span>{" "}
-                            &rarr;{" "}
-                            <span class="font-bold text-neutral-50">
-                                {live().effectiveCdText}
-                            </span>
-                            <span class="text-neutral-400"> (</span>
-                            <span class="font-semibold text-sky-300">
-                                {live().totalAhText} AH
-                            </span>
-                            <span class="text-neutral-400">)</span>
-                        </div>
-                        <Show
-                            when={live().parts.length > 0}
-                            fallback={
-                                <div class="text-[10px] text-neutral-400 mt-0.5">
-                                    No active haste sources
-                                </div>
-                            }
-                        >
-                            <div class="text-[10px] text-neutral-300 mt-0.5">
-                                {live().parts.join(", ")}
-                            </div>
-                        </Show>
-                    </div>
-                )}
             </Show>
 
             {/* Clean Description */}
