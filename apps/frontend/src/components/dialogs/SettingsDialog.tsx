@@ -1,4 +1,4 @@
-import { JSXElement, Show, createSignal, onMount } from "solid-js";
+import { JSXElement, Show } from "solid-js";
 import { ButtonGroup } from "../common/ButtonGroup";
 import { InfoTooltip } from "../common/InfoTooltip";
 import { Switch } from "../common/Switch";
@@ -6,52 +6,6 @@ import { useUser } from "../../contexts/UserContext";
 import { useMedia } from "../../hooks/useMedia";
 import { DraftTablePlacement } from "@draftgap/core/src/models/user/Config";
 import { DialogContent, DialogHeader, DialogTitle } from "../common/Dialog";
-import {
-    RiotApiKeyStatus,
-    TestRiotApiKeyResult,
-    getRiotApiKeyStatus,
-    setRiotApiKey,
-    testRiotApiKey,
-} from "../../api/live-api";
-import { cn } from "../../utils/style";
-
-const DEFAULT_RIOT_STATUS: RiotApiKeyStatus = {
-    hasKey: false,
-    status: "not_set",
-    platform: "euw1",
-    isCustomPlatform: false,
-};
-
-function getRiotStatusPill(status: RiotApiKeyStatus) {
-    if (status.status === "invalid_key") {
-        return {
-            label: "Invalid Key",
-            classes: "bg-red-500/15 border-red-400/40 text-red-300",
-        };
-    }
-    if (status.status === "rate_limited") {
-        return {
-            label: "Rate Limited",
-            classes: "bg-amber-500/15 border-amber-400/40 text-amber-300",
-        };
-    }
-    if (status.status === "error") {
-        return {
-            label: "Error",
-            classes: "bg-red-500/15 border-red-400/40 text-red-300",
-        };
-    }
-    if (status.hasKey && status.status === "ok") {
-        return {
-            label: "Active",
-            classes: "bg-emerald-500/15 border-emerald-400/40 text-emerald-300",
-        };
-    }
-    return {
-        label: "Not set",
-        classes: "bg-neutral-800 border-white/10 text-neutral-400",
-    };
-}
 
 function SettingLabel(props: { label: string; tooltip: JSXElement }) {
     return (
@@ -65,80 +19,6 @@ function SettingLabel(props: { label: string; tooltip: JSXElement }) {
 export default function SettingsDialog() {
     const { isDesktop } = useMedia();
     const { config, setConfig } = useUser();
-    const [riotKeyInput, setRiotKeyInput] = createSignal("");
-    const [riotStatus, setRiotStatus] =
-        createSignal<RiotApiKeyStatus>(DEFAULT_RIOT_STATUS);
-    const [riotBusy, setRiotBusy] = createSignal(false);
-    const [riotTestResult, setRiotTestResult] =
-        createSignal<TestRiotApiKeyResult | null>(null);
-
-    onMount(() => {
-        if (!isDesktop) return;
-        void getRiotApiKeyStatus()
-            .then((status) => setRiotStatus(status))
-            .catch(() => undefined);
-    });
-
-    const handleSaveRiotKey = async () => {
-        const trimmed = riotKeyInput().trim();
-        if (!trimmed || riotBusy()) return;
-        setRiotBusy(true);
-        setRiotTestResult(null);
-        try {
-            const next = await setRiotApiKey(trimmed);
-            setRiotStatus(next);
-            setRiotKeyInput("");
-        } catch {
-            // Leave status unchanged if Tauri command fails
-        } finally {
-            setRiotBusy(false);
-        }
-    };
-
-    const handleTestRiotKey = async () => {
-        if (riotBusy() || !riotStatus().hasKey) return;
-        setRiotBusy(true);
-        try {
-            const res = await testRiotApiKey();
-            setRiotTestResult(res);
-            const refreshed = await getRiotApiKeyStatus().catch(() => null);
-            if (refreshed) {
-                setRiotStatus(refreshed);
-            } else {
-                setRiotStatus((prev) => ({
-                    ...prev,
-                    status: res.status,
-                    platform: res.platform,
-                }));
-            }
-        } catch {
-            setRiotTestResult({
-                ok: false,
-                status: "error",
-                platform: riotStatus().platform,
-                message: "Connection or API error",
-            });
-        } finally {
-            setRiotBusy(false);
-        }
-    };
-
-    const handleClearRiotKey = async () => {
-        if (riotBusy()) return;
-        setRiotBusy(true);
-        setRiotTestResult(null);
-        try {
-            const next = await setRiotApiKey(null);
-            setRiotStatus(next);
-            setRiotKeyInput("");
-        } catch {
-            // Ignore transient failure
-        } finally {
-            setRiotBusy(false);
-        }
-    };
-
-    const riotStatusPill = () => getRiotStatusPill(riotStatus());
 
     const unownedPlacementOptions = [
         {
@@ -284,100 +164,6 @@ export default function SettingsDialog() {
                                 })
                             }
                         />
-                    </div>
-                </div>
-
-                <div>
-                    <div class="flex items-center justify-between gap-2">
-                        <h3 class="text-3xl uppercase">
-                            Live Runes (Riot API)
-                        </h3>
-                        <span
-                            class={cn(
-                                "px-2.5 py-0.5 rounded-full text-xs font-body border",
-                                riotStatusPill().classes,
-                            )}
-                        >
-                            {riotStatusPill().label}
-                        </span>
-                    </div>
-
-                    <p class="mt-1 text-xs font-body text-neutral-400">
-                        Optional. Fetches enemy minor runes &amp; stat shards in
-                        loading screen. Without a key, cooldowns still scale
-                        with items &amp; Hextech Drakes.
-                    </p>
-
-                    <div class="mt-3 flex items-center gap-2">
-                        <input
-                            type="password"
-                            autocomplete="off"
-                            spellcheck={false}
-                            placeholder="RGAPI-..."
-                            value={riotKeyInput()}
-                            onInput={(e) =>
-                                setRiotKeyInput(e.currentTarget.value)
-                            }
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                    void handleSaveRiotKey();
-                                }
-                            }}
-                            class="flex-1 min-w-0 rounded-md bg-neutral-900 border border-white/10 px-3 py-1.5 text-sm font-body text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-white/30"
-                        />
-                        <button
-                            type="button"
-                            disabled={
-                                riotBusy() || riotKeyInput().trim() === ""
-                            }
-                            onClick={() => void handleSaveRiotKey()}
-                            class="px-3 py-1.5 rounded-md bg-neutral-800 hover:bg-neutral-700 border border-white/10 text-xs uppercase font-semibold text-neutral-100 transition disabled:opacity-40 disabled:pointer-events-none"
-                        >
-                            Save
-                        </button>
-                        <button
-                            type="button"
-                            disabled={riotBusy() || !riotStatus().hasKey}
-                            onClick={() => void handleTestRiotKey()}
-                            class="px-3 py-1.5 rounded-md bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/35 text-xs uppercase font-semibold text-blue-200 transition disabled:opacity-40 disabled:pointer-events-none"
-                        >
-                            Test Key
-                        </button>
-                        <button
-                            type="button"
-                            disabled={riotBusy()}
-                            onClick={() => void handleClearRiotKey()}
-                            class="px-3 py-1.5 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-white/10 text-xs uppercase font-semibold text-neutral-300 transition disabled:opacity-40 disabled:pointer-events-none"
-                        >
-                            Clear
-                        </button>
-                    </div>
-
-                    <div class="mt-2 flex items-center justify-between gap-3 text-xs font-body">
-                        <span class="text-neutral-400">
-                            Region:{" "}
-                            <span class="text-neutral-200 font-semibold">
-                                {riotStatus().platform.toUpperCase()} (Auto)
-                            </span>
-                        </span>
-                        <Show when={riotTestResult()}>
-                            {(res) => (
-                                <span
-                                    class={cn(
-                                        "font-semibold",
-                                        res().ok
-                                            ? "text-emerald-300"
-                                            : "text-red-300",
-                                    )}
-                                >
-                                    {res().ok
-                                        ? `Valid (${res().platform.toUpperCase()})`
-                                        : res().status === "invalid_key"
-                                          ? "Invalid / Expired Key"
-                                          : res().message}
-                                </span>
-                            )}
-                        </Show>
                     </div>
                 </div>
             </Show>

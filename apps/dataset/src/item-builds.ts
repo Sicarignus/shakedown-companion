@@ -11,6 +11,7 @@ import type {
     RoleBuildSnapshot,
     RoleItemBuildData,
     RunePageEntry,
+    SkillMaxOrderEntry,
     StarterBuildEntry,
     SummonerPairEntry,
 } from "@draftgap/core/src/builds/types";
@@ -35,6 +36,7 @@ const MAX_STARTERS = 3;
 const MAX_BOOTS = 3;
 const MAX_SUPPORT_UPGRADES = 3;
 const MAX_SITUATIONAL_ITEMS = 12;
+const MAX_SKILL_MAX_ORDERS = 3;
 const BAYESIAN_PRIOR_GAMES = 60;
 const BAYESIAN_PRIOR_WR = 0.5;
 const MEJAIS_ITEM_ID = "3041";
@@ -362,11 +364,14 @@ export function extractSupportUpgrades(
     return selected;
 }
 
-function parseSkill6Code(rawCode: string | number | undefined) {
+function parseSkillSequence(
+    rawCode: string | number | undefined,
+    length: number,
+) {
     const str = String(rawCode ?? "").trim();
-    if (str.length < 6) return undefined;
+    if (str.length < length) return undefined;
     const slots: SkillSlot[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < length; i++) {
         const mapped = SKILL_DIGIT_TO_SLOT[str[i]!];
         if (!mapped) return undefined;
         slots.push(mapped);
@@ -374,26 +379,152 @@ function parseSkill6Code(rawCode: string | number | undefined) {
     return slots;
 }
 
-export function extractEarlySkillOrder(qwik: QwikLolalyticsData) {
-    if (Array.isArray(qwik.skill6) && qwik.skill6.length > 0) {
-        const sorted = [...qwik.skill6].sort((a, b) => {
-            const gamesDiff = Number(b[3] ?? 0) - Number(a[3] ?? 0);
-            if (gamesDiff !== 0) return gamesDiff;
-            return Number(b[2] ?? 0) - Number(a[2] ?? 0);
-        });
+function sortSkillRowsBySample(rows: Array<Array<number | string>>) {
+    return [...rows].sort((a, b) => {
+        const gamesDiff = Number(b[3] ?? 0) - Number(a[3] ?? 0);
+        if (gamesDiff !== 0) return gamesDiff;
+        return Number(b[2] ?? 0) - Number(a[2] ?? 0);
+    });
+}
 
-        for (const row of sorted) {
-            const parsed = parseSkill6Code(row[0]);
+export function extractEarlySkillOrder(qwik: QwikLolalyticsData) {
+    if (Array.isArray(qwik.skill15) && qwik.skill15.length > 0) {
+        for (const row of sortSkillRowsBySample(qwik.skill15)) {
+            const parsed = parseSkillSequence(row[0], 11);
             if (parsed) return parsed;
         }
     }
 
     const fallbackId = qwik.summary?.pick?.skillorder?.id;
     if (fallbackId !== undefined) {
-        return parseSkill6Code(fallbackId);
+        const parsed11 = parseSkillSequence(fallbackId, 11);
+        if (parsed11) return parsed11;
+    }
+
+    if (Array.isArray(qwik.skill10) && qwik.skill10.length > 0) {
+        for (const row of sortSkillRowsBySample(qwik.skill10)) {
+            const parsed = parseSkillSequence(row[0], 10);
+            if (parsed) return parsed;
+        }
+    }
+
+    if (Array.isArray(qwik.skill6) && qwik.skill6.length > 0) {
+        for (const row of sortSkillRowsBySample(qwik.skill6)) {
+            const parsed = parseSkillSequence(row[0], 6);
+            if (parsed) return parsed;
+        }
+    }
+
+    if (fallbackId !== undefined) {
+        return parseSkillSequence(fallbackId, 6);
     }
 
     return undefined;
+}
+
+function parseSkillMaxOrderTokens(rawOrder: unknown) {
+    const str = String(rawOrder ?? "").trim().toUpperCase();
+    if (!str) return undefined;
+    const order: SkillSlot[] = [];
+    for (const ch of str) {
+        if (
+            (ch === "Q" || ch === "W" || ch === "E" || ch === "R") &&
+            !order.includes(ch)
+        ) {
+            order.push(ch);
+        }
+    }
+    return order.length >= 2 ? order.slice(0, 3) : undefined;
+}
+
+export function extractSkillMaxOrders(
+    qwik: QwikLolalyticsData,
+): SkillMaxOrderEntry[] {
+    const byKey = new Map<
+        string,
+        { order: SkillSlot[]; games: number; wins: number; prPct: number }
+    >();
+
+    const addRow = (
+        rawOrder: unknown,
+        wrPctRaw: number,
+        prPctRaw: number,
+        gamesRaw: number,
+    ) => {
+        const order = parseSkillMaxOrderTokens(rawOrder);
+        if (!order) return;
+        const games = Math.max(0, Math.round(Number(gamesRaw ?? 0)));
+        if (!Number.isFinite(games) || games <= 0) return;
+        const wr = clamp01(Number(wrPctRaw ?? 0) / 100);
+        const prPct = Math.max(0, Number(prPctRaw ?? 0));
+        const key = order.join(">");
+        const existing = byKey.get(key);
+        if (existing) {
+            existing.games += games;
+            existing.wins += games * wr;
+            existing.prPct = Math.max(existing.prPct, prPct);
+        } else {
+            byKey.set(key, {
+                order,
+                games,
+                wins: games * wr,
+                prPct,
+            });
+        }
+    };
+
+    if (Array.isArray(qwik.skillOrder)) {
+        for (const row of qwik.skillOrder) {
+            addRow(
+                row[0],
+                Number(row[1] ?? 0),
+                Number(row[2] ?? 0),
+                Number(row[3] ?? 0),
+            );
+        }
+    }
+
+    if (byKey.size === 0) {
+        const summaryPick = qwik.summary?.pick?.skillpriority;
+        if (summaryPick) {
+            addRow(summaryPick.id, summaryPick.wr, 100, summaryPick.n);
+        }
+        const summaryWin = qwik.summary?.win?.skillpriority;
+        if (summaryWin) {
+            addRow(summaryWin.id, summaryWin.wr, 0, summaryWin.n);
+        }
+    }
+
+    if (byKey.size === 0) return [];
+
+    const totalGames = Array.from(byKey.values()).reduce(
+        (sum, entry) => sum + entry.games,
+        0,
+    );
+
+    const entries: SkillMaxOrderEntry[] = Array.from(byKey.values()).map(
+        (entry) => ({
+            order: entry.order,
+            games: entry.games,
+            pickrate: round4(
+                totalGames > 0
+                    ? clamp01(entry.games / totalGames)
+                    : clamp01(entry.prPct / 100),
+            ),
+            winrate: round4(
+                entry.games > 0 ? clamp01(entry.wins / entry.games) : 0,
+            ),
+        }),
+    );
+
+    entries.sort(
+        (a, b) =>
+            b.games - a.games ||
+            b.pickrate - a.pickrate ||
+            b.winrate - a.winrate,
+    );
+
+    return entries.slice(0, MAX_SKILL_MAX_ORDERS);
 }
 
 function weightedSlotWinrate(entries: readonly ItemStatEntry[]) {
@@ -1663,6 +1794,7 @@ export function extractRoleBuildSnapshot(
     const boots = extractBoots(qwik, ddragonItems, totalGames);
     const supportUpgrades = extractSupportUpgrades(qwik, ddragonItems, totalGames);
     const earlySkillOrder = extractEarlySkillOrder(qwik);
+    const skillMaxOrders = extractSkillMaxOrders(qwik);
     const coreBuilds = extractCoreBuilds(
         qwik,
         core1List,
@@ -1704,6 +1836,9 @@ export function extractRoleBuildSnapshot(
     }
     if (earlySkillOrder) {
         snapshot.earlySkillOrder = earlySkillOrder;
+    }
+    if (skillMaxOrders.length > 0) {
+        snapshot.skillMaxOrders = skillMaxOrders;
     }
 
     return snapshot;

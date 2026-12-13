@@ -5,15 +5,11 @@ import { MatchupResultTable } from "../views/analysis/MatchupResultTable";
 import { ChampionSummaryCards } from "../views/analysis/SummaryCards";
 import { tooltip } from "../../directives/tooltip";
 import { DuoResultTable } from "../views/analysis/DuoResultTable";
-import { buttonVariants } from "../common/Button";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { DialogContent, DialogTitle } from "../common/Dialog";
-import { cn } from "../../utils/style";
-import { opGgChampionBuildUrl, openExternalUrl } from "../../utils/sites";
 import { useUser } from "../../contexts/UserContext";
 import { championName } from "../../utils/i18n";
-import { useMedia } from "../../hooks/useMedia";
 // eslint-disable-next-line
 tooltip;
 
@@ -33,7 +29,6 @@ export function ChampionDraftAnalysisDialog(props: Props) {
         opponentTeamComp,
     } = useDraftAnalysis();
     const { config } = useUser();
-    const { isDesktop } = useMedia();
 
     const draftResult = () =>
         props.team === "ally" ? allyDraftResult() : opponentDraftResult();
@@ -64,23 +59,6 @@ export function ChampionDraftAnalysisDialog(props: Props) {
                         {props.team} {displayNameByRole[role()!]}
                     </span>
                 </div>
-                <button
-                    type="button"
-                    class={cn(
-                        buttonVariants({ variant: "secondary" }),
-                        "ml-auto mt-[64px]",
-                    )}
-                    onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        openExternalUrl(
-                            opGgChampionBuildUrl(champion().id, role()),
-                            isDesktop,
-                        );
-                    }}
-                >
-                    OP.GG
-                </button>
             </div>
             <ChampionSummaryCards
                 team={props.team}

@@ -1,14 +1,9 @@
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
-
-use crate::riot_api::{
-    self, fetch_spectator_runes_for_match, key_config_version, SpectatorPlayerRunes,
-};
 
 const LIVE_CLIENT_URL: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -62,7 +57,6 @@ pub struct LiveGameSnapshot {
     pub active_player_riot_id: Option<String>,
     pub players: Vec<LivePlayerData>,
     pub events: Vec<LiveGameEvent>,
-    pub spectator_runes: Option<Vec<SpectatorPlayerRunes>>,
 }
 
 impl LiveGameSnapshot {
@@ -74,7 +68,6 @@ impl LiveGameSnapshot {
             active_player_riot_id: None,
             players: Vec::new(),
             events: Vec::new(),
-            spectator_runes: None,
         }
     }
 }
@@ -175,13 +168,10 @@ struct RawGameData {
 
 struct LiveGameInner {
     snapshot: LiveGameSnapshot,
-    spectator_runes: Option<Vec<SpectatorPlayerRunes>>,
-    attempted_key_version: Option<u64>,
 }
 
 pub(crate) struct LiveGameState {
     client: Client,
-    match_generation: AtomicU64,
     inner: Mutex<LiveGameInner>,
 }
 
@@ -198,11 +188,8 @@ impl LiveGameState {
 
         Self {
             client,
-            match_generation: AtomicU64::new(0),
             inner: Mutex::new(LiveGameInner {
                 snapshot: LiveGameSnapshot::not_in_game(),
-                spectator_runes: None,
-                attempted_key_version: None,
             }),
         }
     }
@@ -229,26 +216,6 @@ fn resolve_riot_id_string(
         .map(str::to_owned)
 }
 
-fn split_riot_id_parts(
-    riot_id: &Option<String>,
-    game_name: &Option<String>,
-    tag_line: &Option<String>,
-) -> Option<(String, String)> {
-    if let (Some(name), Some(tag)) = (non_empty(game_name), non_empty(tag_line)) {
-        return Some((name.to_owned(), tag.to_owned()));
-    }
-    if let Some(full) = non_empty(riot_id) {
-        if let Some((name, tag)) = full.split_once('#') {
-            let clean_name = name.trim();
-            let clean_tag = tag.trim();
-            if !clean_name.is_empty() && !clean_tag.is_empty() {
-                return Some((clean_name.to_owned(), clean_tag.to_owned()));
-            }
-        }
-    }
-    None
-}
-
 fn normalize_team(raw: &str) -> String {
     match raw.trim().to_ascii_uppercase().as_str() {
         "ORDER" | "BLUE" => "ORDER".to_owned(),
@@ -267,7 +234,7 @@ fn strip_tag(riot_id_or_name: &str) -> &str {
 
 pub(crate) fn parse_all_game_data(
     raw_json: &str,
-) -> Result<(LiveGameSnapshot, Option<(String, String)>), serde_json::Error> {
+) -> Result<LiveGameSnapshot, serde_json::Error> {
     let raw: RawAllGameData = serde_json::from_str(raw_json)?;
 
     let active_player_riot_id = raw.active_player.as_ref().and_then(|ap| {
@@ -277,10 +244,6 @@ pub(crate) fn parse_all_game_data(
             &ap.riot_id_tag_line,
             &ap.summoner_name,
         )
-    });
-
-    let mut active_riot_id_parts = raw.active_player.as_ref().and_then(|ap| {
-        split_riot_id_parts(&ap.riot_id, &ap.riot_id_game_name, &ap.riot_id_tag_line)
     });
 
     let mut active_player_team: Option<String> = None;
@@ -328,13 +291,6 @@ pub(crate) fn parse_all_game_data(
         if is_active {
             if active_player_team.is_none() && (team == "ORDER" || team == "CHAOS") {
                 active_player_team = Some(team.clone());
-            }
-            if active_riot_id_parts.is_none() {
-                active_riot_id_parts = split_riot_id_parts(
-                    &player.riot_id,
-                    &player.riot_id_game_name,
-                    &player.riot_id_tag_line,
-                );
             }
         }
 
@@ -393,10 +349,9 @@ pub(crate) fn parse_all_game_data(
         active_player_riot_id,
         players,
         events,
-        spectator_runes: None,
     };
 
-    Ok((snapshot, active_riot_id_parts))
+    Ok(snapshot)
 }
 
 async fn sleep_nonblocking(duration: Duration) {
@@ -406,12 +361,7 @@ async fn sleep_nonblocking(duration: Duration) {
     .await;
 }
 
-fn is_generation_active(app: &AppHandle, expected_generation: u64) -> bool {
-    let live_state = app.state::<LiveGameState>();
-    live_state.match_generation.load(Ordering::SeqCst) == expected_generation
-}
-
-async fn poll_once_raw(client: &Client) -> Option<(LiveGameSnapshot, Option<(String, String)>)> {
+async fn poll_once_raw(client: &Client) -> Option<LiveGameSnapshot> {
     let response = client.get(LIVE_CLIENT_URL).send().await.ok()?;
     if !response.status().is_success() {
         return None;
@@ -422,8 +372,6 @@ async fn poll_once_raw(client: &Client) -> Option<(LiveGameSnapshot, Option<(Str
 
 pub(crate) fn spawn_live_game_poller(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        riot_api::init_riot_api_state(&app).await;
-
         loop {
             let live_state = app.state::<LiveGameState>();
             let poll_result = poll_once_raw(&live_state.client).await;
@@ -434,9 +382,6 @@ pub(crate) fn spawn_live_game_poller(app: AppHandle) {
                         let mut inner = live_state.inner.lock().await;
                         let was_active = inner.snapshot.phase != LiveGamePhase::NotInGame;
                         if was_active {
-                            live_state.match_generation.fetch_add(1, Ordering::SeqCst);
-                            inner.spectator_runes = None;
-                            inner.attempted_key_version = None;
                             inner.snapshot = LiveGameSnapshot::not_in_game();
                         }
                         was_active
@@ -449,59 +394,13 @@ pub(crate) fn spawn_live_game_poller(app: AppHandle) {
 
                     sleep_nonblocking(IDLE_POLL_INTERVAL).await;
                 }
-                Some((mut parsed_snapshot, riot_id_parts)) => {
-                    let (has_key, key_version) = key_config_version(&app).await;
-                    let current_generation = live_state.match_generation.load(Ordering::SeqCst);
-
-                    let should_spawn_rune_fetch = {
+                Some(parsed_snapshot) => {
+                    {
                         let mut inner = live_state.inner.lock().await;
-                        parsed_snapshot.spectator_runes = inner.spectator_runes.clone();
                         inner.snapshot = parsed_snapshot.clone();
-
-                        let can_trigger = has_key
-                            && inner.spectator_runes.is_none()
-                            && inner.attempted_key_version != Some(key_version)
-                            && riot_id_parts.is_some();
-
-                        if can_trigger {
-                            inner.attempted_key_version = Some(key_version);
-                        }
-                        can_trigger
-                    };
+                    }
 
                     let _ = app.emit(LIVE_GAME_UPDATE_EVENT, &parsed_snapshot);
-
-                    if should_spawn_rune_fetch {
-                        if let Some((game_name, tag_line)) = riot_id_parts {
-                            let app_for_task = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let runes = fetch_spectator_runes_for_match(
-                                    &app_for_task,
-                                    &game_name,
-                                    &tag_line,
-                                    current_generation,
-                                    is_generation_active,
-                                )
-                                .await;
-
-                                if let Some(runes) = runes {
-                                    let state = app_for_task.state::<LiveGameState>();
-                                    if state.match_generation.load(Ordering::SeqCst)
-                                        == current_generation
-                                    {
-                                        let updated_snapshot = {
-                                            let mut inner = state.inner.lock().await;
-                                            inner.spectator_runes = Some(runes.clone());
-                                            inner.snapshot.spectator_runes = Some(runes);
-                                            inner.snapshot.clone()
-                                        };
-                                        let _ = app_for_task
-                                            .emit(LIVE_GAME_UPDATE_EVENT, &updated_snapshot);
-                                    }
-                                }
-                            });
-                        }
-                    }
 
                     sleep_nonblocking(ACTIVE_POLL_INTERVAL).await;
                 }
@@ -575,12 +474,11 @@ mod tests {
     #[test]
     fn parses_loading_phase_when_game_time_is_zero_without_game_start() {
         let json = sample_live_json(0.0, false);
-        let (snapshot, parts) = parse_all_game_data(&json).unwrap();
+        let snapshot = parse_all_game_data(&json).unwrap();
         assert_eq!(snapshot.phase, LiveGamePhase::Loading);
         assert_eq!(snapshot.game_time, 0.0);
         assert_eq!(snapshot.active_player_team.as_deref(), Some("ORDER"));
         assert_eq!(snapshot.active_player_riot_id.as_deref(), Some("MyAccount#EUW"));
-        assert_eq!(parts, Some(("MyAccount".to_owned(), "EUW".to_owned())));
         assert_eq!(snapshot.players.len(), 2);
         assert_eq!(snapshot.players[1].item_ids, vec![3158]);
     }
@@ -588,7 +486,7 @@ mod tests {
     #[test]
     fn parses_in_game_phase_and_events_including_hextech_dragon_and_kills() {
         let json = sample_live_json(415.25, true);
-        let (snapshot, _) = parse_all_game_data(&json).unwrap();
+        let snapshot = parse_all_game_data(&json).unwrap();
         assert_eq!(snapshot.phase, LiveGamePhase::InGame);
         assert!((snapshot.game_time - 415.25).abs() < 1e-6);
         assert_eq!(snapshot.events.len(), 3);
@@ -604,7 +502,7 @@ mod tests {
     #[test]
     fn treats_game_start_event_even_with_zero_time_as_in_game() {
         let json = sample_live_json(0.0, true);
-        let (snapshot, _) = parse_all_game_data(&json).unwrap();
+        let snapshot = parse_all_game_data(&json).unwrap();
         assert_eq!(snapshot.phase, LiveGamePhase::InGame);
     }
 
@@ -614,6 +512,5 @@ mod tests {
         let serialized = serde_json::to_string(&snapshot).unwrap();
         assert!(serialized.contains("\"phase\":\"not_in_game\""));
         assert!(serialized.contains("\"activePlayerTeam\":null"));
-        assert!(serialized.contains("\"spectatorRunes\":null"));
     }
 }

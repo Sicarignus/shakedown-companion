@@ -11,8 +11,9 @@ import type {
     ItemBuildsDataset,
     RoleBuildSnapshot,
     RoleItemBuildData,
+    SkillMaxOrderEntry,
+    StaticGameData,
 } from "@draftgap/core/src/builds/types";
-import type { StaticGameData } from "@draftgap/core/src/cooldowns/types";
 import {
     DatasetName,
     FALLBACK_DATASET_BASE_URL,
@@ -114,9 +115,28 @@ function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
     const obj = raw as Partial<RoleBuildSnapshot>;
     if (typeof obj.games !== "number" || obj.games <= 0) return undefined;
     const earlySkillOrder =
-        Array.isArray(obj.earlySkillOrder) && obj.earlySkillOrder.length === 6
+        Array.isArray(obj.earlySkillOrder) &&
+        obj.earlySkillOrder.length >= 6 &&
+        obj.earlySkillOrder.every(
+            (slot) =>
+                slot === "Q" || slot === "W" || slot === "E" || slot === "R",
+        )
             ? obj.earlySkillOrder
             : undefined;
+    const skillMaxOrders: SkillMaxOrderEntry[] | undefined = Array.isArray(
+        obj.skillMaxOrders,
+    )
+        ? obj.skillMaxOrders.filter(
+              (entry): entry is SkillMaxOrderEntry =>
+                  Boolean(entry) &&
+                  typeof entry === "object" &&
+                  Array.isArray(entry.order) &&
+                  entry.order.length >= 2 &&
+                  typeof entry.games === "number" &&
+                  typeof entry.pickrate === "number" &&
+                  typeof entry.winrate === "number",
+          )
+        : undefined;
     const supportUpgrades =
         Array.isArray(obj.supportUpgrades) && obj.supportUpgrades.length > 0
             ? obj.supportUpgrades
@@ -129,6 +149,9 @@ function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
         coreBuilds: Array.isArray(obj.coreBuilds) ? obj.coreBuilds : [],
         situational: Array.isArray(obj.situational) ? obj.situational : [],
         ...(earlySkillOrder ? { earlySkillOrder } : {}),
+        ...(skillMaxOrders && skillMaxOrders.length > 0
+            ? { skillMaxOrders }
+            : {}),
         runePages: Array.isArray(obj.runePages) ? obj.runePages : [],
         summoners: Array.isArray(obj.summoners) ? obj.summoners : [],
     };

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import {
+    extractEarlySkillOrder,
     extractRoleBuildSnapshot,
+    extractSkillMaxOrders,
     mergeRoleItemBuilds,
 } from "./item-builds";
 import type { LolalyticsBuildItemSetResponse } from "./lolalytics/build-itemset";
@@ -1137,5 +1139,88 @@ describe("item-builds extraction", () => {
         expect(
             snap.coreBuilds.some((b) => b.itemIds.join("_") === "6694_3036_3814"),
         ).toBe(false);
+    });
+
+    it("extracts Lv 1-11 earlySkillOrder from skill15 with graceful fallback to skill10/skill6, plus top-3 skillMaxOrders", () => {
+        const splitQwik = {
+            header: { n: 40000 },
+            skill15: [
+                ["123114222243311", 55.1, 22.0, 2100], // 3x Q -> W max at Lv 7..10
+                ["123114121242233", 54.0, 15.0, 1500],
+            ],
+            skill10: [["1231141212", 52.8, 40.0, 9000]],
+            skill6: [["123114", 52.0, 50.0, 14000]],
+            skillOrder: [
+                ["WEQ", 53.1, 49.7, 18352],
+                ["EWQ", 53.7, 44.7, 16522],
+                ["EQW", 51.7, 2.6, 973],
+                ["WQE", 52.2, 2.6, 943],
+            ],
+            startSet: [["3865_2003_2003", 52.5, 95.0, 38000]],
+            boots: [[3158, 53.0, 80.0, 32000]],
+            builtBootSet3: [],
+            item1: [],
+            item2: [],
+            item3: [],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const snap = extractRoleBuildSnapshot(splitQwik, mockDdragonItems)!;
+        expect(snap.earlySkillOrder).toEqual([
+            "Q",
+            "W",
+            "E",
+            "Q",
+            "Q",
+            "R",
+            "W",
+            "W",
+            "W",
+            "W",
+            "R",
+        ]);
+        expect(snap.skillMaxOrders).toEqual([
+            { order: ["W", "E", "Q"], games: 18352, pickrate: 0.4988, winrate: 0.531 },
+            { order: ["E", "W", "Q"], games: 16522, pickrate: 0.4491, winrate: 0.537 },
+            { order: ["E", "Q", "W"], games: 973, pickrate: 0.0264, winrate: 0.517 },
+        ]);
+
+        // Fallback when skill15 is unavailable -> skill10 (10 slots), then skill6 (6 slots)
+        const tenOnly = {
+            skill10: [["1321141313", 51.3, 37.6, 24129]],
+            skill6: [["132114", 50.5, 58.6, 41513]],
+        } as unknown as QwikLolalyticsData;
+        expect(extractEarlySkillOrder(tenOnly)).toEqual([
+            "Q",
+            "E",
+            "W",
+            "Q",
+            "Q",
+            "R",
+            "Q",
+            "E",
+            "Q",
+            "E",
+        ]);
+
+        const sixOnly = {
+            skill6: [["213224", 52.7, 38.2, 15364]],
+        } as unknown as QwikLolalyticsData;
+        expect(extractEarlySkillOrder(sixOnly)).toEqual(["W", "Q", "E", "W", "W", "R"]);
+
+        // Supports R-inclusive skill max orders such as Udyr
+        const udyrLike = {
+            skillOrder: [
+                ["QEW", 54.6, 59.6, 9115],
+                ["RWQ", 49.7, 15.1, 2318],
+                ["REQ", 54.3, 10.0, 1528],
+            ],
+        } as unknown as QwikLolalyticsData;
+        expect(extractSkillMaxOrders(udyrLike)).toEqual([
+            { order: ["Q", "E", "W"], games: 9115, pickrate: 0.7033, winrate: 0.546 },
+            { order: ["R", "W", "Q"], games: 2318, pickrate: 0.1788, winrate: 0.497 },
+            { order: ["R", "E", "Q"], games: 1528, pickrate: 0.1179, winrate: 0.543 },
+        ]);
     });
 });

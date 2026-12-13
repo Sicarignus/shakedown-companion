@@ -10,7 +10,7 @@ import type {
 import type {
     StaticAbilityDetail,
     StaticChampionAbilityMeta,
-} from "@draftgap/core/src/cooldowns/types";
+} from "@draftgap/core/src/builds/types";
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

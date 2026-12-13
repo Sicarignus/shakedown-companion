@@ -3,19 +3,20 @@ import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import {
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
+    type SkillAnomaly,
+    analyzeSkillOrder,
     filterSituationalItems,
     isItemOwned,
     resolveRoleBuild,
-} from "@draftgap/core/src/builds/itemBuilds";
+} from "@draftgap/core/src/builds";
 import type {
     CoreBuildEntry,
     ItemBuildsDataset,
-    StaticItemMeta,
-} from "@draftgap/core/src/builds/types";
-import type {
+    SkillMaxOrderEntry,
     StaticAbilityDetail,
+    StaticItemMeta,
     StaticSpellData,
-} from "@draftgap/core/src/cooldowns/types";
+} from "@draftgap/core/src/builds/types";
 import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { tooltip } from "../../../directives/tooltip";
@@ -50,6 +51,17 @@ const SKILL_CHIP_STYLES: Record<"Q" | "W" | "E" | "R", string> = {
     E: "bg-amber-500/15 border-amber-400/50 text-amber-200",
     R: "bg-purple-500/20 border-purple-400/55 text-purple-200",
 };
+
+const SKILL_LETTER_TEXT_COLORS: Record<string, string> = {
+    Q: "text-sky-300",
+    W: "text-emerald-300",
+    E: "text-amber-300",
+    R: "text-purple-300",
+};
+
+const MIN_ALT_SKILL_MAX_PICKRATE = 0.05;
+const MIN_ALT_SKILL_MAX_GAMES = 100;
+const SIGNIFICANT_ALT_SKILL_WR_GAIN = 0.01;
 
 function formatCompactGames(games: number) {
     if (games >= 1000) {
@@ -312,164 +324,441 @@ export function ChampionBuildsView(props: Props) {
 
     const renderSkillPriorityBlock = (
         earlySkillOrder: readonly ("Q" | "W" | "E" | "R")[] | undefined,
-    ) => (
-        <Show when={skillOrder() || (earlySkillOrder && earlySkillOrder.length === 6)}>
-            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md bg-neutral-900/90 border border-white/10 px-3 py-1.5 min-w-0">
-                <Show when={skillOrder()}>
-                    {(order) => (
-                        <div class="flex items-center gap-2 min-w-0">
-                            <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400 shrink-0">
-                                Skill Max
-                            </span>
-                            <div class="flex items-center gap-1.5">
-                                <For each={order()}>
-                                    {(slot, idx) => {
-                                        const spell = () =>
-                                            selectedChampSpellsBySlot().get(slot);
-                                        const ability = () =>
-                                            selectedChampAbilityMetaBySlot().get(slot);
-                                        return (
-                                            <>
-                                                <Show when={idx() > 0}>
-                                                    <span class="text-neutral-500 text-xs font-semibold select-none">
-                                                        &rarr;
-                                                    </span>
-                                                </Show>
-                                                <Show
-                                                    when={spell()}
-                                                    fallback={
-                                                        <span class="w-7 h-7 rounded border border-white/15 bg-neutral-800 flex items-center justify-center text-xs font-bold text-neutral-100">
-                                                            {slot}
-                                                        </span>
-                                                    }
-                                                >
-                                                    {(s) => (
-                                                        <div
-                                                            data-tooltip-delay="100"
-                                                            class="relative w-7 h-7 xl:w-8 xl:h-8 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0"
-                                                            // @ts-ignore
-                                                            use:tooltip={{
-                                                                variant: "rich",
-                                                                placement: "top",
-                                                                content: () => (
-                                                                    <AbilityRichTooltipContent
-                                                                        slot={slot}
-                                                                        name={
-                                                                            ability()?.name ??
-                                                                            s().name
-                                                                        }
-                                                                        icon={
-                                                                            ability()?.icon ??
-                                                                            s().icon
-                                                                        }
-                                                                        ddragonVersion={ddragonVersion()}
-                                                                        cooldownBurn={
-                                                                            ability()?.cooldownBurn
-                                                                        }
-                                                                        costBurn={
-                                                                            ability()?.costBurn
-                                                                        }
-                                                                        rangeBurn={
-                                                                            ability()?.rangeBurn
-                                                                        }
-                                                                        description={
-                                                                            ability()?.description
-                                                                        }
-                                                                    />
-                                                                ),
-                                                            }}
-                                                        >
-                                                            <img
-                                                                src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
-                                                                alt={s().name}
-                                                                loading="lazy"
-                                                                class="w-full h-full object-cover"
-                                                            />
-                                                            <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
-                                                                {slot}
+        skillMaxOrders: readonly SkillMaxOrderEntry[] | undefined,
+    ) => {
+        const primaryStat = () => skillMaxOrders?.[0];
+        const primaryOrder = () =>
+            primaryStat()?.order ?? (skillOrder() as readonly string[] | undefined);
+        const qualifiedAlternatives = () => {
+            if (!skillMaxOrders || skillMaxOrders.length <= 1) return [];
+            const baseWr = primaryStat()?.winrate ?? 0;
+            return skillMaxOrders
+                .slice(1)
+                .filter(
+                    (alt) =>
+                        alt.pickrate >= MIN_ALT_SKILL_MAX_PICKRATE &&
+                        alt.games >= MIN_ALT_SKILL_MAX_GAMES,
+                )
+                .map((alt) => ({
+                    entry: alt,
+                    wrGain: alt.winrate - baseWr,
+                    isHigherWr: alt.winrate - baseWr >= SIGNIFICANT_ALT_SKILL_WR_GAIN,
+                }));
+        };
+        const skillAnalysis = createMemo(() => analyzeSkillOrder(earlySkillOrder));
+        const pivotInfoByLevel = createMemo(() => {
+            const map = new Map<number, SkillAnomaly>();
+            for (const anomaly of skillAnalysis().anomalies) {
+                for (const lvl of anomaly.pivotLevels) {
+                    if (!map.has(lvl)) {
+                        map.set(lvl, anomaly);
+                    }
+                }
+            }
+            return map;
+        });
+
+        const progressionLabel = () => {
+            const len = earlySkillOrder?.length ?? 0;
+            return len > 0 ? `Lv 1-${len}` : "Lv 1-11";
+        };
+
+        return (
+            <Show
+                when={
+                    primaryOrder() ||
+                    (earlySkillOrder && earlySkillOrder.length > 0)
+                }
+            >
+                <div class="flex flex-col gap-2 rounded-md bg-neutral-900/90 border border-white/10 px-3 py-2 min-w-0">
+                    {/* Row 1: Primary Skill Max Icons + Anomaly Highlights */}
+                    <Show
+                        when={
+                            primaryOrder() ||
+                            skillAnalysis().anomalies.length > 0
+                        }
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                            <Show when={primaryOrder()}>
+                                {(order) => (
+                                    <div class="flex flex-wrap items-center gap-2 min-w-0">
+                                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400 shrink-0">
+                                            Skill Max
+                                        </span>
+                                        <div class="flex items-center gap-1.5">
+                                            <For each={order()}>
+                                                {(slot, idx) => {
+                                                    const spell = () =>
+                                                        selectedChampSpellsBySlot().get(
+                                                            slot,
+                                                        );
+                                                    const ability = () =>
+                                                        selectedChampAbilityMetaBySlot().get(
+                                                            slot,
+                                                        );
+                                                    const typedSlot = () =>
+                                                        (slot === "Q" ||
+                                                        slot === "W" ||
+                                                        slot === "E" ||
+                                                        slot === "R"
+                                                            ? slot
+                                                            : "Q") as
+                                                            | "Q"
+                                                            | "W"
+                                                            | "E"
+                                                            | "R";
+                                                    return (
+                                                        <>
+                                                            <Show when={idx() > 0}>
+                                                                <span class="text-neutral-500 text-xs font-semibold select-none">
+                                                                    &rarr;
+                                                                </span>
+                                                            </Show>
+                                                            <Show
+                                                                when={spell()}
+                                                                fallback={
+                                                                    <span class="w-7 h-7 rounded border border-white/15 bg-neutral-800 flex items-center justify-center text-xs font-bold text-neutral-100">
+                                                                        {slot}
+                                                                    </span>
+                                                                }
+                                                            >
+                                                                {(s) => (
+                                                                    <div
+                                                                        data-tooltip-delay="100"
+                                                                        class="relative w-7 h-7 xl:w-8 xl:h-8 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0"
+                                                                        // @ts-ignore
+                                                                        use:tooltip={{
+                                                                            variant:
+                                                                                "rich",
+                                                                            placement:
+                                                                                "top",
+                                                                            content:
+                                                                                () => (
+                                                                                    <AbilityRichTooltipContent
+                                                                                        slot={typedSlot()}
+                                                                                        name={
+                                                                                            ability()
+                                                                                                ?.name ??
+                                                                                            s()
+                                                                                                .name
+                                                                                        }
+                                                                                        icon={
+                                                                                            ability()
+                                                                                                ?.icon ??
+                                                                                            s()
+                                                                                                .icon
+                                                                                        }
+                                                                                        ddragonVersion={ddragonVersion()}
+                                                                                        cooldownBurn={
+                                                                                            ability()
+                                                                                                ?.cooldownBurn
+                                                                                        }
+                                                                                        costBurn={
+                                                                                            ability()
+                                                                                                ?.costBurn
+                                                                                        }
+                                                                                        rangeBurn={
+                                                                                            ability()
+                                                                                                ?.rangeBurn
+                                                                                        }
+                                                                                        description={
+                                                                                            ability()
+                                                                                                ?.description
+                                                                                        }
+                                                                                    />
+                                                                                ),
+                                                                        }}
+                                                                    >
+                                                                        <img
+                                                                            src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
+                                                                            alt={
+                                                                                s()
+                                                                                    .name
+                                                                            }
+                                                                            loading="lazy"
+                                                                            class="w-full h-full object-cover"
+                                                                        />
+                                                                        <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
+                                                                            {
+                                                                                slot
+                                                                            }
+                                                                        </span>
+                                                                    </div>
+                                                                )}
+                                                            </Show>
+                                                        </>
+                                                    );
+                                                }}
+                                            </For>
+                                        </div>
+                                        <Show when={primaryStat()}>
+                                            {(stat) => (
+                                                <span
+                                                    data-tooltip-delay="100"
+                                                    class="text-[11px] font-body tabular-nums text-neutral-400 whitespace-nowrap cursor-default"
+                                                    // @ts-ignore
+                                                    use:tooltip={{
+                                                        placement: "top",
+                                                        content: () => (
+                                                            <span class="text-xs font-body text-neutral-100">
+                                                                Primary Skill Max ({stat().order.join(" > ")}):{" "}
+                                                                {formatPct(stat().winrate)} WR &middot;{" "}
+                                                                {formatPct(stat().pickrate)} PR (
+                                                                {stat().games.toLocaleString()} games)
                                                             </span>
-                                                        </div>
-                                                    )}
+                                                        ),
+                                                    }}
+                                                >
+                                                    <span
+                                                        class={cn(
+                                                            "font-bold",
+                                                            getWinrateClass(
+                                                                stat().winrate,
+                                                            ),
+                                                        )}
+                                                    >
+                                                        {formatPct(
+                                                            stat().winrate,
+                                                        )}
+                                                    </span>{" "}
+                                                    ({formatPct(stat().pickrate)})
+                                                </span>
+                                            )}
+                                        </Show>
+                                    </div>
+                                )}
+                            </Show>
+
+                            <Show when={skillAnalysis().anomalies.length > 0}>
+                                <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                                    <For each={skillAnalysis().anomalies}>
+                                        {(anomaly) => (
+                                            <span
+                                                data-tooltip-delay="100"
+                                                class={cn(
+                                                    "inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide leading-none cursor-help",
+                                                    anomaly.kind === "early_split"
+                                                        ? "bg-amber-500/20 border-amber-400/65 text-amber-200 shadow-xs"
+                                                        : "bg-sky-500/15 border-sky-400/45 text-sky-200",
+                                                )}
+                                                // @ts-ignore
+                                                use:tooltip={{
+                                                    placement: "top",
+                                                    content: () => (
+                                                        <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                                            {anomaly.description}
+                                                        </span>
+                                                    ),
+                                                }}
+                                            >
+                                                {anomaly.badgeLabel}
+                                            </span>
+                                        )}
+                                    </For>
+                                </div>
+                            </Show>
+                        </div>
+                    </Show>
+
+                    {/* Row 2: Scannable Lv 1-11 Leveling Strip (or Lv 1-6 fallback) */}
+                    <Show
+                        when={earlySkillOrder && earlySkillOrder.length > 0}
+                    >
+                        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400 mr-0.5 shrink-0">
+                                {progressionLabel()}
+                            </span>
+                            <div class="flex flex-wrap items-center gap-1 min-w-0">
+                                <For each={earlySkillOrder}>
+                                    {(slot, idx) => {
+                                        const level = () => idx() + 1;
+                                        const spell = () =>
+                                            selectedChampSpellsBySlot().get(
+                                                slot,
+                                            );
+                                        const ability = () =>
+                                            selectedChampAbilityMetaBySlot().get(
+                                                slot,
+                                            );
+                                        const pivotAnomaly = () =>
+                                            pivotInfoByLevel().get(level());
+                                        const isSplitPivot = () =>
+                                            pivotAnomaly()?.kind ===
+                                            "early_split";
+                                        const isDoublePivot = () =>
+                                            pivotAnomaly()?.kind ===
+                                            "early_double";
+                                        const tooltipSubtitle = () => {
+                                            const anomaly = pivotAnomaly();
+                                            return anomaly
+                                                ? `Learned at Lv ${level()} \u00B7 Pivot (${anomaly.badgeLabel})`
+                                                : `Learned at Lv ${level()}`;
+                                        };
+                                        return (
+                                            <div
+                                                data-tooltip-delay="100"
+                                                class={cn(
+                                                    "relative w-[22px] sm:w-6 h-7 rounded border flex flex-col items-center justify-center leading-none shrink-0 tabular-nums transition",
+                                                    SKILL_CHIP_STYLES[slot],
+                                                    isSplitPivot() &&
+                                                        "ring-1 ring-amber-400/95 border-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.28)]",
+                                                    isDoublePivot() &&
+                                                        "ring-1 ring-sky-400/85 border-sky-300 shadow-[0_0_6px_rgba(56,189,248,0.24)]",
+                                                )}
+                                                // @ts-ignore
+                                                use:tooltip={{
+                                                    variant: "rich",
+                                                    placement: "top",
+                                                    content: () => (
+                                                        <AbilityRichTooltipContent
+                                                            slot={slot}
+                                                            name={
+                                                                ability()?.name ??
+                                                                spell()?.name ??
+                                                                slot
+                                                            }
+                                                            icon={
+                                                                ability()?.icon ??
+                                                                spell()?.icon ??
+                                                                ""
+                                                            }
+                                                            ddragonVersion={ddragonVersion()}
+                                                            subtitle={tooltipSubtitle()}
+                                                            cooldownBurn={
+                                                                ability()
+                                                                    ?.cooldownBurn
+                                                            }
+                                                            costBurn={
+                                                                ability()?.costBurn
+                                                            }
+                                                            rangeBurn={
+                                                                ability()
+                                                                    ?.rangeBurn
+                                                            }
+                                                            description={
+                                                                ability()
+                                                                    ?.description
+                                                            }
+                                                        />
+                                                    ),
+                                                }}
+                                            >
+                                                <Show when={pivotAnomaly()}>
+                                                    <span
+                                                        class={cn(
+                                                            "absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full shadow",
+                                                            isSplitPivot()
+                                                                ? "bg-amber-300"
+                                                                : "bg-sky-300",
+                                                        )}
+                                                    />
                                                 </Show>
-                                            </>
+                                                <span class="text-[8px] font-body text-neutral-400 leading-none">
+                                                    {level()}
+                                                </span>
+                                                <span class="text-[11px] font-bold leading-tight">
+                                                    {slot}
+                                                </span>
+                                            </div>
                                         );
                                     }}
                                 </For>
                             </div>
                         </div>
-                    )}
-                </Show>
+                    </Show>
 
-                <Show when={earlySkillOrder && earlySkillOrder.length === 6}>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400 mr-0.5">
-                            Lv 1-6
-                        </span>
-                        <div class="flex items-center gap-1">
-                            <For each={earlySkillOrder}>
-                                {(slot, idx) => {
-                                    const spell = () =>
-                                        selectedChampSpellsBySlot().get(slot);
-                                    const ability = () =>
-                                        selectedChampAbilityMetaBySlot().get(slot);
-                                    return (
-                                        <div
-                                            data-tooltip-delay="100"
+                    {/* Row 3: Qualified Alternative Skill-Max Orders (>= 5% PR & >= 100 games) */}
+                    <Show when={qualifiedAlternatives().length > 0}>
+                        <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10 min-w-0">
+                            <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400 mr-0.5 shrink-0">
+                                Alt Max
+                            </span>
+                            <For each={qualifiedAlternatives()}>
+                                {(alt) => (
+                                    <div
+                                        data-tooltip-delay="100"
+                                        class={cn(
+                                            "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-body tabular-nums leading-tight cursor-help transition",
+                                            alt.isHigherWr
+                                                ? "bg-emerald-500/12 border-emerald-400/50"
+                                                : "bg-neutral-950/75 border-white/10",
+                                        )}
+                                        // @ts-ignore
+                                        use:tooltip={{
+                                            placement: "top",
+                                            content: () => (
+                                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                                    Alternative skill max{" "}
+                                                    <strong>
+                                                        {alt.entry.order.join(
+                                                            " > ",
+                                                        )}
+                                                    </strong>
+                                                    : {formatPct(alt.entry.winrate)}{" "}
+                                                    WR &middot;{" "}
+                                                    {formatPct(
+                                                        alt.entry.pickrate,
+                                                    )}{" "}
+                                                    PR (
+                                                    {alt.entry.games.toLocaleString()}{" "}
+                                                    games)
+                                                    {primaryStat()
+                                                        ? ` · ${alt.wrGain >= 0 ? "+" : ""}${(alt.wrGain * 100).toFixed(1)}% WR vs ${primaryStat()!.order.join(" > ")}`
+                                                        : ""}
+                                                </span>
+                                            ),
+                                        }}
+                                    >
+                                        <span class="font-bold tracking-tight">
+                                            <For each={alt.entry.order}>
+                                                {(slot, idx) => (
+                                                    <>
+                                                        <Show when={idx() > 0}>
+                                                            <span class="text-neutral-500 mx-0.5 font-normal">
+                                                                &gt;
+                                                            </span>
+                                                        </Show>
+                                                        <span
+                                                            class={
+                                                                SKILL_LETTER_TEXT_COLORS[
+                                                                    slot
+                                                                ] ??
+                                                                "text-neutral-200"
+                                                            }
+                                                        >
+                                                            {slot}
+                                                        </span>
+                                                    </>
+                                                )}
+                                            </For>
+                                        </span>
+                                        <span
                                             class={cn(
-                                                "w-6 h-7 rounded border flex flex-col items-center justify-center leading-none shrink-0 tabular-nums",
-                                                SKILL_CHIP_STYLES[slot],
-                                            )}
-                                            // @ts-ignore
-                                            use:tooltip={{
-                                                variant: "rich",
-                                                placement: "top",
-                                                content: () => (
-                                                    <AbilityRichTooltipContent
-                                                        slot={slot}
-                                                        name={
-                                                            ability()?.name ??
-                                                            spell()?.name ??
-                                                            slot
-                                                        }
-                                                        icon={
-                                                            ability()?.icon ??
-                                                            spell()?.icon ??
-                                                            ""
-                                                        }
-                                                        ddragonVersion={ddragonVersion()}
-                                                        subtitle={`Learned at Lv ${idx() + 1}`}
-                                                        cooldownBurn={
-                                                            ability()?.cooldownBurn
-                                                        }
-                                                        costBurn={
-                                                            ability()?.costBurn
-                                                        }
-                                                        rangeBurn={
-                                                            ability()?.rangeBurn
-                                                        }
-                                                        description={
-                                                            ability()?.description
-                                                        }
-                                                    />
+                                                "font-bold",
+                                                getWinrateClass(
+                                                    alt.entry.winrate,
                                                 ),
-                                            }}
+                                            )}
                                         >
-                                            <span class="text-[8px] font-body text-neutral-400 leading-none">
-                                                {idx() + 1}
+                                            {formatPct(alt.entry.winrate)}
+                                        </span>
+                                        <span class="text-neutral-400">
+                                            {formatPct(alt.entry.pickrate)}
+                                        </span>
+                                        <Show when={alt.isHigherWr}>
+                                            <span class="px-1 py-0 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold leading-tight">
+                                                +{(alt.wrGain * 100).toFixed(1)}%
                                             </span>
-                                            <span class="text-[11px] font-bold leading-tight">
-                                                {slot}
-                                            </span>
-                                        </div>
-                                    );
-                                }}
+                                        </Show>
+                                    </div>
+                                )}
                             </For>
                         </div>
-                    </div>
-                </Show>
-            </div>
-        </Show>
-    );
+                    </Show>
+                </div>
+            </Show>
+        );
+    };
 
     const renderItemBuildSections = (res: NonNullable<ReturnType<typeof resolvedBuild>>) => {
         const snap = () => res.snapshot;
@@ -981,40 +1270,25 @@ export function ChampionBuildsView(props: Props) {
                     }
                 >
                     {(res) => (
-                        <Show
-                            when={props.mode === "champ_select"}
-                            fallback={
-                                <div class="flex flex-col gap-2.5 min-w-0 min-[1100px]:overflow-y-auto">
-                                    <RunesAndSummonersSection
-                                        mode="in_game"
-                                        runePages={res().snapshot.runePages}
-                                        summoners={res().snapshot.summoners}
-                                        staticGameData={staticGameData()}
-                                        resetKey={resetToken()}
-                                        used30DayData={res().used30DayData}
-                                    />
-                                    {renderSkillPriorityBlock(res().snapshot.earlySkillOrder)}
-                                    {renderItemBuildSections(res())}
-                                </div>
-                            }
-                        >
-                            <div class="grid grid-cols-1 @[980px]:grid-cols-[44fr_56fr] gap-3 min-w-0">
-                                <div class="flex flex-col gap-2.5 min-w-0">
-                                    <RunesAndSummonersSection
-                                        mode="champ_select"
-                                        runePages={res().snapshot.runePages}
-                                        summoners={res().snapshot.summoners}
-                                        staticGameData={staticGameData()}
-                                        resetKey={resetToken()}
-                                        used30DayData={res().used30DayData}
-                                    />
-                                    {renderSkillPriorityBlock(res().snapshot.earlySkillOrder)}
-                                </div>
-                                <div class="flex flex-col gap-2.5 min-w-0">
-                                    {renderItemBuildSections(res())}
-                                </div>
+                        <div class="grid grid-cols-1 @[920px]:grid-cols-[44fr_56fr] gap-3 min-w-0">
+                            <div class="flex flex-col gap-2.5 min-w-0">
+                                <RunesAndSummonersSection
+                                    mode={props.mode}
+                                    runePages={res().snapshot.runePages}
+                                    summoners={res().snapshot.summoners}
+                                    staticGameData={staticGameData()}
+                                    resetKey={resetToken()}
+                                    used30DayData={res().used30DayData}
+                                />
+                                {renderSkillPriorityBlock(
+                                    res().snapshot.earlySkillOrder,
+                                    res().snapshot.skillMaxOrders,
+                                )}
                             </div>
-                        </Show>
+                            <div class="flex flex-col gap-2.5 min-w-0">
+                                {renderItemBuildSections(res())}
+                            </div>
+                        </div>
                     )}
                 </Show>
             </Show>

@@ -11,3 +11,9 @@ export {
     evaluateItemRecipe,
     resolveRoleBuild,
 } from "./itemBuilds";
+export {
+    analyzeSkillOrder,
+    type SkillAnomaly,
+    type SkillAnomalyKind,
+    type SkillOrderAnalysis,
+} from "./skillAnomalies";

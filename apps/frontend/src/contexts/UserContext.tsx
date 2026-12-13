@@ -11,7 +11,7 @@ import { DraftGapConfig } from "@draftgap/core/src/models/user/Config";
 
 type FavouritePick = `${string}:${Role}`;
 
-const CURRENT_CONFIG_VERSION = 4;
+const CURRENT_CONFIG_VERSION = 5;
 const VALID_MIN_PICKRATES = new Set([0, 0.5, 1, 2]);
 const DEFAULT_MIN_PICKRATE_PCT = 1;
 
@@ -72,6 +72,7 @@ function createConfig() {
     delete cleanedInitialConfig.defaultStatsSite;
     delete cleanedInitialConfig.metaFocus;
     delete cleanedInitialConfig.customCurve;
+    delete cleanedInitialConfig.riotApiKey;
 
     const savedVersion =
         typeof partialInitialConfig.configVersion === "number"

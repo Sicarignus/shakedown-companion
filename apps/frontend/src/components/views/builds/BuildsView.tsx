@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
-import type { LivePlayerData } from "@draftgap/core/src/cooldowns/types";
+import type { LivePlayerData } from "@draftgap/core/src/builds/types";
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
 import type { Role } from "@draftgap/core/src/models/Role";
 import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
@@ -15,8 +15,9 @@ import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
 import { championMatchesSearch } from "../../../utils/search";
 import { cn } from "../../../utils/style";
 import { ChampionBuildsView } from "./ChampionBuildsView";
+import { MatchBriefCard } from "./MatchBriefCard";
 
-type AllyChampSelectPick = {
+type AllyBuildPick = {
     slotIndex: number;
     champId: string;
     alias: string;
@@ -24,6 +25,7 @@ type AllyChampSelectPick = {
     role: Role | null;
     hovered: boolean;
     isSelf: boolean;
+    inventoryIds: number[];
 };
 
 function matchesActiveRiotId(
@@ -39,21 +41,23 @@ function matchesActiveRiotId(
     return Boolean(tName && pName && tName === pName);
 }
 
-export function ChampSelectBuildsView() {
+export function BuildsView() {
     const { dataset, staticGameData, itemBuilds } = useDataset();
     const {
         allyTeam,
+        opponentTeam,
         buildTarget,
         selectBuildAlly,
         selectBuildLookup,
         clearBuildLookup,
         autoSelfChampionKey,
+        setAutoSelfChampionKey,
         buildRoleOverrides,
         setBuildRoleOverride,
         setInspectedBuildTarget,
     } = useDraft();
     const { clientState, champSelectSession } = useLolClient();
-    const { snapshot } = useLiveGame();
+    const { snapshot, phase } = useLiveGame();
     const { config } = useUser();
 
     const [searchQuery, setSearchQuery] = createSignal("");
@@ -80,13 +84,20 @@ export function ChampSelectBuildsView() {
             : undefined;
     });
 
+    createEffect(() => {
+        const selfKey = selfChampKeyFromSnapshot();
+        if (selfKey && autoSelfChampionKey() !== selfKey) {
+            setAutoSelfChampionKey(selfKey);
+        }
+    });
+
     const ddragonVersion = () =>
         staticGameData()?.ddragonVersion ??
         itemBuilds()?.ddragonVersion ??
         dataset()?.version ??
         "";
 
-    const allyPicks = createMemo<AllyChampSelectPick[]>(() => {
+    const allyPicks = createMemo<AllyBuildPick[]>(() => {
         const currDataset = dataset();
         const staticData = staticGameData();
         if (!currDataset) return [];
@@ -94,8 +105,9 @@ export function ChampSelectBuildsView() {
         const localIdx = localSlotIndex();
         const snapSelfChamp = selfChampKeyFromSnapshot();
         const snap = snapshot();
+        const isLive = snap.phase !== "not_in_game" && snap.players.length > 0;
 
-        const picks: AllyChampSelectPick[] = [];
+        const picks: AllyBuildPick[] = [];
         for (let i = 0; i < allyTeam.length; i++) {
             const pick = allyTeam[i];
             if (!pick?.championKey) continue;
@@ -104,8 +116,10 @@ export function ChampSelectBuildsView() {
             const staticChamp = staticData?.champions[pick.championKey];
             const liveMatch = snap.players.find(
                 (p) =>
+                    (!snap.activePlayerTeam ||
+                        p.team === snap.activePlayerTeam) &&
                     resolveDatasetChampionKey(p, currDataset.championData) ===
-                    pick.championKey,
+                        pick.championKey,
             );
 
             picks.push({
@@ -129,10 +143,28 @@ export function ChampSelectBuildsView() {
                         snapSelfChamp === undefined &&
                         autoSelfChampionKey() !== undefined &&
                         autoSelfChampionKey() === pick.championKey),
+                inventoryIds: isLive ? (liveMatch?.itemIds ?? []) : [],
             });
         }
 
+        if (isLive) {
+            picks.sort((a, b) => (a.role ?? 99) - (b.role ?? 99));
+        }
+
         return picks;
+    });
+
+    const showMatchBrief = createMemo(() => {
+        const snap = snapshot();
+        if (
+            snap.phase !== "not_in_game" &&
+            snap.players.some(
+                (p) => !snap.activePlayerTeam || p.team !== snap.activePlayerTeam,
+            )
+        ) {
+            return true;
+        }
+        return opponentTeam.some((p) => p.championKey && !p.hovered);
     });
 
     const activeAllyPick = createMemo(() => {
@@ -144,6 +176,23 @@ export function ChampSelectBuildsView() {
             if (matched) return matched;
         }
         return list.find((p) => p.isSelf) ?? list[0];
+    });
+
+    const liveInventoryByChampId = createMemo(() => {
+        const map = new Map<string, number[]>();
+        const snap = snapshot();
+        const currDataset = dataset();
+        if (snap.phase !== "in_game" || !currDataset) return map;
+        for (const p of snap.players) {
+            if (snap.activePlayerTeam && p.team !== snap.activePlayerTeam) {
+                continue;
+            }
+            const key = resolveDatasetChampionKey(p, currDataset.championData);
+            if (key) {
+                map.set(key, p.itemIds);
+            }
+        }
+        return map;
     });
 
     const allChampionsSorted = createMemo(() => {
@@ -197,6 +246,7 @@ export function ChampSelectBuildsView() {
                 displayName: championName(champ, config),
                 defaultRole: null as Role | null,
                 isSelf: false,
+                inventoryIds: liveInventoryByChampId().get(lookupId) ?? [],
             };
         }
 
@@ -209,6 +259,7 @@ export function ChampSelectBuildsView() {
                 displayName: ally.displayName,
                 defaultRole: ally.role,
                 isSelf: ally.isSelf,
+                inventoryIds: ally.inventoryIds,
             };
         }
 
@@ -326,6 +377,10 @@ export function ChampSelectBuildsView() {
                 }
             }}
         >
+            <Show when={showMatchBrief()}>
+                <MatchBriefCard />
+            </Show>
+
             {/* Top Ally Switcher + Universal Champion Lookup */}
             <Show when={allyPicks().length > 0 || displayedTarget()}>
                 <div class="rounded-lg bg-[#131418] border border-white/10 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
@@ -513,13 +568,14 @@ export function ChampSelectBuildsView() {
             >
                 {(target) => (
                     <ChampionBuildsView
-                        mode="champ_select"
+                        mode={phase() === "in_game" ? "in_game" : "champ_select"}
                         champId={target().champId}
                         champAlias={target().alias}
                         champName={target().displayName}
                         requestedRole={requestedRole()}
                         onSelectRole={setTargetRoleOverride}
                         isSelf={target().isSelf}
+                        inventoryIds={target().inventoryIds}
                         resetKey={target().overrideKey}
                     />
                 )}

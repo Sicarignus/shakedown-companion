@@ -18,7 +18,6 @@ import {
     ContextMenuTrigger,
 } from "../common/ContextMenu";
 import {
-    arrowTopRightOnSquare,
     chevronUpDown,
     lockClosed,
     lockOpen,
@@ -35,12 +34,10 @@ import {
     ScoreBreakdownTooltip,
     getSlotScoreBreakdown,
 } from "../common/ScoreBreakdownTooltip";
-import { opGgChampionBuildUrl, openExternalUrl } from "../../utils/sites";
 import { useUser } from "../../contexts/UserContext";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { championName } from "../../utils/i18n";
-import { useMedia } from "../../hooks/useMedia";
 import {
     DropdownMenuGroup,
     DropdownMenuIcon,
@@ -72,36 +69,17 @@ type Props = {
 export function PickSlotMenuItems(props: Props) {
     const { config } = useUser();
     const { dataset } = useDataset();
-    const { isDesktop } = useMedia();
     const { allyTeam, opponentTeam, clearSlot, setSlotRole } = useDraft();
-    const { allyTeamComp, opponentTeamComp, setAnalysisPick, analyzeHovers } =
-        useDraftAnalysis();
+    const { setAnalysisPick, analyzeHovers } = useDraftAnalysis();
     const { hidePopover } = useTooltip();
 
     const teamPicks = () => (props.team === "ally" ? allyTeam : opponentTeam);
-    const teamComp = () =>
-        props.team === "ally" ? allyTeamComp() : opponentTeamComp();
 
     const champion = () => {
         const pick = teamPicks()[props.index];
         if (!pick) return undefined;
         const key = getVisibleChampionKey(pick, analyzeHovers(), props.team);
         return key ? dataset()?.championData[key] : undefined;
-    };
-
-    const resolvedRole = (): Role | undefined => {
-        const pick = teamPicks()[props.index];
-        if (!pick) return undefined;
-        if (pick.role !== undefined) return pick.role;
-        const compRole = [...teamComp().entries()].find(
-            ([, value]) => value === pick.championKey,
-        )?.[0];
-        if (compRole !== undefined) return compRole;
-        const c = champion();
-        if (!c) return undefined;
-        return ROLES.reduce((best, r) =>
-            c.statsByRole[r].games > c.statsByRole[best].games ? r : best,
-        );
     };
 
     return (
@@ -125,22 +103,6 @@ export function PickSlotMenuItems(props: Props) {
                     <DropdownMenuIcon path={trash} />
                     <span>Reset</span>
                     <DropdownMenuShortcut>R</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                    disabled={!champion()}
-                    onSelect={() => {
-                        const c = champion();
-                        if (!c) return;
-                        hidePopover();
-                        openExternalUrl(
-                            opGgChampionBuildUrl(c.id, resolvedRole()),
-                            isDesktop,
-                        );
-                    }}
-                >
-                    <DropdownMenuIcon path={arrowTopRightOnSquare} />
-                    <span>OP.GG</span>
-                    <DropdownMenuShortcut>B</DropdownMenuShortcut>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     disabled={!champion()}
@@ -213,7 +175,6 @@ export function Pick(props: Props) {
     const { allyTeam, opponentTeam, selection, select, clearSlot, setSlotRole } =
         useDraft();
 
-    const { isDesktop } = useMedia();
     const {
         allyTeamComp,
         opponentTeamComp,
@@ -378,16 +339,7 @@ export function Pick(props: Props) {
             return;
         }
 
-        if (e.key === "b") {
-            const c = champion();
-            if (!c) return;
-            e.preventDefault();
-            hidePopover();
-            openExternalUrl(
-                opGgChampionBuildUrl(c.id, activeRole()),
-                isDesktop,
-            );
-        } else if (
+        if (
             e.key === "r" ||
             e.key === "Backspace" ||
             e.key === "Delete"
@@ -451,7 +403,7 @@ export function Pick(props: Props) {
                         </Show>
 
                         {/* Top-Left: Champion Name + Hover Badge + Individual Winrate */}
-                        <div class="absolute top-2 left-3 right-20 z-20 flex flex-col items-start">
+                        <div class="absolute top-2 left-3 right-3 z-20 flex flex-col items-start">
                             <div class="flex items-center gap-1.5 max-w-full">
                                 <span
                                     class="uppercase text-2xl leading-none truncate min-w-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
@@ -590,40 +542,6 @@ export function Pick(props: Props) {
                                 </div>
                             </Show>
                         </div>
-
-                        {/* Top-Right: OP.GG Build Link */}
-                        <button
-                            type="button"
-                            class="absolute right-2 top-2 z-20 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/55 hover:bg-neutral-800 border border-white/10 text-[11px] font-semibold uppercase tracking-wide text-neutral-300 hover:text-white transition [@media(hover:hover)]:opacity-60 group-hover/pick:opacity-100"
-                            onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                hidePopover();
-                                const c = champion();
-                                if (!c) return;
-                                openExternalUrl(
-                                    opGgChampionBuildUrl(c.id, activeRole()),
-                                    isDesktop,
-                                );
-                            }}
-                            // @ts-ignore
-                            use:tooltip={{
-                                content: () => {
-                                    const role = activeRole();
-                                    return (
-                                        <>
-                                            Open OP.GG build for {displayName()}
-                                            {role !== undefined
-                                                ? ` (${displayNameByRole[role]})`
-                                                : ""}
-                                        </>
-                                    );
-                                },
-                            }}
-                        >
-                            <span>OP.GG</span>
-                            <Icon path={arrowTopRightOnSquare} class="w-3 h-3" />
-                        </button>
 
                         {/* Bottom-Left: Reset Trash Button */}
                         <button
