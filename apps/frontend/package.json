@@ -1,6 +1,6 @@
 {
     "name": "@draftgap/frontend",
-    "version": "3.3.1",
+    "version": "1.2.0",
     "type": "module",
     "scripts": {
         "start": "bun x --bun vite",
@@ -9,6 +9,7 @@
         "serve": "bun x --bun vite preview",
         "lint": "eslint .",
         "typecheck": "tsc --noEmit",
+        "tauri": "tauri",
         "tauri-dev": "tauri dev",
         "format": "bunx prettier . --write"
     },
@@ -22,6 +23,8 @@
         "@tanstack/solid-table": "^8.21.3",
         "@tanstack/solid-virtual": "3.13.18",
         "@tauri-apps/api": "^2.9.1",
+        "@tauri-apps/plugin-process": "^2.4.0",
+        "@tauri-apps/plugin-updater": "^2.14.1",
         "chart.js": "^4.5.1",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.0.0",

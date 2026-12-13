@@ -11,6 +11,8 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "window-state:default"
+    "window-state:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

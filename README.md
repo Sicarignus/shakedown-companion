@@ -31,6 +31,8 @@ A League of Legends desktop draft analyzer and champion builds & runes companion
   3. **In-Game (Late-Join Ready):** Switches cleanly directly to **Builds** (even if Shakedown is launched mid-game) — powered solely by the key-free local League Client (LCU) and Riot Live Client Data API (`127.0.0.1:2999`) for live owned-item/recipe tracking.
 - **Integrated Collapsible Match Brief:** Appears right at the top of **Builds** whenever drafted teams or a live match are active, showing the enemy damage profile (Physical / Magic / True), Draft Verdict delta, calibrated Power Curve, and high-contrast tactical callouts (Heavy AP/AD, Anti-Heal, Armor Stack, etc.).
 
+- **Automatic In-App Updates:** Shakedown checks signed GitHub Releases silently on startup (and via **Settings → Updates → Check for Updates**) using Tauri's NSIS per-user updater (`%LOCALAPPDATA%`, no admin prompt required) with live download progress and 1-click **Update & Restart**.
+
 ## Monorepo Architecture
 
 - `apps/frontend/src` — SolidJS + Tailwind CSS desktop/web UI (`Draft`, `Draft Analysis`, `Builds`, `Draft History`)
@@ -64,8 +66,10 @@ bun --cwd apps/frontend build
 # Run dataset generator locally to an output directory
 bun run --filter @draftgap/dataset start --out ./tmp-datasets
 
-# Build standalone portable desktop executable
-bun --cwd apps/frontend tauri build --no-bundle
+# Build signed Windows NSIS release automatically via GitHub Actions:
+# 1. Bump version in package.json, apps/frontend/src-tauri/Cargo.toml, and tauri.conf.json
+# 2. Push a matching semver tag:
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 ## Privacy & Attribution

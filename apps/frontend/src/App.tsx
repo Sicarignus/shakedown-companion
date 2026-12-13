@@ -26,6 +26,7 @@ import { ClientState, useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
 import { formatDistance } from "date-fns";
 import { ViewTabs } from "./components/common/ViewTabs";
+import { UpdateBanner } from "./components/common/UpdateBanner";
 import { BuildsView } from "./components/views/builds/BuildsView";
 import { useDraftView } from "./contexts/DraftViewContext";
 import { useUser } from "./contexts/UserContext";
@@ -406,6 +407,7 @@ const App: Component = () => {
                 height: "calc(var(--vh, 1vh) * 100)",
             }}
         >
+            <UpdateBanner />
             <Dialog open={showFAQ()} onOpenChange={setShowFAQ}>
                 <FAQDialog />
             </Dialog>

@@ -7,6 +7,7 @@ import App from "./App";
 import { DraftProvider } from "./contexts/DraftContext";
 import { LolClientProvider } from "./contexts/LolClientContext";
 import { LiveGameProvider } from "./contexts/LiveGameContext";
+import { UpdaterProvider } from "./contexts/UpdaterContext";
 import { TooltipProvider } from "./contexts/TooltipContext";
 import { Toaster } from "solid-toast";
 import { setupMobileVH } from "./utils/mobile";
@@ -80,14 +81,16 @@ render(
                                                 <DraftHistoryProvider>
                                                     <LolClientProvider>
                                                                 <LiveGameProvider>
-                                                                    <App />
-                                                                    <Toaster
-                                                                        position="bottom-right"
-                                                                        toastOptions={{
-                                                                            duration:
-                                                                                Infinity,
-                                                                        }}
-                                                                    />
+                                                                    <UpdaterProvider>
+                                                                        <App />
+                                                                        <Toaster
+                                                                            position="bottom-right"
+                                                                            toastOptions={{
+                                                                                duration:
+                                                                                    Infinity,
+                                                                            }}
+                                                                        />
+                                                                    </UpdaterProvider>
                                                                 </LiveGameProvider>
                                                     </LolClientProvider>
                                                 </DraftHistoryProvider>

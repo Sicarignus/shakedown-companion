@@ -10,7 +10,10 @@
         "active": true,
         "category": "DeveloperTool",
         "copyright": "",
-        "targets": "all",
+        "targets": [
+            "nsis"
+        ],
+        "createUpdaterArtifacts": true,
         "externalBin": [],
         "icon": [
             "icons/32x32.png",
@@ -21,7 +24,10 @@
         "windows": {
             "certificateThumbprint": null,
             "digestAlgorithm": "sha256",
-            "timestampUrl": ""
+            "timestampUrl": "",
+            "nsis": {
+                "installMode": "currentUser"
+            }
         },
         "longDescription": "",
         "macOS": {
@@ -41,8 +47,19 @@
     },
     "productName": "Shakedown",
     "mainBinaryName": "Shakedown",
-    "version": "3.3.1",
+    "version": "1.2.0",
     "identifier": "com.draftgap",
+    "plugins": {
+        "updater": {
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZBMTkyNEM2ODA5MjZDMTgKUldRWWJKS0F4aVFaYWlWOFN1bDVobGN0L0lrKy9sVk1GK21KeFBhU3J3MHl5UlBpdzh1dWYwUXoK",
+            "endpoints": [
+                "https://github.com/Sicarignus/shakedown-companion/releases/latest/download/latest.json"
+            ],
+            "windows": {
+                "installMode": "passive"
+            }
+        }
+    },
     "app": {
         "windows": [
             {
