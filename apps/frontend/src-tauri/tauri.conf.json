@@ -4,7 +4,10 @@
         "beforeBuildCommand": "bun run build",
         "beforeDevCommand": "bun run dev",
         "frontendDist": "../dist",
-        "devUrl": "http://localhost:3000"
+        "devUrl": "http://localhost:3000",
+        "windows": {
+            "staticVCRuntime": true
+        }
     },
     "bundle": {
         "active": true,
@@ -51,7 +54,7 @@
     "identifier": "com.draftgap",
     "plugins": {
         "updater": {
-            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZBMTkyNEM2ODA5MjZDMTgKUldRWWJKS0F4aVFaYWlWOFN1bDVobGN0L0lrKy9sVk1GK21KeFBhU3J3MHl5UlBpdzh1dWYwUXoK",
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQxNkEwQUU0NDVERkM1MDcKUldRSHhkOUY1QXBxMGJ3cVJ5RkdsdDFJUVlHNFlTbWV5MGZ5alBtZzlMeEJSblZOV1dHcG1Ec3UK",
             "endpoints": [
                 "https://github.com/Sicarignus/shakedown-companion/releases/latest/download/latest.json"
             ],
