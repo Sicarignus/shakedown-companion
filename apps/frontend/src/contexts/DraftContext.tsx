@@ -118,8 +118,6 @@ export function createDraftContext() {
     const [inspectedBuildTarget, setInspectedBuildTarget] = createSignal<
         { championKey: string; role: Role | null } | undefined
     >(undefined);
-    const [lowSampleBannerDismissed, setLowSampleBannerDismissed] =
-        createSignal(false);
 
     const resetBuildState = () => {
         setBuildTarget({
@@ -130,7 +128,6 @@ export function createDraftContext() {
         setAutoSelfChampionKey(undefined);
         setBuildRoleOverrides({});
         setInspectedBuildTarget(undefined);
-        setLowSampleBannerDismissed(false);
     };
 
     const selectBuildAlly = (championKey: string) => {
@@ -710,8 +707,6 @@ export function createDraftContext() {
         setBuildRoleOverride,
         inspectedBuildTarget,
         setInspectedBuildTarget,
-        lowSampleBannerDismissed,
-        setLowSampleBannerDismissed,
     };
 }
 

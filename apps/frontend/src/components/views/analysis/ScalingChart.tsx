@@ -30,18 +30,18 @@ export function ScalingChart(props: Props) {
         const rawMin = values.length > 0 ? Math.min(...values) : 50;
         const rawMax = values.length > 0 ? Math.max(...values) : 50;
 
-        // Include 50% reference line whenever plotted values are close to neutral
-        const includeMidline = rawMin <= 58 && rawMax >= 42;
+        // Include 50% reference line across typical and strong early/late swings
+        const includeMidline = rawMin <= 65 && rawMax >= 35;
         const baseMin = includeMidline ? Math.min(rawMin, 50) : rawMin;
         const baseMax = includeMidline ? Math.max(rawMax, 50) : rawMax;
 
         const min = Math.max(
-            MIN_ANCHORED_WINRATE_PCT,
-            Math.floor(baseMin - 1.5),
+            Math.max(20, MIN_ANCHORED_WINRATE_PCT - 2),
+            Math.floor(baseMin - 2),
         );
         const max = Math.min(
-            MAX_ANCHORED_WINRATE_PCT,
-            Math.ceil(baseMax + 1.5),
+            Math.min(80, MAX_ANCHORED_WINRATE_PCT + 2),
+            Math.ceil(baseMax + 2),
         );
 
         if (max - min < 6) {
@@ -103,6 +103,14 @@ export function ScalingChart(props: Props) {
                         ],
                     },
                     options: {
+                        layout: {
+                            padding: {
+                                top: 8,
+                                right: 10,
+                                bottom: 2,
+                                left: 2,
+                            },
+                        },
                         interaction: {
                             mode: "index",
                             intersect: false,

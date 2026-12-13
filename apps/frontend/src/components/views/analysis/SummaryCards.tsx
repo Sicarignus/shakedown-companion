@@ -125,7 +125,7 @@ export const ChampionSummaryCards: Component<ChampionSummaryCardProps> = (
                 rating={baseChampionRating()}
                 tooltip={
                     <>
-                        {capitalize(name())} pickrate-adjusted base Draft Score
+                        {capitalize(name())} calibrated base Draft Score
                     </>
                 }
             />

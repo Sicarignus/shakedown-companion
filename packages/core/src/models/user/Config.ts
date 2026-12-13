@@ -1,5 +1,3 @@
-import { CustomCurveConfig, MetaFocus } from "../../risk/risk-level";
-
 export const DraftTablePlacement = {
     Bottom: "bottom",
     Hidden: "hidden",
@@ -11,8 +9,6 @@ type DraftTablePlacement =
 export type DraftGapConfig = {
     // DRAFT ANALYSIS
     configVersion?: number;
-    metaFocus: MetaFocus;
-    customCurve: CustomCurveConfig;
     blend30DaysBase: boolean;
     minPickratePct: number;
     analyzeHovers: boolean;

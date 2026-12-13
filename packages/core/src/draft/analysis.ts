@@ -3,10 +3,8 @@ import { Dataset } from "../models/dataset/Dataset";
 import { Role } from "../models/Role";
 import { logit, logitToRating, ratingToLogit, sigmoid } from "../rating/ratings";
 import {
-    CustomCurveConfig,
-    MetaFocus,
-    MetaFocusParams,
-    resolveMetaFocusParams,
+    CALIBRATED_DRAFT_PARAMS,
+    CalibratedDraftParams,
 } from "../risk/risk-level";
 import {
     computePooledDuoDeltaLogit,
@@ -19,7 +17,10 @@ import {
     RoleTotals,
 } from "./calibration";
 import {
+    BASE_COMPONENT_WEIGHT,
     GLOBAL_LOGIT_TEMPERATURE,
+    MATCHUP_COMPONENT_WEIGHT,
+    SYNERGY_COMPONENT_WEIGHT,
     computeEffectiveBaseLogit,
     getChampionMatchPickratePct,
     getDuoRoleWeight,
@@ -34,7 +35,7 @@ import {
 } from "./scoring";
 import { getStats } from "./utils";
 
-export { GLOBAL_LOGIT_TEMPERATURE };
+export { GLOBAL_LOGIT_TEMPERATURE, CALIBRATED_DRAFT_PARAMS };
 
 export type ScoreBreakdown = {
     base: number;
@@ -60,12 +61,12 @@ export type DraftResult = {
 };
 
 export type AnalyzeDraftConfig = {
-    metaFocus: MetaFocus;
-    customCurve?: Partial<CustomCurveConfig>;
-    blend30DaysBase: boolean;
+    blend30DaysBase?: boolean;
     minPickratePct?: number;
     /** Optional global logit temperature override (defaults to `GLOBAL_LOGIT_TEMPERATURE`). */
     logitTemperature?: number;
+    /** Optional calibration overrides (defaults to `CALIBRATED_DRAFT_PARAMS`). */
+    params?: Partial<CalibratedDraftParams>;
 };
 
 function resolvePickrateAndBanRate(
@@ -104,12 +105,12 @@ export function analyzeDraft(
     fullDataset: Dataset,
     team: Map<Role, string>,
     enemy: Map<Role, string>,
-    config: AnalyzeDraftConfig,
+    config: AnalyzeDraftConfig = {},
 ): DraftResult {
-    const params = resolveMetaFocusParams(
-        config.metaFocus,
-        config.customCurve,
-    );
+    const params: CalibratedDraftParams = config.params
+        ? { ...CALIBRATED_DRAFT_PARAMS, ...config.params }
+        : CALIBRATED_DRAFT_PARAMS;
+    const blend30DaysBase = config.blend30DaysBase ?? true;
     const temperature =
         config.logitTemperature ?? GLOBAL_LOGIT_TEMPERATURE;
     const roleTotals = getRoleTotals(dataset);
@@ -128,7 +129,7 @@ export function analyzeDraft(
         params,
         roleTotals,
         calibration.roleTotals,
-        config.blend30DaysBase,
+        blend30DaysBase,
         roleTierAvgWinrates,
         calibration.blindPickRisk,
         enemy,
@@ -141,7 +142,7 @@ export function analyzeDraft(
         params,
         roleTotals,
         calibration.roleTotals,
-        config.blend30DaysBase,
+        blend30DaysBase,
         roleTierAvgWinrates,
         calibration.blindPickRisk,
         team,
@@ -154,6 +155,7 @@ export function analyzeDraft(
         calibration,
         effectiveDamping,
         temperature,
+        params.synergyWeight,
     );
     const enemyDuoRating = analyzeDuos(
         fullDataset,
@@ -161,6 +163,7 @@ export function analyzeDraft(
         calibration,
         effectiveDamping,
         temperature,
+        params.synergyWeight,
     );
     const matchupRating = analyzeMatchups(
         fullDataset,
@@ -169,6 +172,7 @@ export function analyzeDraft(
         calibration,
         effectiveDamping,
         temperature,
+        params.matchupWeight,
     );
 
     const allyBlindPickRating = allyChampionRating.championResults.reduce(
@@ -252,10 +256,10 @@ export function analyzeChampions(
     dataset: Dataset,
     fullDataset: Dataset,
     team: Map<Role, string>,
-    params: MetaFocusParams,
+    params: CalibratedDraftParams = CALIBRATED_DRAFT_PARAMS,
     roleTotals: RoleTotals,
     fullRoleTotals: RoleTotals,
-    blend30DaysBase: boolean,
+    blend30DaysBase = true,
     roleTierAvgWinrates?: RoleTierAvgWinrates,
     blindPickRiskMap?: Map<string, Record<Role, number>>,
     opponentTeam?: Map<Role, string>,
@@ -297,10 +301,10 @@ export function analyzeChampion(
     fullDataset: Dataset,
     role: Role,
     championKey: string,
-    params: MetaFocusParams,
+    params: CalibratedDraftParams = CALIBRATED_DRAFT_PARAMS,
     roleTotals: RoleTotals,
     fullRoleTotals: RoleTotals,
-    blend30DaysBase: boolean,
+    blend30DaysBase = true,
     tierAvgWinrate?: number,
     rawBlindPickRisk = 0,
     isDirectLanePicked = false,
@@ -336,7 +340,10 @@ export function analyzeChampion(
         effectiveTierAvg,
         banRate,
     );
-    const rating = logitToCalibratedRating(baseLogit, temperature);
+    const rating = logitToCalibratedRating(
+        baseLogit * (params.baseWeight ?? BASE_COMPONENT_WEIGHT),
+        temperature,
+    );
     const observedWinrate =
         roleData.games > 0
             ? roleData.wins / roleData.games
@@ -386,6 +393,7 @@ export function analyzeDuos(
     calibration: PairCalibration,
     effectiveDamping: number,
     temperature = GLOBAL_LOGIT_TEMPERATURE,
+    synergyWeight = SYNERGY_COMPONENT_WEIGHT,
 ): AnalyzeDuosResult {
     const teamEntries = Array.from(team.entries()).sort((a, b) => a[0] - b[0]);
 
@@ -456,7 +464,7 @@ export function analyzeDuos(
             const dampedRatingLogit =
                 calibratedDeltaLogit * weight * effectiveDamping;
             const rating = logitToCalibratedRating(
-                dampedRatingLogit,
+                dampedRatingLogit * synergyWeight,
                 temperature,
             );
 
@@ -521,6 +529,7 @@ export function analyzeMatchups(
     calibration: PairCalibration,
     effectiveDamping: number,
     temperature = GLOBAL_LOGIT_TEMPERATURE,
+    matchupWeight = MATCHUP_COMPONENT_WEIGHT,
 ): AnalyzeMatchupsResult {
     const matchupResults: AnalyzeMatchupResult[] = [];
     let totalRating = 0;
@@ -595,7 +604,7 @@ export function analyzeMatchups(
             const dampedRatingLogit =
                 calibratedDeltaLogit * weight * effectiveDamping;
             const rating = logitToCalibratedRating(
-                dampedRatingLogit,
+                dampedRatingLogit * matchupWeight,
                 temperature,
             );
 

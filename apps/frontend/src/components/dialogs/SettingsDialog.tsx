@@ -1,11 +1,7 @@
 import { JSXElement, Show, createSignal, onMount } from "solid-js";
-import { ButtonGroup, ButtonGroupOption } from "../common/ButtonGroup";
+import { ButtonGroup } from "../common/ButtonGroup";
 import { InfoTooltip } from "../common/InfoTooltip";
 import { Switch } from "../common/Switch";
-import {
-    MetaFocus,
-    displayNameByMetaFocus,
-} from "@draftgap/core/src/risk/risk-level";
 import { useUser } from "../../contexts/UserContext";
 import { useMedia } from "../../hooks/useMedia";
 import { DraftTablePlacement } from "@draftgap/core/src/models/user/Config";
@@ -18,7 +14,6 @@ import {
     testRiotApiKey,
 } from "../../api/live-api";
 import { cn } from "../../utils/style";
-import { CurveTuner } from "./CurveTuner";
 
 const DEFAULT_RIOT_STATUS: RiotApiKeyStatus = {
     hasKey: false,
@@ -70,9 +65,6 @@ function SettingLabel(props: { label: string; tooltip: JSXElement }) {
 export default function SettingsDialog() {
     const { isDesktop } = useMedia();
     const { config, setConfig } = useUser();
-    const [showCurveTuner, setShowCurveTuner] = createSignal(
-        config.metaFocus === "custom",
-    );
     const [riotKeyInput, setRiotKeyInput] = createSignal("");
     const [riotStatus, setRiotStatus] =
         createSignal<RiotApiKeyStatus>(DEFAULT_RIOT_STATUS);
@@ -148,13 +140,6 @@ export default function SettingsDialog() {
 
     const riotStatusPill = () => getRiotStatusPill(riotStatus());
 
-    const metaFocusOptions: ButtonGroupOption<MetaFocus>[] = MetaFocus.map(
-        (focus) => ({
-            value: focus,
-            label: displayNameByMetaFocus[focus],
-        }),
-    );
-
     const unownedPlacementOptions = [
         {
             value: DraftTablePlacement.Bottom,
@@ -175,54 +160,9 @@ export default function SettingsDialog() {
             <DialogHeader>
                 <DialogTitle>Settings</DialogTitle>
             </DialogHeader>
-            <div>
-                <h3 class="text-3xl uppercase">Draft</h3>
-                <div class="mt-2 mb-1 flex items-center justify-between gap-2">
-                    <SettingLabel
-                        label="Meta focus"
-                        tooltip={
-                            <>
-                                Controls how strongly pickrate and Meta Presence
-                                weight winrate &amp; matchup reliability:
-                                <br />• <strong>Meta</strong>: Strongest focus
-                                on proven high-pickrate staples (accounting for
-                                casual-player WR dilution at high pickrates).
-                                <br />• <strong>Balanced</strong> (Recommended):
-                                Combines winrate with pickrate meta presence
-                                without boosting deeply negative (&lt;48.6% WR)
-                                traps.
-                                <br />• <strong>Pocket</strong>: Lighter
-                                pickrate penalty for niche/OTP picks.
-                                <br />• <strong>Custom</strong>: Fine-tune the
-                                Winrate vs. Pickrate curve with live sliders.
-                            </>
-                        }
-                    />
-                    <button
-                        type="button"
-                        class="text-xs uppercase px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/10 text-neutral-300 transition"
-                        onClick={() => setShowCurveTuner((v) => !v)}
-                    >
-                        {showCurveTuner() ? "Hide Curve Tuner" : "Tune Curve"}
-                    </button>
-                </div>
-                <ButtonGroup
-                    options={metaFocusOptions}
-                    selected={config.metaFocus}
-                    size="sm"
-                    onChange={(value: MetaFocus) => {
-                        setConfig({
-                            metaFocus: value,
-                        });
-                        if (value === "custom") {
-                            setShowCurveTuner(true);
-                        }
-                    }}
-                />
-                <Show when={showCurveTuner()}>
-                    <CurveTuner />
-                </Show>
-                <Show when={isDesktop}>
+            <Show when={isDesktop}>
+                <div>
+                    <h3 class="text-3xl uppercase">Draft</h3>
                     <div class="flex space-x-8 items-center justify-between mt-2">
                         <SettingLabel
                             label="Include hovered ally champions (not yet locked)"
@@ -245,8 +185,8 @@ export default function SettingsDialog() {
                             }
                         />
                     </div>
-                </Show>
-            </div>
+                </div>
+            </Show>
             <div>
                 <h3 class="text-3xl uppercase">UI</h3>
                 <div class="flex space-x-8 items-center justify-between mt-2">

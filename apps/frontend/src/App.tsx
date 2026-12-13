@@ -23,7 +23,6 @@ import AnalysisView from "./components/views/analysis/AnalysisView";
 import IngameDashboardView from "./components/views/cooldowns/IngameDashboardView";
 import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
-import { LowSampleStabilizeBanner } from "./components/draft/LowSampleStabilizeBanner";
 import { ClientState, useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
 import { formatDistance } from "date-fns";
@@ -46,7 +45,6 @@ import { AnalyzeHoverToggle } from "./components/draft/AnalyzeHoverToggle";
 import { useMedia } from "./hooks/useMedia";
 import { buttonVariants } from "./components/common/Button";
 import { cn } from "./utils/style";
-import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "./utils/stabilize";
 import { formatPatch } from "./utils/strings";
 import {
     buildLivePositionSignature,
@@ -59,7 +57,7 @@ import { useTooltip } from "./contexts/TooltipContext";
 tooltip;
 
 const App: Component = () => {
-    const { config, setConfig } = useUser();
+    const { config } = useUser();
     const { currentDraftView, setCurrentDraftView } = useDraftView();
     const { dataset, dataset30Days, isLoaded, isError } = useDataset();
     const { analysisPick, setAnalysisPick, showAnalysisPick } =
@@ -334,14 +332,6 @@ const App: Component = () => {
                                             }
                                             class="hidden lg:block xl:px-8"
                                         />
-                                        <Show
-                                            when={
-                                                currentDraftView().type !==
-                                                "history"
-                                            }
-                                        >
-                                            <LowSampleStabilizeBanner />
-                                        </Show>
                                         <Switch>
                                             <Match
                                                 when={
@@ -424,7 +414,6 @@ const App: Component = () => {
                                         </div>
                                     </Match>
                                     <Match when={inGameView() === "analysis"}>
-                                        <LowSampleStabilizeBanner />
                                         <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
                                             <AnalysisView />
                                         </div>
@@ -473,61 +462,6 @@ const App: Component = () => {
                         <span>Last updated {timeAgo()}</span>
                     </div>
                     <LolClientStatusBadge />
-                    <button
-                        type="button"
-                        aria-pressed={config.blend30DaysBase}
-                        onClick={() =>
-                            setConfig({
-                                blend30DaysBase: !config.blend30DaysBase,
-                            })
-                        }
-                        class={cn(
-                            "px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wide border inline-flex items-center gap-1.5 transition shrink-0",
-                            config.blend30DaysBase
-                                ? "bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/20"
-                                : "bg-neutral-900 border-white/15 text-neutral-400 hover:text-neutral-200 hover:border-white/25",
-                        )}
-                        // @ts-ignore
-                        use:tooltip={{
-                            content: () => (
-                                <div class="max-w-xs text-xs font-body text-neutral-200 leading-snug">
-                                    <Show
-                                        when={config.blend30DaysBase}
-                                        fallback={
-                                            <>
-                                                <strong>Current Patch Only</strong>{" "}
-                                                &mdash; draft stats, builds
-                                                &amp; runes strictly use the
-                                                current patch (no 30D
-                                                fallback).
-                                            </>
-                                        }
-                                    >
-                                        Applies sample-weighted 30-day
-                                        stabilization to draft winrates and
-                                        falls back to 30D builds/runes when
-                                        current-patch games are{" "}
-                                        <strong>
-                                            &lt;{" "}
-                                            {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}
-                                        </strong>
-                                        . Affected stats show a{" "}
-                                        <strong>30D</strong> badge.
-                                    </Show>
-                                </div>
-                            ),
-                        }}
-                    >
-                        <span
-                            class={cn(
-                                "w-1.5 h-1.5 rounded-full shrink-0",
-                                config.blend30DaysBase
-                                    ? "bg-amber-400"
-                                    : "bg-neutral-500",
-                            )}
-                        />
-                        <span>30D Stabilize</span>
-                    </button>
                     <button
                         type="button"
                         disabled={!hasDraftEntries()}

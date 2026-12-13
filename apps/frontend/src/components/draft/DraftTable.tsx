@@ -393,7 +393,7 @@ export default function DraftTable() {
             header: () => (
                 <div class="flex items-center justify-end gap-1">
                     <span>Pickrate</span>
-                    <InfoTooltip content="Match pickrate of this champion in this role on the current patch. Combined with winrate to penalize low-pickrate OTP outliers." />
+                    <InfoTooltip content="Match pickrate of this champion in this role on the current patch (extreme < 0.25% off-meta picks receive gentle statistical shrinkage)." />
                 </div>
             ),
             accessorFn: (suggestion) => suggestion.pickratePct ?? 0,

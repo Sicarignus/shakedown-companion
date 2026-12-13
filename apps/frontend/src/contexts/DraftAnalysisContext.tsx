@@ -269,9 +269,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     );
 
     const draftAnalysisConfig = () => ({
-        metaFocus: config.metaFocus,
-        customCurve: { ...config.customCurve },
-        blend30DaysBase: config.blend30DaysBase,
+        blend30DaysBase: true,
         minPickratePct: config.minPickratePct,
     });
 

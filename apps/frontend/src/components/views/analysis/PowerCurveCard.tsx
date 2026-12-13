@@ -83,9 +83,8 @@ export function PowerCurveCard(props: Props) {
 
             <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-body text-neutral-500 border-t border-white/[0.06] pt-2">
                 <span>
-                    Pure game-phase scaling shape from 30-day time buckets
-                    (prior = 50 games), centered on your team&apos;s true Draft
-                    Score.
+                    Calibrated game-phase scaling curve from 30-day time buckets
+                    (prior = 50 games), anchored on your Draft Score.
                 </span>
                 <div class="flex items-center gap-3 shrink-0">
                     <span class="text-blue-400 font-semibold">

@@ -1,11 +1,19 @@
 import { Role } from "../models/Role";
 import { logit, logitToRating, ratingToLogit, sigmoid } from "../rating/ratings";
-import { MetaFocusParams } from "../risk/risk-level";
+import type { MetaFocusParams } from "../risk/risk-level";
 
-export const PAIR_RELIABILITY_K_LANE = 450;
-export const PAIR_RELIABILITY_K_CROSS = 1500;
+export const PAIR_RELIABILITY_K_LANE = 500;
+export const PAIR_RELIABILITY_K_CROSS = 1400;
 export const PAIR_SMALL_SAMPLE_PRIOR = 50;
-export const GLOBAL_LOGIT_TEMPERATURE = 0.55;
+export const GLOBAL_LOGIT_TEMPERATURE = 1.0;
+export const BASE_COMPONENT_WEIGHT = 0.85;
+export const MATCHUP_COMPONENT_WEIGHT = 1.33;
+export const SYNERGY_COMPONENT_WEIGHT = 1.13;
+export const DEFAULT_BASE_PRIOR_GAMES = 180;
+export const DEFAULT_PICKRATE_REF_PCT = 0.25;
+export const DEFAULT_LOW_PICKRATE_PENALTY = 3.0;
+export const DEFAULT_META_PRESENCE_BONUS = 0.25;
+export const DEFAULT_BLIND_PICK_RISK_WEIGHT = 0.35;
 
 const TRUST_SMOOTHING_LOGIT = 0.02;
 
@@ -149,7 +157,7 @@ export function computeEffectiveBaseLogit(
     fullGames: number,
     matchPickratePct: number,
     params: MetaFocusParams,
-    blend30DaysBase: boolean,
+    blend30DaysBase = true,
     tierAvgWinrate = 0.5,
     banRate = 0,
 ) {
@@ -225,10 +233,11 @@ export function computeEffectiveBaseRating(
     fullGames: number,
     matchPickratePct: number,
     params: MetaFocusParams,
-    blend30DaysBase: boolean,
+    blend30DaysBase = true,
     tierAvgWinrate = 0.5,
     banRate = 0,
     temperature = GLOBAL_LOGIT_TEMPERATURE,
+    baseWeight = BASE_COMPONENT_WEIGHT,
 ) {
     return logitToCalibratedRating(
         computeEffectiveBaseLogit(
@@ -241,7 +250,7 @@ export function computeEffectiveBaseRating(
             blend30DaysBase,
             tierAvgWinrate,
             banRate,
-        ),
+        ) * baseWeight,
         temperature,
     );
 }

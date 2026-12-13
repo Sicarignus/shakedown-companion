@@ -71,7 +71,7 @@ export function VerdictBanner(props: Props) {
             {
                 label: "Champ Strength",
                 value: b.base,
-                tip: "Net Ally vs Enemy base champion strength (pickrate-adjusted)",
+                tip: "Net Ally vs Enemy base champion strength (Empirical-Bayes stabilized with gentle < 0.25% outlier protection)",
             },
             {
                 label: "5v5 Matchups",
@@ -109,7 +109,7 @@ export function VerdictBanner(props: Props) {
                             use:tooltip={{
                                 content: (
                                     <>
-                                        30D Stabilize is ON: draft winrates
+                                        Automatic 30D Blend: draft winrates
                                         apply sample-weighted 30-day
                                         stabilization to damp small
                                         current-patch samples (picks &lt;{" "}

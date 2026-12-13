@@ -255,7 +255,7 @@ describe("Draft Analysis & History UI helpers", () => {
         ]);
         const enemy = new Map<Role, string>([[Role.Top, "kayle"]]);
 
-        // 1. Anchored to Draft Score 54.33%: mean across all 5 buckets MUST match 54.33% despite raw 30d base diff
+        // 1. Anchored to Draft Score 54.33%: early 0-20 bucket uses gamma0=4.600 and swings cleanly above 54.33%, while late 35+ (gamma4=2.844) swings below
         const anchoredHigh = computeSmoothedScalingCurve(
             ally,
             enemy,
@@ -264,12 +264,11 @@ describe("Draft Analysis & History UI helpers", () => {
             54.33,
         );
         expect(anchoredHigh.points).toHaveLength(5);
-        expect(anchoredHigh.meanAnchoredPct).toBeCloseTo(54.33, 6);
-        const shiftSum = anchoredHigh.points.reduce(
-            (sum, p) => sum + p.tempoShiftPct,
-            0,
+        expect(anchoredHigh.actualDraftScorePct).toBeCloseTo(54.33, 6);
+        // 25-30m bucket has gamma2 = 0.327 while 0-20m has gamma0 = 4.600
+        expect(anchoredHigh.points[0]!.anchoredWinratePct).toBeGreaterThan(
+            anchoredHigh.points[2]!.anchoredWinratePct,
         );
-        expect(shiftSum).toBeCloseTo(0, 8);
         expect(anchoredHigh.points[0]!.anchoredWinratePct).toBeGreaterThan(
             54.33,
         );
@@ -280,7 +279,7 @@ describe("Draft Analysis & History UI helpers", () => {
             true,
         );
 
-        // 2. When centered on 50%, flip cleanly detects Early Ally -> Late Enemy
+        // 2. When centered on 50%, flip cleanly detects Early Ally -> Late Enemy with strong calibrated swing
         const anchoredEven = computeSmoothedScalingCurve(
             ally,
             enemy,
@@ -288,13 +287,12 @@ describe("Draft Analysis & History UI helpers", () => {
             sparseCurrent,
             50,
         );
-        expect(anchoredEven.meanAnchoredPct).toBeCloseTo(50, 6);
-        expect(anchoredEven.points[0]!.anchoredWinratePct).toBeGreaterThan(50);
-        expect(anchoredEven.points[4]!.anchoredWinratePct).toBeLessThan(50);
+        expect(anchoredEven.points[0]!.anchoredWinratePct).toBeGreaterThan(55);
+        expect(anchoredEven.points[4]!.anchoredWinratePct).toBeLessThan(45);
         expect(anchoredEven.tempoCallout.headline).toContain("Ally favored early");
         expect(anchoredEven.tempoCallout.headline).toContain("Enemy");
 
-        // 3. Even if forced onto ultra-sparse 0/10 bucket with no 30-day data, Bayesian shrinkage bounds shift safely
+        // 3. Even if forced onto ultra-sparse 0/10 bucket with no 30-day data, Bayesian shrinkage bounds shift safely within display bounds
         const sparseOnly = computeSmoothedScalingCurve(
             new Map([[Role.Jungle, "riven"]]),
             new Map(),
@@ -302,10 +300,12 @@ describe("Draft Analysis & History UI helpers", () => {
             undefined,
             52,
         );
-        expect(sparseOnly.meanAnchoredPct).toBeCloseTo(52, 6);
-        expect(sparseOnly.points[0]!.anchoredWinratePct).toBeGreaterThan(40);
+        expect(sparseOnly.points[0]!.anchoredWinratePct).toBeGreaterThanOrEqual(
+            25,
+        );
+        expect(sparseOnly.points[0]!.anchoredWinratePct).toBeLessThan(52);
 
-        // 4. Zero-game / missing bucket is skipped safely while keeping sum(tempoShiftPct) === 0
+        // 4. Zero-game / missing bucket is skipped safely while returning anchored baseline in bucket 0
         const withMissing = createViewTestDataset({
             testChamp: {
                 [Role.Top]: {
@@ -328,7 +328,7 @@ describe("Draft Analysis & History UI helpers", () => {
         );
         expect(zeroSafe.points[0]!.allyValidCount).toBe(0);
         expect(zeroSafe.points[0]!.anchoredWinratePct).toBeCloseTo(51.5, 6);
-        expect(zeroSafe.meanAnchoredPct).toBeCloseTo(51.5, 6);
+        expect(zeroSafe.points[1]!.anchoredWinratePct).toBeGreaterThan(51.5);
     });
 
     test("extractDraftInsights & buildLaneBoardRows identify top matchup, cross-role threat, duo outliers, damage skew, and canonical rows", () => {
