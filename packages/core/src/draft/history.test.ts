@@ -565,7 +565,6 @@ describe("Draft History & Ban Persistence", () => {
             dataset,
             dataset,
             {
-                metaFocus: "balanced",
                 blend30DaysBase: false,
                 minPickratePct: 0,
             },

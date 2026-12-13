@@ -8,24 +8,17 @@ import {
 import { createStore } from "solid-js/store";
 import { Role } from "@draftgap/core/src/models/Role";
 import { DraftGapConfig } from "@draftgap/core/src/models/user/Config";
-import {
-    DEFAULT_CUSTOM_CURVE,
-    normalizeCustomCurve,
-    normalizeMetaFocus,
-} from "@draftgap/core/src/risk/risk-level";
 
 type FavouritePick = `${string}:${Role}`;
 
-const CURRENT_CONFIG_VERSION = 3;
+const CURRENT_CONFIG_VERSION = 4;
 const VALID_MIN_PICKRATES = new Set([0, 0.5, 1, 2]);
 const DEFAULT_MIN_PICKRATE_PCT = 1;
 
 const DEFAULT_CONFIG: DraftGapConfig = {
     // DRAFT CONFIG
     configVersion: CURRENT_CONFIG_VERSION,
-    metaFocus: "balanced",
-    customCurve: { ...DEFAULT_CUSTOM_CURVE },
-    blend30DaysBase: false,
+    blend30DaysBase: true,
     minPickratePct: DEFAULT_MIN_PICKRATE_PCT,
     analyzeHovers: true,
 
@@ -77,6 +70,8 @@ function createConfig() {
     const cleanedInitialConfig = { ...partialInitialConfig };
     delete cleanedInitialConfig.banPlacement;
     delete cleanedInitialConfig.defaultStatsSite;
+    delete cleanedInitialConfig.metaFocus;
+    delete cleanedInitialConfig.customCurve;
 
     const savedVersion =
         typeof partialInitialConfig.configVersion === "number"
@@ -91,12 +86,8 @@ function createConfig() {
         ...DEFAULT_CONFIG,
         ...cleanedInitialConfig,
         configVersion: CURRENT_CONFIG_VERSION,
-        metaFocus: normalizeMetaFocus(partialInitialConfig.metaFocus),
-        customCurve: normalizeCustomCurve(partialInitialConfig.customCurve),
-        blend30DaysBase:
-            typeof partialInitialConfig.blend30DaysBase === "boolean"
-                ? partialInitialConfig.blend30DaysBase
-                : DEFAULT_CONFIG.blend30DaysBase,
+        // 30D stabilization is permanently active on the calibrated single model.
+        blend30DaysBase: true,
         showFavouritesAtTop:
             typeof partialInitialConfig.showFavouritesAtTop === "boolean"
                 ? partialInitialConfig.showFavouritesAtTop

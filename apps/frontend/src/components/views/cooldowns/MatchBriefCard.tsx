@@ -179,26 +179,24 @@ export function MatchBriefCard() {
                     <h2 class="text-base sm:text-lg font-semibold tracking-wide uppercase text-neutral-100 truncate">
                         Match Brief
                     </h2>
-                    <Show when={config.blend30DaysBase}>
-                        <span
-                            data-tooltip-delay="100"
-                            class="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-amber-500/15 border border-amber-400/45 text-amber-200 leading-none cursor-default"
-                            // @ts-ignore
-                            use:tooltip={{
-                                placement: "top",
-                                content: () => (
-                                    <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
-                                        30D Stabilize is ON: Draft Verdict
-                                        applies sample-weighted 30-day
-                                        stabilization to damp small
-                                        current-patch samples.
-                                    </span>
-                                ),
-                            }}
-                        >
-                            30D BLEND
-                        </span>
-                    </Show>
+                    <span
+                        data-tooltip-delay="100"
+                        class="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-amber-500/15 border border-amber-400/45 text-amber-200 leading-none cursor-default"
+                        // @ts-ignore
+                        use:tooltip={{
+                            placement: "top",
+                            content: () => (
+                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                    Automatic 30D Blend: Draft Verdict
+                                    applies sample-weighted 30-day
+                                    stabilization to damp small
+                                    current-patch samples (&lt; 1,000 games).
+                                </span>
+                            ),
+                        }}
+                    >
+                        30D BLEND
+                    </span>
                 </div>
 
                 <Show when={hasValid5v5Teams()}>

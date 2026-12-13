@@ -4,15 +4,15 @@ A League of Legends desktop draft analyzer, champion builds & runes companion, a
 
 ## Core Features
 
-### 1. Live Draft Assistant & 5v5 Analysis
-- **Calibrated Draft Score (50.0% Baseline):** Log-odds scoring combining champion base strength (tier-normalized with pickrate meta presence), 5v5 cross-lane matchups, allied duo synergies, and optional blind-pick risk.
-- **Tactical Draft Analysis:** Full **5v5 Lane Board** showing `Base · 5v5 MU · Duo` impact deltas with per-opponent matchup hover tooltips, damage distribution alerts, Draft Verdict summary, early/mid/late Power Curve, and Counter/Threat ban recommendations.
-- **Meta Focus Controls:** Preset profiles (**Meta**, **Balanced**, **Pocket**) plus interactive **Custom** curve sliders, alongside **Draft History** tracking with automatic post-game Win/Loss reconciliation.
+### 1. Out-of-Sample Calibrated Draft Engine & 5v5 Analysis
+- **Validated Draft Score (50.0% Zero-Sum Baseline):** Single out-of-sample calibrated log-odds model validated on 51,000+ ranked Emerald+ matches (`T = 1.00`, Empirical-Bayes priors `180` / `500` / `1400`, calibrated component weights `0.85` base / `1.33` matchups / `1.13` synergy, gentle outlier shrinkage below `0.25%` pickrate, and blind-pick CVaR safety while direct lane opponents remain unpicked).
+- **Tactical Draft Analysis:** Full **5v5 Lane Board** showing `Base · 5v5 MU · Duo` impact deltas with per-opponent matchup hover tooltips, damage distribution alerts, Draft Verdict summary, calibrated **Power Curve** (bucket-calibrated early/mid/late win-chance multipliers anchored on Draft Score), and Counter/Threat ban recommendations.
+- **Streamlined Controls & Draft History:** Clean pickrate filter, hover toggles, favorites pinning, and **Draft History** tracking with automatic post-game Win/Loss reconciliation.
 
-### 2. Transparent `30D Stabilize` (`< 1,000` Games Rule)
-- Single header pill (**30D Stabilize**) controls both draft stat stabilization and build fallbacks:
-  - **ON:** Applies sample-weighted 30-day stabilization to draft winrates and automatically uses 30-day build/rune snapshots whenever a champion-role has `< 1,000` current-patch games (clearly marked with `30D`, `30D DATA`, and `30D BLEND` badges).
-  - **OFF:** Uses strictly current-patch stats and displays a non-intrusive amber low-sample banner with a 1-click enable button whenever any drafted pick drops below `1,000` current-patch games.
+### 2. Automatic `30D` Stabilization (`< 1,000` Games Rule)
+- Always active automatically so thin early-patch stats or flex roles stay reliable without manual toggling:
+  - Draft winrates apply smooth sample-weighted 30-day Empirical-Bayes stabilization, and builds/runes seamlessly fall back to 30-day snapshots whenever a champion-role has `< 1,000` current-patch games.
+  - Affected champions and summaries show passive **`30D`**, **`30D DATA`**, and **`30D BLEND`** badges with exact sample tooltips.
 
 ### 3. Empirical Builds, Runes, Lv 1–6 Skills & Support Upgrades
 - **Pure Empirical Core Builds (No Synthetic Mashups):** Aggregated directly from Lolalytics `build-itemset` (`itemSet3..5`) preserving exact purchase order, excluding Mejai's Soulstealer and shop-exclusive duplicates:

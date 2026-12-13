@@ -2,14 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { analyzeDraft, AnalyzeDraftConfig } from "./analysis";
 import { getPairCalibration, getRoleTierAvgWinrates } from "./calibration";
 import {
+    BASE_COMPONENT_WEIGHT,
     BLEND_30_DAYS_PRIOR_GAMES,
     GLOBAL_LOGIT_TEMPERATURE,
+    MATCHUP_COMPONENT_WEIGHT,
+    PAIR_RELIABILITY_K_CROSS,
+    PAIR_RELIABILITY_K_LANE,
+    SYNERGY_COMPONENT_WEIGHT,
     computeEffectiveBaseLogit,
     getEffectiveInteractionDamping,
     getEffectivePickratePct,
     getPairReliability,
 } from "./scoring";
 import {
+    SCALING_BUCKET_GAMMA,
     buildLaneBoardRows,
     computeSmoothedScalingCurve,
     extractDraftInsights,
@@ -25,14 +31,13 @@ import { Dataset, removeRankBias } from "../models/dataset/Dataset";
 import { defaultChampionRoleData } from "../models/dataset/ChampionRoleData";
 import { Role } from "../models/Role";
 import { logit, ratingToLogit, sigmoid } from "../rating/ratings";
-import { metaFocusParams } from "../risk/risk-level";
+import { CALIBRATED_DRAFT_PARAMS } from "../risk/risk-level";
 import predictRoles, {
     getTeamComps,
     predictConditionalRolesForTeam,
 } from "../role/role-predictor";
 
 const BALANCED_CONFIG: AnalyzeDraftConfig = {
-    metaFocus: "balanced",
     blend30DaysBase: false,
     minPickratePct: 0,
 };
@@ -82,12 +87,12 @@ function createSyntheticDataset(
 }
 
 describe("DraftGap statistical improvements", () => {
-    test("54% winrate at 5% pickrate outranks 55% winrate at 1% pickrate", () => {
+    test("54% winrate at 5% pickrate outranks 55% winrate ultra-low <0.25% PR outlier", () => {
         // Total role games = 200,000 => match pickrate = (games / 200000) * 200
-        // Filler has 188,000 games (94% share), otp has 1,000 games (1% match PR), meta has 5,000 games (5% match PR)
+        // ultraLowOtp has 150 games (0.15% match PR < 0.25% trust center), meta has 5,000 games (5% match PR)
         const dataset = createSyntheticDataset({
-            filler: { [Role.Middle]: { games: 194000, winrate: 0.5 } },
-            otp: { [Role.Middle]: { games: 1000, winrate: 0.55 } },
+            filler: { [Role.Middle]: { games: 194850, winrate: 0.5 } },
+            ultraLowOtp: { [Role.Middle]: { games: 150, winrate: 0.55 } },
             meta: { [Role.Middle]: { games: 5000, winrate: 0.54 } },
         });
 
@@ -103,7 +108,7 @@ describe("DraftGap statistical improvements", () => {
             (s) => s.championKey === "meta" && s.role === Role.Middle,
         );
         const otpIdx = suggestions.findIndex(
-            (s) => s.championKey === "otp" && s.role === Role.Middle,
+            (s) => s.championKey === "ultraLowOtp" && s.role === Role.Middle,
         );
         expect(metaIdx).toBeLessThan(otpIdx);
         expect(suggestions[metaIdx]!.draftResult.winrate).toBeGreaterThan(
@@ -111,7 +116,7 @@ describe("DraftGap statistical improvements", () => {
         );
     });
 
-    test("54.09% winrate at 1.5% pickrate outranks 51.21% at 2.8% in both balanced and meta", () => {
+    test("54.09% winrate at 1.5% pickrate outranks 51.21% at 2.8% under calibrated model", () => {
         // Total role games = 2,000,000 => match pickrate = (games / 2000000) * 200
         // 1.5% match PR = 15,000 games, 2.8% match PR = 28,000 games
         const dataset = createSyntheticDataset({
@@ -120,26 +125,24 @@ describe("DraftGap statistical improvements", () => {
             lowerWr: { [Role.Jungle]: { games: 28000, winrate: 0.5121 } },
         });
 
-        for (const metaFocus of ["balanced", "meta"] as const) {
-            const suggestions = getSuggestions(
-                dataset,
-                dataset,
-                new Map(),
-                new Map(),
-                { ...BALANCED_CONFIG, metaFocus },
-            );
-            const highWrIdx = suggestions.findIndex(
-                (s) => s.championKey === "highWr" && s.role === Role.Jungle,
-            );
-            const lowerWrIdx = suggestions.findIndex(
-                (s) => s.championKey === "lowerWr" && s.role === Role.Jungle,
-            );
-            expect(highWrIdx).toBeLessThan(lowerWrIdx);
-            expect(suggestions[highWrIdx]!.winrate).toBeCloseTo(0.5409, 4);
-        }
+        const suggestions = getSuggestions(
+            dataset,
+            dataset,
+            new Map(),
+            new Map(),
+            BALANCED_CONFIG,
+        );
+        const highWrIdx = suggestions.findIndex(
+            (s) => s.championKey === "highWr" && s.role === Role.Jungle,
+        );
+        const lowerWrIdx = suggestions.findIndex(
+            (s) => s.championKey === "lowerWr" && s.role === Role.Jungle,
+        );
+        expect(highWrIdx).toBeLessThan(lowerWrIdx);
+        expect(suggestions[highWrIdx]!.winrate).toBeCloseTo(0.5409, 4);
     });
 
-    test("popular meta staple outranks mid-PR pick without boosting negative-WR high-PR picks", () => {
+    test("high-WR 3% pick outranks lower-WR staple while negative-WR high-PR traps stay below 50%", () => {
         // Total role games = 200,000 => match pickrate = (games / 200000) * 200
         const dataset = createSyntheticDataset({
             filler: { [Role.Middle]: { games: 173060, winrate: 0.5 } },
@@ -148,29 +151,27 @@ describe("DraftGap statistical improvements", () => {
             trapHighPr: { [Role.Middle]: { games: 12850, winrate: 0.4843 } }, // 12.85% PR, <50% WR
         });
 
-        for (const metaFocus of ["balanced", "meta"] as const) {
-            const suggestions = getSuggestions(
-                dataset,
-                dataset,
-                new Map(),
-                new Map(),
-                { ...BALANCED_CONFIG, metaFocus },
-            );
-            const stapleIdx = suggestions.findIndex(
-                (s) => s.championKey === "staple",
-            );
-            const nicheIdx = suggestions.findIndex(
-                (s) => s.championKey === "niche",
-            );
-            const trapIdx = suggestions.findIndex(
-                (s) => s.championKey === "trapHighPr",
-            );
-            expect(stapleIdx).toBeLessThan(nicheIdx);
-            expect(suggestions[trapIdx]!.draftResult.winrate).toBeLessThan(0.5);
-        }
+        const suggestions = getSuggestions(
+            dataset,
+            dataset,
+            new Map(),
+            new Map(),
+            BALANCED_CONFIG,
+        );
+        const stapleIdx = suggestions.findIndex(
+            (s) => s.championKey === "staple",
+        );
+        const nicheIdx = suggestions.findIndex(
+            (s) => s.championKey === "niche",
+        );
+        const trapIdx = suggestions.findIndex(
+            (s) => s.championKey === "trapHighPr",
+        );
+        expect(nicheIdx).toBeLessThan(stapleIdx);
+        expect(suggestions[trapIdx]!.draftResult.winrate).toBeLessThan(0.5);
     });
 
-    test("extreme-pickrate near-50% champion receives dilution meta bonus while 48.4% remains unboosted", () => {
+    test("sub-50% high-pickrate champion (Kai'Sa archetype) stays below 50% and outranks deeply negative pick", () => {
         // Total role games = 200,000 => match pickrate = (games / 200000) * 200
         const dataset = createSyntheticDataset({
             filler: { [Role.Bottom]: { games: 165290, winrate: 0.5 } },
@@ -191,40 +192,40 @@ describe("DraftGap statistical improvements", () => {
         const leeIdx = suggestions.findIndex(
             (s) => s.championKey === "leeLike",
         );
-        expect(suggestions[kaisaIdx]!.draftResult.winrate).toBeGreaterThan(0.5);
+        expect(kaisaIdx).toBeLessThan(leeIdx);
+        expect(suggestions[kaisaIdx]!.draftResult.winrate).toBeLessThan(0.502);
         expect(suggestions[leeIdx]!.draftResult.winrate).toBeLessThan(0.495);
     });
 
-    test("custom curve parameters override preset shape when metaFocus is custom", () => {
+    test("calibrated params override in AnalyzeDraftConfig supports heavy meta-damping diagnostics", () => {
         const dataset = createSyntheticDataset({
             filler: { [Role.Middle]: { games: 185910, winrate: 0.5 } },
             staple: { [Role.Middle]: { games: 11040, winrate: 0.5139 } },
             niche: { [Role.Middle]: { games: 3050, winrate: 0.5231 } },
         });
 
-        const pocketLikeCustom = getSuggestions(
+        const heavyMeta = getSuggestions(
             dataset,
             dataset,
             new Map(),
             new Map(),
             {
                 ...BALANCED_CONFIG,
-                metaFocus: "custom",
-                customCurve: {
-                    pickrateRefPct: 0.85,
+                params: {
+                    pickrateRefPct: 3.0,
                     pickrateExponent: 1.5,
-                    lowPickratePenalty: 1.5,
-                    metaPresenceBonus: 0.5,
+                    lowPickratePenalty: 4.5,
+                    metaPresenceBonus: 3.0,
                 },
             },
         );
-        const stapleIdx = pocketLikeCustom.findIndex(
+        const stapleIdx = heavyMeta.findIndex(
             (s) => s.championKey === "staple",
         );
-        const nicheIdx = pocketLikeCustom.findIndex(
+        const nicheIdx = heavyMeta.findIndex(
             (s) => s.championKey === "niche",
         );
-        expect(nicheIdx).toBeLessThan(stapleIdx);
+        expect(stapleIdx).toBeLessThan(nicheIdx);
     });
 
     test("bad low-pickrate champion is never boosted above solid meta champion", () => {
@@ -251,7 +252,7 @@ describe("DraftGap statistical improvements", () => {
         expect(metaIdx).toBeLessThan(trollIdx);
     });
 
-    test("base winrate uses current patch by default and ignores 30-day buff lag", () => {
+    test("blend30DaysBase defaults to true in core and explicit false uses current patch only", () => {
         const currentPatch = createSyntheticDataset({
             filler: { [Role.Middle]: { games: 190000, winrate: 0.5 } },
             buffed: { [Role.Middle]: { games: 10000, winrate: 0.53 } },
@@ -261,6 +262,19 @@ describe("DraftGap statistical improvements", () => {
             buffed: { [Role.Middle]: { games: 10000, winrate: 0.46 } },
         });
 
+        const defaultBlended = analyzeDraft(
+            currentPatch,
+            old30Days,
+            new Map([[Role.Middle, "buffed"]]),
+            new Map(),
+        );
+        const explicitBlended = analyzeDraft(
+            currentPatch,
+            old30Days,
+            new Map([[Role.Middle, "buffed"]]),
+            new Map(),
+            { ...BALANCED_CONFIG, blend30DaysBase: true },
+        );
         const pureCurrent = analyzeDraft(
             currentPatch,
             old30Days,
@@ -268,16 +282,10 @@ describe("DraftGap statistical improvements", () => {
             new Map(),
             BALANCED_CONFIG,
         );
-        const blended = analyzeDraft(
-            currentPatch,
-            old30Days,
-            new Map([[Role.Middle, "buffed"]]),
-            new Map(),
-            { ...BALANCED_CONFIG, blend30DaysBase: true },
-        );
 
+        expect(defaultBlended.winrate).toBeCloseTo(explicitBlended.winrate, 10);
         expect(pureCurrent.winrate).toBeGreaterThan(0.5);
-        expect(pureCurrent.winrate).toBeGreaterThan(blended.winrate);
+        expect(pureCurrent.winrate).toBeGreaterThan(defaultBlended.winrate);
     });
 
     test("Blend Last 30 Days uses 3000 pseudo-game prior to damp Day-1 spikes in both Draft Analysis and Suggestions", () => {
@@ -309,11 +317,11 @@ describe("DraftGap statistical improvements", () => {
             new Map(),
             { ...BALANCED_CONFIG, blend30DaysBase: true },
         );
-        // Verify calibrated damping: blended winrate pulls strongly down toward ~50.23% from ~50.56% unblended
+        // Verify calibrated damping: blended winrate pulls strongly down toward ~50.8% from ~54% unblended
         expect(blendedSpike.draftScore).toBeLessThan(
-            unblendedSpike.draftScore - 0.25,
+            unblendedSpike.draftScore - 1.0,
         );
-        expect(blendedSpike.draftScore).toBeLessThan(50.4);
+        expect(blendedSpike.draftScore).toBeLessThan(51.5);
 
         // And suggestions list reflects the exact same 3000 pseudo-game blending: stable_staple outranks spiked Day-1 Yasuo Bot
         const suggestionsBlended = getSuggestions(
@@ -333,7 +341,7 @@ describe("DraftGap statistical improvements", () => {
         expect(stapleIdx).toBeLessThan(spikeIdx);
 
         // Verify exact logit weight directly matches 3000 pseudo-games cap even when 30d has 50,000 games
-        const params = metaFocusParams.balanced;
+        const params = CALIBRATED_DRAFT_PARAMS;
         const atCap = computeEffectiveBaseLogit(
             553 * 0.568,
             553,
@@ -618,7 +626,7 @@ describe("DraftGap statistical improvements", () => {
     });
 
     test("smooth log-odds base curve has no discontinuity around tier average and handles logits cleanly", () => {
-        const params = metaFocusParams.balanced;
+        const params = CALIBRATED_DRAFT_PARAMS;
         const wrValues = [0.497, 0.498, 0.499, 0.5, 0.501, 0.502, 0.503];
         const scores = wrValues.map((wr) =>
             sigmoid(
@@ -856,14 +864,12 @@ describe("DraftGap statistical improvements", () => {
             { championKey: "aTop", games: 8000, wins: 4400 };
 
         const fullDampCfg: AnalyzeDraftConfig = {
-            metaFocus: "custom",
-            customCurve: { interactionDamping: 1.0 },
+            params: { interactionDamping: 1.0 },
             blend30DaysBase: false,
             minPickratePct: 0,
         };
         const dampedCfg: AnalyzeDraftConfig = {
-            metaFocus: "custom",
-            customCurve: { interactionDamping: 0.75 },
+            params: { interactionDamping: 0.75 },
             blend30DaysBase: false,
             minPickratePct: 0,
         };
@@ -938,8 +944,8 @@ describe("DraftGap statistical improvements", () => {
         }
     });
 
-    test("multiplicative wPR trust is strictly monotonic across all pickrates and presets filter by minPickratePct", () => {
-        const params = metaFocusParams.balanced;
+    test("multiplicative wPR trust is strictly monotonic across all pickrates and minPickratePct filters cleanly", () => {
+        const params = CALIBRATED_DRAFT_PARAMS;
         for (const pr of [0.07, 0.22, 0.5, 1.0, 2.3, 10.0]) {
             let prev = -Infinity;
             for (let wr = 0.44; wr <= 0.6; wr += 0.005) {
@@ -984,7 +990,7 @@ describe("DraftGap statistical improvements", () => {
         );
         expect(lowPrBad).toBeLessThan(highPrBad);
 
-        // Preset minPickratePct defaults: meta 1.5%, balanced 1.0%, pocket 0.2%
+        // minPickratePct filtering (defaults to 1.0% when omitted)
         const dataset = createSyntheticDataset({
             filler: { [Role.Middle]: { games: 196800, winrate: 0.5 } },
             ultraNiche: { [Role.Middle]: { games: 100, winrate: 0.54 } }, // 0.1% PR
@@ -993,10 +999,9 @@ describe("DraftGap statistical improvements", () => {
             metaPick: { [Role.Middle]: { games: 2000, winrate: 0.51 } }, // 2.0% PR
         });
 
-        const getKeys = (metaFocus: "meta" | "balanced" | "pocket" | "custom", minPickratePct?: number) =>
+        const getKeys = (minPickratePct?: number) =>
             new Set(
                 getSuggestions(dataset, dataset, new Map(), new Map(), {
-                    metaFocus,
                     blend30DaysBase: false,
                     minPickratePct,
                 })
@@ -1004,21 +1009,16 @@ describe("DraftGap statistical improvements", () => {
                     .map((s) => s.championKey),
             );
 
-        const metaSet = getKeys("meta");
-        expect(metaSet.has("metaPick")).toBe(true);
-        expect(metaSet.has("midPick")).toBe(false);
-        expect(metaSet.has("pocketPick")).toBe(false);
+        const defaultSet = getKeys();
+        expect(defaultSet.has("metaPick")).toBe(true);
+        expect(defaultSet.has("midPick")).toBe(true);
+        expect(defaultSet.has("pocketPick")).toBe(false);
 
-        const balancedSet = getKeys("balanced");
-        expect(balancedSet.has("metaPick")).toBe(true);
-        expect(balancedSet.has("midPick")).toBe(true);
-        expect(balancedSet.has("pocketPick")).toBe(false);
+        const pointFourSet = getKeys(0.4);
+        expect(pointFourSet.has("pocketPick")).toBe(true);
+        expect(pointFourSet.has("ultraNiche")).toBe(false);
 
-        const pocketSet = getKeys("pocket");
-        expect(pocketSet.has("pocketPick")).toBe(true);
-        expect(pocketSet.has("ultraNiche")).toBe(false);
-
-        const allSet = getKeys("balanced", 0);
+        const allSet = getKeys(0);
         expect(allSet.has("ultraNiche")).toBe(true);
     });
 
@@ -1820,8 +1820,18 @@ describe("Open-role suggestion filtering, hovers & conditional multi-role probab
         ).toEqual([`taliyah:${Role.Middle}`, `taliyah:${Role.Jungle}`]);
     });
 
-    test("GLOBAL_LOGIT_TEMPERATURE = 0.55 preserves 100% rank invariance, strict symmetry, single-scaling across views, and breakdown additivity", () => {
-        expect(GLOBAL_LOGIT_TEMPERATURE).toBe(0.55);
+    test("Stage 11 Holdout-calibrated parameters, Option A <1% fairness, zero-sum symmetry, and curve alignment", () => {
+        expect(GLOBAL_LOGIT_TEMPERATURE).toBe(1.0);
+        expect(BASE_COMPONENT_WEIGHT).toBe(0.85);
+        expect(MATCHUP_COMPONENT_WEIGHT).toBe(1.33);
+        expect(SYNERGY_COMPONENT_WEIGHT).toBe(1.13);
+        expect(PAIR_RELIABILITY_K_LANE).toBe(500);
+        expect(PAIR_RELIABILITY_K_CROSS).toBe(1400);
+        expect(CALIBRATED_DRAFT_PARAMS.basePriorGames).toBe(180);
+        expect(CALIBRATED_DRAFT_PARAMS.pickrateRefPct).toBe(0.25);
+        expect(CALIBRATED_DRAFT_PARAMS.lowPickratePenalty).toBe(3.0);
+        expect(CALIBRATED_DRAFT_PARAMS.metaPresenceBonus).toBe(0.25);
+        expect(SCALING_BUCKET_GAMMA).toEqual([4.6, 3.319, 0.327, 2.63, 2.844]);
 
         const dataset = createSyntheticDataset({
             fillerTop: { [Role.Top]: { games: 160000, winrate: 0.5 } },
@@ -1920,7 +1930,7 @@ describe("Open-role suggestion filtering, hovers & conditional multi-role probab
             [Role.Support, "eSup"],
         ]);
 
-        // 1. 100% rank invariance between T = 0.55 (default) and T = 1.0
+        // 1. 100% rank invariance between default T = 1.0 and T = 0.55
         const sugCal = getSuggestions(
             dataset,
             dataset,
@@ -1928,44 +1938,44 @@ describe("Open-role suggestion filtering, hovers & conditional multi-role probab
             enemy,
             BALANCED_CONFIG,
         );
-        const sugRaw = getSuggestions(
+        const sugHalf = getSuggestions(
             dataset,
             dataset,
             partialAlly,
             enemy,
-            { ...BALANCED_CONFIG, logitTemperature: 1.0 },
+            { ...BALANCED_CONFIG, logitTemperature: 0.55 },
         );
         expect(sugCal.length).toBeGreaterThan(4);
         expect(
             sugCal.map((s) => `${s.championKey}:${s.role}`),
-        ).toEqual(sugRaw.map((s) => `${s.championKey}:${s.role}`));
+        ).toEqual(sugHalf.map((s) => `${s.championKey}:${s.role}`));
 
-        // 2. Single-scaling (exact 0.55x ratio in logit / Elo units across total, base, matchups, duos)
+        // 2. Single-scaling (exact 0.55x ratio when logitTemperature = 0.55 across total, base, matchups, duos)
         const fullAlly = new Map(partialAlly).set(Role.Middle, "candMidB");
         const resCal = analyzeDraft(dataset, dataset, fullAlly, enemy, BALANCED_CONFIG);
-        const resRaw = analyzeDraft(dataset, dataset, fullAlly, enemy, {
+        const resHalf = analyzeDraft(dataset, dataset, fullAlly, enemy, {
             ...BALANCED_CONFIG,
-            logitTemperature: 1.0,
+            logitTemperature: 0.55,
         });
-        expect(resCal.totalRating).toBeCloseTo(resRaw.totalRating * 0.55, 8);
-        expect(resCal.allyChampionRating.totalRating).toBeCloseTo(
-            resRaw.allyChampionRating.totalRating * 0.55,
+        expect(resHalf.totalRating).toBeCloseTo(resCal.totalRating * 0.55, 8);
+        expect(resHalf.allyChampionRating.totalRating).toBeCloseTo(
+            resCal.allyChampionRating.totalRating * 0.55,
             8,
         );
-        expect(resCal.matchupRating.totalRating).toBeCloseTo(
-            resRaw.matchupRating.totalRating * 0.55,
+        expect(resHalf.matchupRating.totalRating).toBeCloseTo(
+            resCal.matchupRating.totalRating * 0.55,
             8,
         );
-        expect(resCal.allyDuoRating.totalRating).toBeCloseTo(
-            resRaw.allyDuoRating.totalRating * 0.55,
+        expect(resHalf.allyDuoRating.totalRating).toBeCloseTo(
+            resCal.allyDuoRating.totalRating * 0.55,
             8,
         );
-        expect(ratingToLogit(resCal.totalRating)).toBeCloseTo(
-            ratingToLogit(resRaw.totalRating) * 0.55,
+        expect(ratingToLogit(resHalf.totalRating)).toBeCloseTo(
+            ratingToLogit(resCal.totalRating) * 0.55,
             8,
         );
 
-        // 3. Strict zero-sum symmetry + exact breakdown additivity under T = 0.55
+        // 3. Strict zero-sum symmetry + exact breakdown additivity under calibrated T = 1.00
         const revCal = analyzeDraft(dataset, dataset, enemy, fullAlly, BALANCED_CONFIG);
         expect(resCal.winrate + revCal.winrate).toBeCloseTo(1.0, 9);
         expect(resCal.draftScore + revCal.draftScore).toBeCloseTo(100.0, 8);
@@ -2009,6 +2019,67 @@ describe("Open-role suggestion filtering, hovers & conditional multi-role probab
             resCal.draftScore,
         );
         expect(curve.actualDraftScorePct).toBeCloseTo(resCal.draftScore, 8);
+        // Identical team time-bucket shapes produce zero tempo shift and exact anchor preservation
         expect(curve.meanAnchoredPct).toBeCloseTo(resCal.draftScore, 6);
+
+        // Give ally early bias and enemy late bias -> calibrated gamma_t produces Early > Anchor > Late
+        dataset.championData.candMidB!.statsByRole[Role.Middle].statsByTime = [
+            { wins: 560, games: 1000 },
+            { wins: 530, games: 1000 },
+            { wins: 500, games: 1000 },
+            { wins: 470, games: 1000 },
+            { wins: 440, games: 1000 },
+        ];
+        dataset.championData.eMid!.statsByRole[Role.Middle].statsByTime = [
+            { wins: 440, games: 1000 },
+            { wins: 470, games: 1000 },
+            { wins: 500, games: 1000 },
+            { wins: 530, games: 1000 },
+            { wins: 560, games: 1000 },
+        ];
+        const skewedCurve = computeSmoothedScalingCurve(
+            fullAlly,
+            enemy,
+            dataset,
+            dataset,
+            resCal.draftScore,
+        );
+        expect(skewedCurve.points[0]!.anchoredWinratePct).toBeGreaterThan(
+            skewedCurve.actualDraftScorePct,
+        );
+        expect(skewedCurve.points[4]!.anchoredWinratePct).toBeLessThan(
+            skewedCurve.actualDraftScorePct,
+        );
+
+        // 5. Option A: high-WR 0.6% PR pick stays > 50.0 in empty draft while extreme <0.2% pick keeps gentle damping
+        const nicheDs = createSyntheticDataset({
+            filler: { [Role.Middle]: { games: 196000, winrate: 0.5 } },
+            viableNiche: { [Role.Middle]: { games: 600, winrate: 0.53 } }, // 0.6% PR, > 50 in empty draft
+            extremeOtb: { [Role.Middle]: { games: 150, winrate: 0.525 } }, // 0.15% PR (< 0.25% center)
+        });
+        nicheDs.championData.filler!.statsByRole[Role.Middle].matchup[Role.Middle].viableNiche = {
+            championKey: "viableNiche",
+            games: 500,
+            wins: 245,
+        };
+        nicheDs.championData.viableNiche!.statsByRole[Role.Middle].matchup[Role.Middle].filler = {
+            championKey: "filler",
+            games: 500,
+            wins: 255,
+        };
+        const emptyViable = analyzeDraft(
+            nicheDs,
+            nicheDs,
+            new Map([[Role.Middle, "viableNiche"]]),
+            new Map(),
+        );
+        const emptyExtreme = analyzeDraft(
+            nicheDs,
+            nicheDs,
+            new Map([[Role.Middle, "extremeOtb"]]),
+            new Map(),
+        );
+        expect(emptyViable.draftScore).toBeGreaterThan(50.0);
+        expect(emptyViable.draftScore).toBeGreaterThan(emptyExtreme.draftScore);
     });
 });

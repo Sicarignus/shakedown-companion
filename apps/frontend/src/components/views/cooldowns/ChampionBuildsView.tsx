@@ -18,7 +18,6 @@ import type {
 } from "@draftgap/core/src/cooldowns/types";
 import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
-import { useUser } from "../../../contexts/UserContext";
 import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";
@@ -235,7 +234,6 @@ type Props = {
 
 export function ChampionBuildsView(props: Props) {
     const { dataset, staticGameData, itemBuilds } = useDataset();
-    const { config } = useUser();
 
     const ddragonVersion = () =>
         staticGameData()?.ddragonVersion ??
@@ -249,7 +247,7 @@ export function ChampionBuildsView(props: Props) {
         const builds = itemBuilds()?.builds;
         if (!props.champId || !builds) return null;
         return resolveRoleBuild(builds, props.champId, props.requestedRole, {
-            use30DayStabilize: config.blend30DaysBase,
+            use30DayStabilize: true,
         });
     });
 
@@ -974,24 +972,10 @@ export function ChampionBuildsView(props: Props) {
                     fallback={
                         <div class="flex-1 flex items-center justify-center p-6">
                             <div class="max-w-md text-center rounded-md bg-[#16171b] border border-white/10 px-4 py-4">
-                                <Show
-                                    when={!config.blend30DaysBase}
-                                    fallback={
-                                        <p class="text-xs font-body text-neutral-400">
-                                            No build statistics available for
-                                            this champion.
-                                        </p>
-                                    }
-                                >
-                                    <p class="text-xs font-body text-amber-200/90">
-                                        No current-patch build data yet &mdash;
-                                        toggle{" "}
-                                        <span class="font-semibold uppercase">
-                                            30D STABILIZE
-                                        </span>{" "}
-                                        above to use 30-day data.
-                                    </p>
-                                </Show>
+                                <p class="text-xs font-body text-neutral-400">
+                                    No build statistics available for this
+                                    champion.
+                                </p>
                             </div>
                         </div>
                     }

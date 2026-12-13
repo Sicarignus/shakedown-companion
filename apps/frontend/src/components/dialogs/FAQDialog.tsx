@@ -37,32 +37,32 @@ export function FAQDialog() {
             question: "How does Draft Score & pick ranking work?",
             answer: () => (
                 <p>
-                    Draft Score estimates each team&apos;s expected win probability
-                    around a <strong>50.0%</strong> baseline by combining in
-                    log-odds space: individual champion role strength (adjusted
-                    for tier winrate &amp; pickrate meta presence), 5v5
-                    lane/cross-lane matchups, allied duo synergies, and optional
-                    blind-pick safety. You can tune the Meta vs. Pocket balance
-                    or open live sliders under <strong>Settings &rarr; Meta focus</strong>.
+                    Draft Score estimates each team&apos;s calibrated win
+                    probability around a <strong>50.0%</strong> zero-sum
+                    baseline using a single out-of-sample model validated on
+                    51,000+ ranked Emerald+ matches. It combines Empirical-Bayes
+                    stabilized champion strength (with gentle outlier protection
+                    below 0.25% pickrate so viable off-meta picks stay ranked
+                    honestly), zero-sum calibrated 5v5 matchups &amp; duo
+                    synergies, blind-pick CVaR safety while lane opponents remain
+                    unknown, and a bucket-calibrated early/mid/late Game-Length
+                    scaling curve.
                 </p>
             ),
         },
         {
-            question: `What does 30D Stabilize (< ${thresholdLabel} games) do?`,
+            question: `How does automatic 30D Stabilization (< ${thresholdLabel} games) work?`,
             answer: () => (
                 <p>
                     Right after a League patch, low-pick champions or flex roles
-                    often lack enough current-patch games. When{" "}
-                    <strong>30D Stabilize</strong> in the top header is ON,
-                    draft winrates blend in 30-day data smoothly by sample size,
-                    and champion builds/runes fall back to 30-day snapshots
+                    often lack enough current-patch games. Automatic{" "}
+                    <strong>30D Stabilization</strong> is always active: draft
+                    winrates smoothly blend in 30-day data by sample size, and
+                    champion builds/runes fall back to 30-day snapshots
                     whenever current-patch sample size is{" "}
                     <strong>&lt; {thresholdLabel} games</strong> (marked clearly
-                    with <strong>30D</strong>, <strong>30D DATA</strong>, or{" "}
-                    <strong>30D BLEND</strong> badges). When turned OFF,
-                    Shakedown strictly displays current-patch data and surfaces a
-                    proactive amber banner if any drafted pick drops below{" "}
-                    {thresholdLabel} games.
+                    with passive <strong>30D</strong>, <strong>30D DATA</strong>
+                    , and <strong>30D BLEND</strong> badges).
                 </p>
             ),
         },

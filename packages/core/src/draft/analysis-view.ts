@@ -1,6 +1,6 @@
 import { Role, ROLES } from "../models/Role";
 import { Dataset } from "../models/dataset/Dataset";
-import { ratingToWinrate } from "../rating/ratings";
+import { logit, ratingToWinrate, sigmoid } from "../rating/ratings";
 import {
     TeamDamageBreakdown,
     getTeamDamageBreakdown,
@@ -19,10 +19,18 @@ export const SCALING_TIME_LABELS = [
     "35+",
 ] as const;
 
+export const SCALING_BUCKET_GAMMA = [
+    4.6,
+    3.319,
+    0.327,
+    2.63,
+    2.844,
+] as const;
+
 export const SCALING_PRIOR_GAMES = 50;
 export const DAMAGE_SKEW_THRESHOLD_PCT = 65;
-export const MIN_ANCHORED_WINRATE_PCT = 35;
-export const MAX_ANCHORED_WINRATE_PCT = 65;
+export const MIN_ANCHORED_WINRATE_PCT = 25;
+export const MAX_ANCHORED_WINRATE_PCT = 75;
 
 export function ratingToDeltaScore(rating: number) {
     if (!Number.isFinite(rating)) return 0;
@@ -334,6 +342,8 @@ export function computeSmoothedScalingCurve(
               Math.max(MIN_ANCHORED_WINRATE_PCT, actualDraftScorePct),
           )
         : 50;
+    const baseProb = safeDraftScorePct / 100;
+    const baseLogit = logit(baseProb);
 
     const allyShapes = computeChampionScalingShapes(
         allyTeam,
@@ -351,14 +361,26 @@ export function computeSmoothedScalingCurve(
             const ally = summarizeTeamBucketShape(allyShapes, bucketIndex);
             const enemy = summarizeTeamBucketShape(enemyShapes, bucketIndex);
 
-            const tempoShiftPct = ally.tempoShiftPct - enemy.tempoShiftPct;
+            const rawDiffPct = ally.tempoShiftPct - enemy.tempoShiftPct;
+            const gamma = SCALING_BUCKET_GAMMA[bucketIndex] ?? 1;
+            const rawShiftedProb = Math.min(
+                0.95,
+                Math.max(0.05, baseProb + rawDiffPct / 100),
+            );
+            const rawShiftLogit =
+                rawDiffPct === 0 ? 0 : logit(rawShiftedProb) - baseLogit;
+            const calibratedProb = sigmoid(baseLogit + gamma * rawShiftLogit);
             const anchoredWinratePct = Math.min(
                 MAX_ANCHORED_WINRATE_PCT,
-                Math.max(
-                    MIN_ANCHORED_WINRATE_PCT,
-                    safeDraftScorePct + tempoShiftPct,
-                ),
+                Math.max(MIN_ANCHORED_WINRATE_PCT, calibratedProb * 100),
             );
+            const tempoShiftPct = anchoredWinratePct - safeDraftScorePct;
+            const scaleFactor =
+                Math.abs(rawDiffPct) > 1e-6
+                    ? tempoShiftPct / rawDiffPct
+                    : gamma * 4 * baseProb * (1 - baseProb);
+            const allyTempoShiftPct = ally.tempoShiftPct * scaleFactor;
+            const enemyTempoShiftPct = enemy.tempoShiftPct * scaleFactor;
 
             return {
                 label,
@@ -367,12 +389,18 @@ export function computeSmoothedScalingCurve(
                 anchoredWinratePct,
                 allyAdvantageDeltaPct: anchoredWinratePct - 50,
                 allyAdvantageScorePct: anchoredWinratePct,
-                allyTempoShiftPct: ally.tempoShiftPct,
-                enemyTempoShiftPct: enemy.tempoShiftPct,
+                allyTempoShiftPct,
+                enemyTempoShiftPct,
                 allyValidCount: ally.validCount,
                 enemyValidCount: enemy.validCount,
-                allyDrivers: ally.drivers,
-                enemyDrivers: enemy.drivers,
+                allyDrivers: ally.drivers.map((d) => ({
+                    ...d,
+                    shapeDeltaPct: d.shapeDeltaPct * scaleFactor,
+                })),
+                enemyDrivers: enemy.drivers.map((d) => ({
+                    ...d,
+                    shapeDeltaPct: d.shapeDeltaPct * scaleFactor,
+                })),
             };
         },
     );

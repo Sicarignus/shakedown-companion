@@ -6,7 +6,7 @@ import {
     ScoreBreakdown,
     analyzeDraft,
 } from "./analysis";
-import { resolveMetaFocusParams } from "../risk/risk-level";
+import { CALIBRATED_DRAFT_PARAMS } from "../risk/risk-level";
 import { getRoleTierAvgWinrates, getRoleTotals } from "./calibration";
 import { getChampionMatchPickratePct } from "./scoring";
 import { getStats } from "./utils";
@@ -103,7 +103,7 @@ export function getSuggestions(
     synergyMatchupDataset: Dataset,
     team: Map<Role, string>,
     enemy: Map<Role, string>,
-    config: AnalyzeDraftConfig,
+    config: AnalyzeDraftConfig = {},
     options?: GetSuggestionsOptions,
 ) {
     // Defensive guard: completely exclude any enemy hovered picks and prevent duplicate champions.
@@ -122,11 +122,8 @@ export function getSuggestions(
     const fullRoleTotals = getRoleTotals(synergyMatchupDataset);
     const currTierAvgs = getRoleTierAvgWinrates(dataset);
     const fullTierAvgs = getRoleTierAvgWinrates(synergyMatchupDataset);
-    const params = resolveMetaFocusParams(
-        config.metaFocus,
-        config.customCurve,
-    );
-    const minPickratePct = config.minPickratePct ?? params.minPickratePct;
+    const minPickratePct =
+        config.minPickratePct ?? CALIBRATED_DRAFT_PARAMS.minPickratePct;
 
     const suggestions: Suggestion[] = [];
 
