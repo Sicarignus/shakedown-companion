@@ -12,7 +12,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { type Update, check } from "@tauri-apps/plugin-updater";
 import { useMedia } from "../hooks/useMedia";
 
-const FALLBACK_APP_VERSION = "1.2.0";
+const FALLBACK_APP_VERSION = "1.3.0";
 const STARTUP_UPDATE_CHECK_DELAY_MS = 2500;
 const UPDATE_CHECK_TIMEOUT_MS = 10_000;
 
