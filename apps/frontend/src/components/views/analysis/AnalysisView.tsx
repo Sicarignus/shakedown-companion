@@ -1,9 +1,11 @@
 import { createMemo, createSignal } from "solid-js";
 import {
+    type DraftInsights,
     buildLaneBoardRows,
     computeSmoothedScalingCurve,
     computeTeamDamageForDatasets,
     extractDraftInsights,
+    ratingToDeltaScore,
 } from "@draftgap/core/src/draft/analysis-view";
 import {
     extractLockedHistorySlots,
@@ -80,13 +82,32 @@ export default function AnalysisView() {
         );
     });
 
-    const insights = createMemo(() =>
-        extractDraftInsights({
-            allyDraftAnalysis: allyDraftAnalysis(),
+    const insights = createMemo<DraftInsights>(() => {
+        const analysis = allyDraftAnalysis();
+        const base = extractDraftInsights({
+            allyDraftAnalysis: analysis,
             allyDamage: allyDamage(),
             opponentDamage: opponentDamage(),
-        }),
-    );
+        });
+
+        const sortedEnemyDuos = (analysis?.enemyDuoRating.duoResults ?? [])
+            .map((duo) => ({
+                team: "opponent" as const,
+                championKeyA: duo.championKeyA,
+                roleA: duo.roleA,
+                championKeyB: duo.championKeyB,
+                roleB: duo.roleB,
+                delta: ratingToDeltaScore(duo.rating),
+                games: duo.games,
+            }))
+            .sort((a, b) => b.delta - a.delta);
+
+        return {
+            ...base,
+            biggestEnemyDuoOutlier:
+                sortedEnemyDuos[0] ?? base.biggestEnemyDuoOutlier,
+        };
+    });
 
     const laneBoardRows = createMemo(() =>
         buildLaneBoardRows(allyDraftAnalysis(), opponentDraftAnalysis()),

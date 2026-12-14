@@ -18,6 +18,24 @@ pub enum LiveGamePhase {
     InGame,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRunes {
+    pub keystone_id: Option<u32>,
+    pub primary_style_id: Option<u32>,
+    pub sub_style_id: Option<u32>,
+    pub general_rune_ids: Vec<u32>,
+    pub stat_shard_ids: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePlayerRunes {
+    pub keystone_id: Option<u32>,
+    pub primary_style_id: Option<u32>,
+    pub sub_style_id: Option<u32>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlayerData {
@@ -31,6 +49,8 @@ pub struct LivePlayerData {
     pub kills: u32,
     pub assists: u32,
     pub creep_score: u32,
+    pub summoner_spell_ids: Option<Vec<u32>>,
+    pub runes: Option<LivePlayerRunes>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -55,6 +75,7 @@ pub struct LiveGameSnapshot {
     pub game_time: f64,
     pub active_player_team: Option<String>,
     pub active_player_riot_id: Option<String>,
+    pub active_player_runes: Option<LiveRunes>,
     pub players: Vec<LivePlayerData>,
     pub events: Vec<LiveGameEvent>,
 }
@@ -66,6 +87,7 @@ impl LiveGameSnapshot {
             game_time: 0.0,
             active_player_team: None,
             active_player_riot_id: None,
+            active_player_runes: None,
             players: Vec::new(),
             events: Vec::new(),
         }
@@ -86,6 +108,54 @@ struct RawAllGameData {
 
 #[derive(Deserialize, Debug, Default)]
 #[serde(default)]
+struct RawRuneId {
+    id: Option<u32>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+struct RawFullRunes {
+    keystone: Option<RawRuneId>,
+    #[serde(rename = "primaryRuneTree")]
+    primary_rune_tree: Option<RawRuneId>,
+    #[serde(rename = "secondaryRuneTree")]
+    secondary_rune_tree: Option<RawRuneId>,
+    #[serde(rename = "generalRunes")]
+    general_runes: Vec<RawRuneId>,
+    #[serde(rename = "statRunes")]
+    stat_runes: Vec<RawRuneId>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+struct RawPlayerRunes {
+    keystone: Option<RawRuneId>,
+    #[serde(rename = "primaryRuneTree")]
+    primary_rune_tree: Option<RawRuneId>,
+    #[serde(rename = "secondaryRuneTree")]
+    secondary_rune_tree: Option<RawRuneId>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+struct RawSummonerSpell {
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    #[serde(rename = "rawDisplayName")]
+    raw_display_name: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+struct RawSummonerSpells {
+    #[serde(rename = "summonerSpellOne")]
+    summoner_spell_one: Option<RawSummonerSpell>,
+    #[serde(rename = "summonerSpellTwo")]
+    summoner_spell_two: Option<RawSummonerSpell>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
 struct RawActivePlayer {
     #[serde(rename = "riotId")]
     riot_id: Option<String>,
@@ -95,6 +165,8 @@ struct RawActivePlayer {
     riot_id_tag_line: Option<String>,
     #[serde(rename = "summonerName")]
     summoner_name: Option<String>,
+    #[serde(rename = "fullRunes")]
+    full_runes: Option<RawFullRunes>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -117,6 +189,9 @@ struct RawLivePlayer {
     level: u32,
     items: Vec<RawLiveItem>,
     scores: Option<RawLiveScores>,
+    #[serde(rename = "summonerSpells")]
+    summoner_spells: Option<RawSummonerSpells>,
+    runes: Option<RawPlayerRunes>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -232,6 +307,165 @@ fn strip_tag(riot_id_or_name: &str) -> &str {
         .trim()
 }
 
+fn match_spell_key(value: &str) -> Option<u32> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower.contains("summonerflash") {
+        return Some(4);
+    }
+    if lower.contains("summonerdot") {
+        return Some(14);
+    }
+    if lower.contains("teleport") {
+        return Some(12);
+    }
+    if lower.contains("summonersmite") {
+        return Some(11);
+    }
+    if lower.contains("summonerhaste") {
+        return Some(6);
+    }
+    if lower.contains("summonerheal") {
+        return Some(7);
+    }
+    if lower.contains("summonerbarrier") {
+        return Some(21);
+    }
+    if lower.contains("summonerexhaust") {
+        return Some(3);
+    }
+    if lower.contains("summonerboost") {
+        return Some(1);
+    }
+    if lower.contains("summonersnowball") {
+        return Some(32);
+    }
+    None
+}
+
+fn match_spell_display_name(value: &str) -> Option<u32> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if let Some(id) = match_spell_key(&lower) {
+        return Some(id);
+    }
+    if lower.contains("flash") || lower == "blitz" {
+        return Some(4);
+    }
+    if lower.contains("ignite") || lower.contains("entzünden") {
+        return Some(14);
+    }
+    if lower.contains("smite") || lower.contains("zerschmettern") {
+        return Some(11);
+    }
+    if lower.contains("ghost") || lower == "geist" {
+        return Some(6);
+    }
+    if lower.contains("heal") || lower == "heilung" {
+        return Some(7);
+    }
+    if lower.contains("barrier") || lower == "barriere" {
+        return Some(21);
+    }
+    if lower.contains("exhaust") || lower.contains("erschöpf") {
+        return Some(3);
+    }
+    if lower.contains("cleanse") || lower.contains("läuter") {
+        return Some(1);
+    }
+    if lower.contains("snowball") || lower == "mark" || lower == "markieren" {
+        return Some(32);
+    }
+    None
+}
+
+pub(crate) fn resolve_summoner_spell_id(
+    raw_display_name: Option<&str>,
+    display_name: Option<&str>,
+) -> Option<u32> {
+    if let Some(id) = raw_display_name.and_then(match_spell_key) {
+        return Some(id);
+    }
+    display_name.and_then(match_spell_display_name)
+}
+
+fn parse_active_player_runes(full_runes: Option<RawFullRunes>) -> Option<LiveRunes> {
+    let fr = full_runes?;
+    let keystone_id = fr.keystone.and_then(|r| r.id).filter(|&id| id > 0);
+    let primary_style_id = fr.primary_rune_tree.and_then(|r| r.id).filter(|&id| id > 0);
+    let sub_style_id = fr.secondary_rune_tree.and_then(|r| r.id).filter(|&id| id > 0);
+    let general_rune_ids: Vec<u32> = fr
+        .general_runes
+        .into_iter()
+        .filter_map(|r| r.id)
+        .filter(|&id| id > 0)
+        .collect();
+    let stat_shard_ids: Vec<u32> = fr
+        .stat_runes
+        .into_iter()
+        .filter_map(|r| r.id)
+        .filter(|&id| id > 0)
+        .collect();
+
+    if keystone_id.is_none()
+        && primary_style_id.is_none()
+        && sub_style_id.is_none()
+        && general_rune_ids.is_empty()
+        && stat_shard_ids.is_empty()
+    {
+        return None;
+    }
+
+    Some(LiveRunes {
+        keystone_id,
+        primary_style_id,
+        sub_style_id,
+        general_rune_ids,
+        stat_shard_ids,
+    })
+}
+
+fn parse_player_runes(runes: Option<RawPlayerRunes>) -> Option<LivePlayerRunes> {
+    let pr = runes?;
+    let keystone_id = pr.keystone.and_then(|r| r.id).filter(|&id| id > 0);
+    let primary_style_id = pr.primary_rune_tree.and_then(|r| r.id).filter(|&id| id > 0);
+    let sub_style_id = pr.secondary_rune_tree.and_then(|r| r.id).filter(|&id| id > 0);
+
+    if keystone_id.is_none() && primary_style_id.is_none() && sub_style_id.is_none() {
+        return None;
+    }
+
+    Some(LivePlayerRunes {
+        keystone_id,
+        primary_style_id,
+        sub_style_id,
+    })
+}
+
+fn parse_player_summoner_spells(spells: Option<RawSummonerSpells>) -> Option<Vec<u32>> {
+    let sp = spells?;
+    let ids: Vec<u32> = [sp.summoner_spell_one, sp.summoner_spell_two]
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            resolve_summoner_spell_id(
+                entry.raw_display_name.as_deref(),
+                entry.display_name.as_deref(),
+            )
+        })
+        .collect();
+
+    if ids.is_empty() {
+        None
+    } else {
+        Some(ids)
+    }
+}
+
 pub(crate) fn parse_all_game_data(
     raw_json: &str,
 ) -> Result<LiveGameSnapshot, serde_json::Error> {
@@ -245,6 +479,16 @@ pub(crate) fn parse_all_game_data(
             &ap.summoner_name,
         )
     });
+    let active_player_runes = raw
+        .active_player
+        .as_ref()
+        .and_then(|ap| parse_active_player_runes(ap.full_runes.as_ref().map(|fr| RawFullRunes {
+            keystone: fr.keystone.as_ref().map(|r| RawRuneId { id: r.id }),
+            primary_rune_tree: fr.primary_rune_tree.as_ref().map(|r| RawRuneId { id: r.id }),
+            secondary_rune_tree: fr.secondary_rune_tree.as_ref().map(|r| RawRuneId { id: r.id }),
+            general_runes: fr.general_runes.iter().map(|r| RawRuneId { id: r.id }).collect(),
+            stat_runes: fr.stat_runes.iter().map(|r| RawRuneId { id: r.id }).collect(),
+        })));
 
     let mut active_player_team: Option<String> = None;
     let active_key_lower = active_player_riot_id
@@ -301,6 +545,8 @@ pub(crate) fn parse_all_game_data(
             .collect();
 
         let scores = player.scores.unwrap_or_default();
+        let summoner_spell_ids = parse_player_summoner_spells(player.summoner_spells);
+        let runes = parse_player_runes(player.runes);
 
         players.push(LivePlayerData {
             riot_id: player_riot_id,
@@ -313,6 +559,8 @@ pub(crate) fn parse_all_game_data(
             kills: scores.kills,
             assists: scores.assists,
             creep_score: scores.creep_score,
+            summoner_spell_ids,
+            runes,
         });
     }
 
@@ -336,7 +584,7 @@ pub(crate) fn parse_all_game_data(
 
     let game_time = raw.game_data.map(|gd| gd.game_time).unwrap_or(0.0);
     let has_game_start = events.iter().any(|ev| ev.event_name == "GameStart");
-    let phase = if game_time > 0.0 || has_game_start {
+    let phase = if game_time > 0.1 || has_game_start {
         LiveGamePhase::InGame
     } else {
         LiveGamePhase::Loading
@@ -347,6 +595,7 @@ pub(crate) fn parse_all_game_data(
         game_time,
         active_player_team,
         active_player_riot_id,
+        active_player_runes,
         players,
         events,
     };
@@ -512,5 +761,166 @@ mod tests {
         let serialized = serde_json::to_string(&snapshot).unwrap();
         assert!(serialized.contains("\"phase\":\"not_in_game\""));
         assert!(serialized.contains("\"activePlayerTeam\":null"));
+        assert!(serialized.contains("\"activePlayerRunes\":null"));
+    }
+
+    #[test]
+    fn maps_summoner_spells_from_raw_display_name_ignoring_localized_display_name() {
+        assert_eq!(
+            resolve_summoner_spell_id(
+                Some("GeneratedTip_SummonerSpell_SummonerFlash_DisplayName"),
+                Some("Blitz")
+            ),
+            Some(4)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(
+                Some("GeneratedTip_SummonerSpell_SummonerDot_DisplayName"),
+                Some("Entzünden")
+            ),
+            Some(14)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(
+                Some("GeneratedTip_SummonerSpell_S12_SummonerTeleportUpgrade_DisplayName"),
+                Some("Entfesselte Teleportation")
+            ),
+            Some(12)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(
+                Some("GeneratedTip_SummonerSpell_SummonerSmiteAvatarUtility_DisplayName"),
+                Some("Zerschmettern")
+            ),
+            Some(11)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("S5_SummonerSmitePlayerGanker"), None),
+            Some(11)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("SummonerHaste"), Some("Geist")),
+            Some(6)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("SummonerHeal"), Some("Heilung")),
+            Some(7)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("SummonerBarrier"), Some("Barriere")),
+            Some(21)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("SummonerExhaust"), Some("Erschöpfen")),
+            Some(3)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("SummonerBoost"), Some("Läuterung")),
+            Some(1)
+        );
+        assert_eq!(
+            resolve_summoner_spell_id(Some("SummonerSnowball"), Some("Markieren")),
+            Some(32)
+        );
+        assert_eq!(resolve_summoner_spell_id(None, Some("Blitz")), Some(4));
+        assert_eq!(resolve_summoner_spell_id(None, None), None);
+    }
+
+    #[test]
+    fn parses_active_player_full_runes_and_player_spells_defensively() {
+        let json = r#"{
+            "activePlayer": {
+                "riotId": "Hero#EUW",
+                "fullRunes": {
+                    "keystone": { "id": 8230 },
+                    "primaryRuneTree": { "id": 8200 },
+                    "secondaryRuneTree": { "id": 8300 },
+                    "generalRunes": [
+                        { "id": 8230 },
+                        { "id": 8226 },
+                        { "id": 8210 },
+                        { "id": 8236 },
+                        { "id": 8304 },
+                        { "id": 8347 }
+                    ],
+                    "statRunes": [
+                        { "id": 5005 },
+                        { "id": 5008 },
+                        { "id": 5001 }
+                    ]
+                }
+            },
+            "allPlayers": [
+                {
+                    "riotId": "Hero#EUW",
+                    "championName": "Orianna",
+                    "rawChampionName": "game_character_displayname_Orianna",
+                    "team": "ORDER",
+                    "position": "MIDDLE",
+                    "level": 1,
+                    "summonerSpells": {
+                        "summonerSpellOne": {
+                            "displayName": "Blitz",
+                            "rawDisplayName": "GeneratedTip_SummonerSpell_SummonerFlash_DisplayName"
+                        },
+                        "summonerSpellTwo": {
+                            "displayName": "Teleportation",
+                            "rawDisplayName": "GeneratedTip_SummonerSpell_S12_SummonerTeleportUpgrade_DisplayName"
+                        }
+                    },
+                    "runes": {
+                        "keystone": { "id": 8230 },
+                        "primaryRuneTree": { "id": 8200 },
+                        "secondaryRuneTree": { "id": 8300 }
+                    }
+                },
+                {
+                    "riotId": "Partial#EUW",
+                    "championName": "Lee Sin",
+                    "rawChampionName": "game_character_displayname_LeeSin",
+                    "team": "ORDER",
+                    "position": "JUNGLE"
+                }
+            ],
+            "events": { "Events": [] },
+            "gameData": { "gameTime": 0.05 }
+        }"#;
+
+        let snapshot = parse_all_game_data(json).unwrap();
+        assert_eq!(snapshot.phase, LiveGamePhase::Loading);
+        let active_runes = snapshot.active_player_runes.expect("expected active player runes");
+        assert_eq!(active_runes.keystone_id, Some(8230));
+        assert_eq!(active_runes.primary_style_id, Some(8200));
+        assert_eq!(active_runes.sub_style_id, Some(8300));
+        assert_eq!(active_runes.general_rune_ids, vec![8230, 8226, 8210, 8236, 8304, 8347]);
+        assert_eq!(active_runes.stat_shard_ids, vec![5005, 5008, 5001]);
+
+        assert_eq!(snapshot.players[0].summoner_spell_ids, Some(vec![4, 12]));
+        assert_eq!(
+            snapshot.players[0].runes.as_ref().and_then(|r| r.keystone_id),
+            Some(8230)
+        );
+        assert_eq!(snapshot.players[1].summoner_spell_ids, None);
+        assert_eq!(snapshot.players[1].runes, None);
+    }
+
+    #[test]
+    fn treats_partial_empty_full_runes_and_game_time_boundary_safely() {
+        let partial_loading_json = r#"{
+            "activePlayer": {
+                "riotId": "Practice#EUW",
+                "fullRunes": {}
+            },
+            "allPlayers": [],
+            "events": { "Events": [] },
+            "gameData": { "gameTime": 0.08 }
+        }"#;
+        let loading_snap = parse_all_game_data(partial_loading_json).unwrap();
+        assert_eq!(loading_snap.phase, LiveGamePhase::Loading);
+        assert_eq!(loading_snap.active_player_runes, None);
+
+        let running_json = sample_live_json(0.15, false);
+        let running_snap = parse_all_game_data(&running_json).unwrap();
+        assert_eq!(running_snap.phase, LiveGamePhase::InGame);
     }
 }

@@ -7,29 +7,59 @@ import {
     onMount,
     useContext,
 } from "solid-js";
-import type { LiveGameSnapshot } from "@draftgap/core/src/builds/types";
 import {
+    type LiveGameSnapshot,
+    type LiveRunes,
     getLiveGameSnapshot,
     listenLiveGameUpdates,
 } from "../api/live-api";
 import { useMedia } from "../hooks/useMedia";
+import {
+    areLiveRunesEqual,
+    areNumberArraysEqual,
+    extractActivePlayerSummonerSpellIds,
+    normalizeActivePlayerRunes,
+} from "../utils/liveBuildMatch";
+import { resolveEffectiveMatchPhase } from "../utils/matchPhase";
+import { useLolClient } from "./LolClientContext";
 
 const EMPTY_LIVE_SNAPSHOT: LiveGameSnapshot = {
     phase: "not_in_game",
     gameTime: 0,
     activePlayerTeam: null,
     activePlayerRiotId: null,
+    activePlayerRunes: null,
     players: [],
     events: [],
 };
 
 function createLiveGameContext() {
     const { isDesktop } = useMedia();
+    const { gameflowPhase } = useLolClient();
     const [snapshot, setSnapshot] = createSignal<LiveGameSnapshot>(
         EMPTY_LIVE_SNAPSHOT,
     );
 
-    const phase = createMemo(() => snapshot().phase);
+    const liveApiPhase = createMemo(() => snapshot().phase);
+
+    const phase = createMemo(() =>
+        resolveEffectiveMatchPhase({
+            lcuGameflowPhase: gameflowPhase(),
+            liveSnapshot: snapshot(),
+        }),
+    );
+
+    const activePlayerRunes = createMemo<LiveRunes | null>(
+        () => normalizeActivePlayerRunes(snapshot()),
+        null,
+        { equals: areLiveRunesEqual },
+    );
+
+    const activePlayerSummonerSpellIds = createMemo<readonly number[] | null>(
+        () => extractActivePlayerSummonerSpellIds(snapshot()),
+        null,
+        { equals: areNumberArraysEqual },
+    );
 
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -69,6 +99,9 @@ function createLiveGameContext() {
     return {
         snapshot,
         phase,
+        liveApiPhase,
+        activePlayerRunes,
+        activePlayerSummonerSpellIds,
     };
 }
 

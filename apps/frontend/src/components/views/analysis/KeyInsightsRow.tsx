@@ -188,10 +188,15 @@ export function KeyInsightsRow(props: Props) {
                 </div>
 
                 <div class="flex flex-col divide-y divide-white/[0.05]">
-                    {/* Top Ally Duo */}
+                    {/* Top / Weakest Ally Duo */}
                     <div class="py-1.5 flex items-center justify-between gap-3 min-w-0">
-                        <span class="text-xs text-zinc-400 shrink-0 w-24">
-                            Top Ally Duo
+                        <span class="text-xs text-zinc-400 shrink-0 w-[122px]">
+                            {props.insights.bestAllyDuo &&
+                            formatSignedDelta(
+                                props.insights.bestAllyDuo.delta,
+                            ).startsWith("-")
+                                ? "Weakest Ally Duo"
+                                : "Top Ally Duo"}
                         </span>
                         <Show
                             when={props.insights.bestAllyDuo}
@@ -265,10 +270,15 @@ export function KeyInsightsRow(props: Props) {
                         </Show>
                     </div>
 
-                    {/* Top Enemy Duo */}
+                    {/* Top / Weakest Enemy Duo */}
                     <div class="py-1.5 flex items-center justify-between gap-3 min-w-0">
-                        <span class="text-xs text-zinc-400 shrink-0 w-24">
-                            Top Enemy Duo
+                        <span class="text-xs text-zinc-400 shrink-0 w-[122px]">
+                            {props.insights.biggestEnemyDuoOutlier &&
+                            formatSignedDelta(
+                                props.insights.biggestEnemyDuoOutlier.delta,
+                            ).startsWith("-")
+                                ? "Weakest Enemy Duo"
+                                : "Top Enemy Duo"}
                         </span>
                         <Show
                             when={props.insights.biggestEnemyDuoOutlier}

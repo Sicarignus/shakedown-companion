@@ -15,10 +15,7 @@ import {
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     resolveRoleBuild,
 } from "@draftgap/core/src/builds";
-import type {
-    ItemBuildsDataset,
-    LivePlayerData,
-} from "@draftgap/core/src/builds/types";
+import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
 import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
@@ -29,7 +26,17 @@ import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
 import { tooltip } from "../../../directives/tooltip";
 import { useMedia } from "../../../hooks/useMedia";
 import { copyBuildCardPng, saveBuildCardPng } from "../../../utils/buildCardCanvas";
+import {
+    type BuildSelectionTarget,
+    areNumberArraysEqual,
+    buildSyntheticEquippedRunePage,
+    findMatchingRunePageIndex,
+    findMatchingSummonerIndex,
+    hasActionableLiveRuneIdentity,
+    resolveSnapshotInventoryIds,
+} from "../../../utils/liveBuildMatch";
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
+import { matchesActiveRiotId } from "../../../utils/matchPhase";
 import { championMatchesSearch } from "../../../utils/search";
 import { cn } from "../../../utils/style";
 import { CopyPngButton, SavePngButton } from "../../common/PngActionButtons";
@@ -48,19 +55,6 @@ type AllyBuildPick = {
     hovered: boolean;
     isSelf: boolean;
 };
-
-function matchesActiveRiotId(
-    player: LivePlayerData,
-    activeRiotId: string | null,
-) {
-    const cleanTarget = activeRiotId?.trim().toLowerCase() ?? "";
-    if (!cleanTarget) return false;
-    const cleanPlayer = player.riotId.trim().toLowerCase();
-    if (cleanPlayer && cleanPlayer === cleanTarget) return true;
-    const tName = cleanTarget.split("#")[0];
-    const pName = cleanPlayer.split("#")[0];
-    return Boolean(tName && pName && tName === pName);
-}
 
 function resolveAvailableBuildRoles(
     builds: ItemBuildsDataset["builds"],
@@ -100,7 +94,12 @@ export function BuildsView(props: BuildsViewProps) {
         setInspectedBuildTarget,
     } = useDraft();
     const { clientState, champSelectSession } = useLolClient();
-    const { snapshot, phase } = useLiveGame();
+    const {
+        snapshot,
+        phase,
+        activePlayerRunes,
+        activePlayerSummonerSpellIds,
+    } = useLiveGame();
     const draftView = useDraftView();
 
     const isShowingTeamsInGame = () =>
@@ -118,8 +117,12 @@ export function BuildsView(props: BuildsViewProps) {
     const [searchQuery, setSearchQuery] = createSignal("");
     const [searchOpen, setSearchOpen] = createSignal(false);
     const [pngBusy, setPngBusy] = createSignal(false);
-    const [selectedRunePageIdx, setSelectedRunePageIdx] = createSignal(0);
-    const [selectedSummonerIdx, setSelectedSummonerIdx] = createSignal(0);
+    const [selectedRunePage, setSelectedRunePage] =
+        createSignal<BuildSelectionTarget>(0);
+    const [selectedSummoner, setSelectedSummoner] =
+        createSignal<BuildSelectionTarget>(0);
+    let initializedLiveRuneSig: string | undefined;
+    let initializedLiveSpellSig: string | undefined;
     let emptySearchInputEl: HTMLInputElement | undefined;
 
     const lookupChampId = () => buildTarget().lookupChampionKey ?? null;
@@ -335,22 +338,17 @@ export function BuildsView(props: BuildsViewProps) {
 
     const activeChampId = createMemo(() => displayedTarget()?.champId);
 
-    const activeInventoryIds = createMemo(() => {
-        const champId = activeChampId();
-        const snap = snapshot();
-        const currDataset = dataset();
-        if (!champId || snap.phase !== "in_game" || !currDataset) {
-            return [] as number[];
-        }
-        const player = snap.players.find(
-            (p) =>
-                (!snap.activePlayerTeam ||
-                    p.team === snap.activePlayerTeam) &&
-                resolveDatasetChampionKey(p, currDataset.championData) ===
-                    champId,
-        );
-        return player?.itemIds ?? ([] as number[]);
-    });
+    const activeInventoryIds = createMemo<number[]>(
+        () =>
+            resolveSnapshotInventoryIds({
+                champId: activeChampId(),
+                isSelf: Boolean(displayedTarget()?.isSelf),
+                snap: snapshot(),
+                championData: dataset()?.championData,
+            }),
+        [],
+        { equals: areNumberArraysEqual },
+    );
 
     onMount(() => {
         if (!activeChampId()) {
@@ -395,17 +393,81 @@ export function BuildsView(props: BuildsViewProps) {
         return availableRoles()[0] ?? null;
     });
 
+    const isViewingLocalPlayerInGame = createMemo(
+        () => phase() === "in_game" && Boolean(displayedTarget()?.isSelf),
+    );
+
+    const equippedLiveRunes = createMemo(() =>
+        isViewingLocalPlayerInGame() ? activePlayerRunes() : null,
+    );
+
+    const equippedLiveSpells = createMemo(() =>
+        isViewingLocalPlayerInGame() ? activePlayerSummonerSpellIds() : null,
+    );
+
     // Strictly reset rune page & summoner selection ONLY when primitive championKey or role changes.
     createEffect(
         on(
             () => `${activeChampId() ?? "none"}:${displayedRole() ?? "none"}`,
             () => {
-                setSelectedRunePageIdx(0);
-                setSelectedSummonerIdx(0);
+                setSelectedRunePage(0);
+                setSelectedSummoner(0);
+                initializedLiveRuneSig = undefined;
+                initializedLiveSpellSig = undefined;
             },
             { defer: true },
         ),
     );
+
+    // Clear "equipped" fallback selection when leaving active game or switching away from self.
+    createEffect(() => {
+        if (!isViewingLocalPlayerInGame()) {
+            initializedLiveRuneSig = undefined;
+            initializedLiveSpellSig = undefined;
+            if (selectedRunePage() === "equipped") setSelectedRunePage(0);
+            if (selectedSummoner() === "equipped") setSelectedSummoner(0);
+        }
+    });
+
+    // Select matching/equipped rune page ONCE on match or champion start; never override manual clicks.
+    createEffect(() => {
+        if (!isViewingLocalPlayerInGame()) return;
+        const liveRunes = equippedLiveRunes();
+        const res = resolvedBuild();
+        const staticData = staticGameData();
+        if (!liveRunes || !res || !staticData) return;
+
+        if (!hasActionableLiveRuneIdentity(liveRunes)) return;
+
+        const sig = `${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
+        if (initializedLiveRuneSig === sig) return;
+
+        initializedLiveRuneSig = sig;
+        const matchIdx = findMatchingRunePageIndex(
+            liveRunes,
+            res.snapshot.runePages,
+            staticData,
+        );
+        setSelectedRunePage(matchIdx >= 0 ? matchIdx : "equipped");
+    });
+
+    // Select matching/equipped summoner spells ONCE on match or champion start; never override manual clicks.
+    createEffect(() => {
+        if (!isViewingLocalPlayerInGame()) return;
+        const liveSpells = equippedLiveSpells();
+        const res = resolvedBuild();
+        if (!liveSpells || liveSpells.length === 0 || !res) return;
+
+        const sig = `${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
+        if (initializedLiveSpellSig === sig) return;
+
+        initializedLiveSpellSig = sig;
+        const matchIdx = findMatchingSummonerIndex(
+            liveSpells,
+            res.snapshot.summoners,
+        );
+        setSelectedSummoner(matchIdx >= 0 ? matchIdx : "equipped");
+    });
 
     createEffect(() => {
         const champId = activeChampId();
@@ -448,6 +510,30 @@ export function BuildsView(props: BuildsViewProps) {
             (r !== null ? fallbackOrders?.[String(r)] : undefined) ??
             (fallbackOrders ? Object.values(fallbackOrders).find(Boolean) : undefined);
 
+        const runeSel = selectedRunePage();
+        const sumSel = selectedSummoner();
+        const liveRunes = equippedLiveRunes();
+        const liveSpells = equippedLiveSpells();
+        const matchedRuneIdx = liveRunes
+            ? findMatchingRunePageIndex(
+                  liveRunes,
+                  res.snapshot.runePages,
+                  staticData,
+              )
+            : -1;
+        const matchedSumIdx = liveSpells
+            ? findMatchingSummonerIndex(liveSpells, res.snapshot.summoners)
+            : -1;
+        const customRunePage =
+            runeSel === "equipped" && liveRunes
+                ? (buildSyntheticEquippedRunePage(liveRunes, staticData) ??
+                  undefined)
+                : undefined;
+        const customSummonerSpellIds =
+            sumSel === "equipped" && liveSpells?.length
+                ? liveSpells.map(String)
+                : undefined;
+
         return {
             champId: target.champId,
             champAlias: target.alias,
@@ -457,8 +543,14 @@ export function BuildsView(props: BuildsViewProps) {
             ddragonVersion: ddragonVersion(),
             resolvedBuild: res,
             staticGameData: staticData,
-            selectedRunePageIdx: selectedRunePageIdx(),
-            selectedSummonerIdx: selectedSummonerIdx(),
+            selectedRunePageIdx: typeof runeSel === "number" ? runeSel : 0,
+            selectedSummonerIdx: typeof sumSel === "number" ? sumSel : 0,
+            customRunePage,
+            isEquippedRunePage:
+                typeof runeSel === "number" && matchedRuneIdx === runeSel,
+            customSummonerSpellIds,
+            isEquippedSummonerPair:
+                typeof sumSel === "number" && matchedSumIdx === sumSel,
             fallbackSkillOrder,
         };
     };
@@ -913,10 +1005,12 @@ export function BuildsView(props: BuildsViewProps) {
                         champId={champId()}
                         displayedRole={displayedRole()}
                         resolvedBuild={resolvedBuild()}
-                        selectedRunePageIdx={selectedRunePageIdx()}
-                        onSelectRunePage={setSelectedRunePageIdx}
-                        selectedSummonerIdx={selectedSummonerIdx()}
-                        onSelectSummoner={setSelectedSummonerIdx}
+                        selectedRunePage={selectedRunePage()}
+                        onSelectRunePage={setSelectedRunePage}
+                        selectedSummoner={selectedSummoner()}
+                        onSelectSummoner={setSelectedSummoner}
+                        equippedRunes={equippedLiveRunes()}
+                        equippedSummonerSpellIds={equippedLiveSpells()}
                         inventoryIds={activeInventoryIds()}
                     />
                 )}

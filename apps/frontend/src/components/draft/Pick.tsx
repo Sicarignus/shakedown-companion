@@ -11,11 +11,13 @@ import {
     ContextMenuTrigger,
 } from "../common/ContextMenu";
 import {
+    chevronUpDown,
     lockClosed,
     lockOpen,
     trash,
 } from "solid-heroicons/solid-mini";
 import { displayNameByRole, Role, ROLES } from "@draftgap/core/src/models/Role";
+import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
 import { Team } from "@draftgap/core/src/models/Team";
 import { formatPercentage } from "../../utils/rating";
 import { tooltip } from "../../directives/tooltip";
@@ -56,54 +58,237 @@ type Props = {
     index: number;
 };
 
-export function PickSlotMenuItems(props: Props) {
-    const { dataset } = useDataset();
+type MenuProps = Props & {
+    onSelectRoleDone?: () => void;
+};
+
+function getChampionTotalGames(champ: ChampionData | undefined): number {
+    if (!champ) return 0;
+    return ROLES.reduce<number>(
+        (sum, r) => sum + champ.statsByRole[r].games,
+        0,
+    );
+}
+
+function getChampionDatasetRoleShares(
+    currChamp: ChampionData | undefined,
+    fullChamp: ChampionData | undefined,
+): ReadonlyMap<Role, number> | undefined {
+    const currGames = getChampionTotalGames(currChamp);
+    const source = currGames >= 200 || !fullChamp ? currChamp : fullChamp;
+    const totalGames =
+        source === currChamp ? currGames : getChampionTotalGames(source);
+    if (!source || totalGames <= 0) return undefined;
+
+    const shares = new Map<Role, number>();
+    for (const role of ROLES) {
+        const games = source.statsByRole[role].games;
+        if (games > 0) {
+            shares.set(role, games / totalGames);
+        }
+    }
+    return shares;
+}
+
+function formatRoleSharePercent(prob: number): string {
+    if (prob <= 0) return "—";
+    if (prob < 0.01) return "<1%";
+    return `${Math.round(prob * 100)}%`;
+}
+
+function RoleProbabilitySelector(props: {
+    showPercentages?: boolean;
+    slotProbabilities: ReadonlyMap<Role, number> | undefined;
+    activeRole: Role | undefined;
+    lockedRole: Role | undefined;
+    canUnlock: boolean;
+    onSelectRole: (role: Role | undefined) => void;
+}) {
+    return (
+        <div>
+            <div class="grid grid-cols-5 gap-1">
+                <For each={ROLES}>
+                    {(role) => {
+                        const prob = () =>
+                            props.slotProbabilities?.get(role) ?? 0;
+                        const hasGames = () => prob() > 0;
+                        const shareLabel = () => formatRoleSharePercent(prob());
+                        const isLockedHere = () => props.lockedRole === role;
+                        const isActiveHere = () => props.activeRole === role;
+
+                        return (
+                            <button
+                                type="button"
+                                aria-label={
+                                    props.showPercentages
+                                        ? `${displayNameByRole[role]} ${shareLabel()}`
+                                        : displayNameByRole[role]
+                                }
+                                class={cn(
+                                    "flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg border transition-colors",
+                                    isLockedHere() || isActiveHere()
+                                        ? "bg-white/[0.08] border-white/[0.16] text-zinc-100 hover:bg-white/[0.12]"
+                                        : !props.showPercentages || hasGames()
+                                          ? "bg-[#101218] border-white/[0.06] text-zinc-300 hover:bg-[#1F2430] hover:border-white/[0.14]"
+                                          : "bg-transparent border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.05]",
+                                )}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    props.onSelectRole(
+                                        isLockedHere() ? undefined : role,
+                                    );
+                                }}
+                            >
+                                <RoleIcon role={role} class="h-3.5 w-3.5" />
+                                <span class="text-[9.5px] font-medium leading-none">
+                                    {shortNameByRole[role]}
+                                </span>
+                                <Show when={props.showPercentages}>
+                                    <span
+                                        class={cn(
+                                            "text-[10px] tabular-nums leading-none",
+                                            hasGames()
+                                                ? isActiveHere()
+                                                    ? "text-zinc-100 font-semibold"
+                                                    : "text-zinc-400"
+                                                : "text-zinc-600",
+                                        )}
+                                    >
+                                        {shareLabel()}
+                                    </span>
+                                </Show>
+                            </button>
+                        );
+                    }}
+                </For>
+            </div>
+
+            <Show when={props.canUnlock}>
+                <button
+                    type="button"
+                    aria-label="Unlock auto role"
+                    class="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1 rounded-md bg-[#101218] hover:bg-[#1F2430] border border-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+                    onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        props.onSelectRole(undefined);
+                    }}
+                >
+                    <Icon path={lockOpen} class="w-3 h-3" />
+                    <span>Reset to Auto Role</span>
+                </button>
+            </Show>
+        </div>
+    );
+}
+
+export function PickSlotMenuItems(props: MenuProps) {
     const { allyTeam, opponentTeam, clearSlot, setSlotRole } = useDraft();
-    const { analyzeHovers } = useDraftAnalysis();
+    const { dataset, dataset30Days } = useDataset();
+    const {
+        allyTeamComp,
+        opponentTeamComp,
+        allyTeamData,
+        opponentTeamData,
+        analyzeHovers,
+    } = useDraftAnalysis();
     const { hidePopover } = useTooltip();
 
     const teamPicks = () => (props.team === "ally" ? allyTeam : opponentTeam);
+    const pick = () => teamPicks()[props.index];
 
     const champion = () => {
-        const pick = teamPicks()[props.index];
-        if (!pick) return undefined;
-        const key = getVisibleChampionKey(pick, analyzeHovers(), props.team);
-        return key ? dataset()?.championData[key] : undefined;
+        const currentPick = pick();
+        if (!currentPick) return undefined;
+        const key = getVisibleChampionKey(
+            currentPick,
+            analyzeHovers(),
+            props.team,
+        );
+        if (!key) return undefined;
+        const teamData =
+            props.team === "ally" ? allyTeamData() : opponentTeamData();
+        return teamData.get(key);
     };
+
+    const teamComp = () =>
+        props.team === "ally" ? allyTeamComp() : opponentTeamComp();
+
+    const activeRole = () => {
+        const currentPick = pick();
+        if (currentPick?.role !== undefined) return currentPick.role;
+        const c = champion();
+        if (!c) return undefined;
+        const compRole = [...(teamComp()?.entries() ?? [])].find(
+            (e) => e[1] === c.key,
+        )?.[0];
+        if (compRole !== undefined) return compRole;
+        return ROLES.reduce((best, r) =>
+            c.statsByRole[r].games > c.statsByRole[best].games ? r : best,
+        );
+    };
+
+    const datasetRoleShares = createMemo(() => {
+        const c = champion();
+        if (!c) return undefined;
+        return getChampionDatasetRoleShares(
+            dataset()?.championData[c.key] ?? c,
+            dataset30Days()?.championData[c.key],
+        );
+    });
+
+    const isManuallyOverridden = () =>
+        Boolean(pick()?.roleOverridden) && pick()?.role !== undefined;
+
+    const canUnlockRole = () =>
+        pick()?.role !== undefined &&
+        (pick()?.lcuRole === undefined || Boolean(pick()?.roleOverridden));
 
     return (
         <>
             <Show when={champion()}>
-                <div class="flex items-center justify-around gap-0.5 px-1 py-1">
-                    <For each={ROLES}>
-                        {(role) => {
-                            const isLockedHere = () =>
-                                teamPicks()[props.index]?.role === role;
-                            return (
-                                <button
-                                    type="button"
-                                    aria-label={displayNameByRole[role]}
-                                    class={cn(
-                                        "p-1.5 rounded-md transition-colors",
-                                        isLockedHere()
-                                            ? "bg-[#1F2430] text-gray-100 ring-1 ring-white/[0.12]"
-                                            : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06]",
-                                    )}
-                                    onClick={() =>
-                                        setSlotRole(
-                                            props.team,
-                                            props.index,
-                                            isLockedHere() ? undefined : role,
-                                        )
-                                    }
-                                >
-                                    <RoleIcon role={role} class="h-4 w-4" />
-                                </button>
-                            );
-                        }}
-                    </For>
-                </div>
-                <DropdownMenuSeparator />
+                {(champ) => (
+                    <>
+                        <div class="px-2 pt-1 pb-1.5 flex items-center justify-between gap-2 border-b border-white/[0.06]">
+                            <span class="text-xs font-medium text-zinc-100 truncate">
+                                {champ().name}
+                            </span>
+                            <Show when={activeRole() !== undefined}>
+                                <span class="inline-flex items-center gap-1 text-[10.5px] font-medium text-zinc-400 tabular-nums shrink-0">
+                                    {shortNameByRole[activeRole()!]}
+                                    <Show when={isManuallyOverridden()}>
+                                        <Icon
+                                            path={lockClosed}
+                                            class="w-2.5 h-2.5 text-zinc-300"
+                                        />
+                                    </Show>
+                                </span>
+                            </Show>
+                        </div>
+
+                        <div class="px-0.5 py-1.5">
+                            <RoleProbabilitySelector
+                                showPercentages={props.team === "opponent"}
+                                slotProbabilities={datasetRoleShares()}
+                                activeRole={activeRole()}
+                                lockedRole={
+                                    isManuallyOverridden()
+                                        ? pick()?.role
+                                        : undefined
+                                }
+                                canUnlock={canUnlockRole()}
+                                onSelectRole={(role) => {
+                                    hidePopover();
+                                    setSlotRole(props.team, props.index, role);
+                                    props.onSelectRoleDone?.();
+                                }}
+                            />
+                        </div>
+
+                        <DropdownMenuSeparator />
+                    </>
+                )}
             </Show>
             <DropdownMenuGroup>
                 <DropdownMenuItem
@@ -212,18 +397,21 @@ export function Pick(props: Props) {
     const isManuallyLocked = () =>
         Boolean(pick()?.roleOverridden) && pick()?.role !== undefined;
 
-    const activeRoleProbability = () => {
-        const role = activeRole();
-        if (role === undefined) return undefined;
-        return slotProbabilities()?.get(role);
-    };
+    const visibleOpponentAutoPills = createMemo(() => {
+        const entries = roleProbabilityEntries();
+        if (entries.length === 0) return [];
+        const [first, second] = entries;
+        return second && second[1] >= 0.1 ? [first!, second] : [first!];
+    });
 
-    const showFlexPercent = () => {
-        if (isLcuFixedOnly() || isManuallyLocked()) return false;
-        if (roleProbabilityEntries().length <= 1) return false;
-        const prob = activeRoleProbability();
-        return prob !== undefined && prob < 0.85;
-    };
+    const datasetRoleShares = createMemo(() => {
+        const c = champion();
+        if (!c) return undefined;
+        return getChampionDatasetRoleShares(
+            dataset()?.championData[c.key] ?? c,
+            dataset30Days()?.championData[c.key],
+        );
+    });
 
     const roleStats = () => {
         const role = activeRole();
@@ -270,26 +458,13 @@ export function Pick(props: Props) {
         );
 
     const roleTooltipContent = () => {
+        if (props.team === "opponent") return null;
         const role = activeRole();
         if (role === undefined) return "";
         if (isLcuFixedOnly()) {
-            return `${displayNameByRole[role]} (LCU assigned — click to override)`;
+            return `${displayNameByRole[role]} (LCU assigned — click switcher to override)`;
         }
-        if (isManuallyLocked()) {
-            return `${displayNameByRole[role]} (Locked — click to change or unlock)`;
-        }
-        const entries = roleProbabilityEntries();
-        if (entries.length > 1) {
-            const summary = entries
-                .slice(0, 3)
-                .map(
-                    ([r, prob]) =>
-                        `${shortNameByRole[r]} ${Math.round(prob * 100)}%`,
-                )
-                .join(" · ");
-            return `${summary} — Click to lock role`;
-        }
-        return `${displayNameByRole[role]} — Click to change role`;
+        return "Choose any lane (including off-roles) or unlock";
     };
 
     const keyDownListener = (e: KeyboardEvent) => {
@@ -344,7 +519,7 @@ export function Pick(props: Props) {
             <ContextMenuTrigger
                 as="div"
                 class={cn(
-                    "group relative h-[76px] shrink-0 rounded-lg bg-[#101218] border border-white/[0.06] hover:bg-[#171A23] hover:border-white/[0.11] transition-colors duration-150 overflow-hidden cursor-pointer flex items-center px-2 gap-2",
+                    "group relative min-h-[86px] shrink-0 rounded-lg bg-[#101218] border border-white/[0.06] hover:bg-[#171A23] hover:border-white/[0.11] transition-colors duration-150 overflow-hidden cursor-pointer flex flex-col justify-center px-2.5 py-2 gap-2",
                     isSelected() &&
                         (props.team === "ally"
                             ? "bg-[#1F2430]! border-blue-500/40!"
@@ -359,11 +534,11 @@ export function Pick(props: Props) {
                 <Show
                     when={champion()}
                     fallback={
-                        <div class="flex items-center gap-2.5 w-full min-w-0">
-                            <div class="w-[38px] h-[38px] rounded-md bg-[#171A23] border border-white/[0.06] flex items-center justify-center text-xs font-medium text-zinc-500 tabular-nums shrink-0">
+                        <div class="flex items-center gap-2.5 w-full min-w-0 py-1">
+                            <div class="w-10 h-10 rounded-md bg-[#171A23] border border-white/[0.06] flex items-center justify-center text-xs font-medium text-zinc-500 tabular-nums shrink-0">
                                 {props.index + 1}
                             </div>
-                            <span class="text-[13px] font-medium text-zinc-500 truncate">
+                            <span class="text-[13.5px] font-medium text-zinc-500 truncate">
                                 Pick {props.index + 1}
                             </span>
                         </div>
@@ -409,59 +584,58 @@ export function Pick(props: Props) {
                             <Icon path={trash} class="w-3.5 h-3.5" />
                         </button>
 
-                        {/* Left: 38x38 Rounded Champion Portrait */}
-                        <div
-                            class={cn(
-                                "relative z-10 w-[38px] h-[38px] rounded-md overflow-hidden border border-white/[0.1] bg-[#171A23] shrink-0",
-                                isHovered() && "opacity-65",
-                            )}
-                        >
-                            <img
-                                src={`https://ddragon.leagueoflegends.com/cdn/${
-                                    dataset()!.version
-                                }/img/champion/${champion()!.id}.png`}
-                                alt={displayName()}
-                                class="w-full h-full object-cover scale-110"
-                            />
-                        </div>
-
-                        {/* Middle/Right: Name + Base WR + Clickable Role Pill */}
-                        <div class="relative z-10 flex-1 min-w-0 flex flex-col justify-center gap-1">
-                            <div class="flex items-center gap-1 min-w-0 group-hover:pr-5">
-                                <span
-                                    class={cn(
-                                        "text-[14px] font-medium leading-tight truncate min-w-0",
-                                        isHovered()
-                                            ? "text-amber-200/90"
-                                            : "text-gray-100",
-                                    )}
-                                >
-                                    {displayName()}
-                                </span>
-                                <Show when={isHovered()}>
-                                    <span
-                                        class="shrink-0 px-1 py-0.5 rounded text-[9px] font-medium leading-none text-amber-300/85 bg-amber-400/10 border border-amber-400/20"
-                                        // @ts-ignore
-                                        use:tooltip={{
-                                            content: () => (
-                                                <>
-                                                    Hovered only (not yet locked
-                                                    in). Kept open in draft
-                                                    suggestions.
-                                                </>
-                                            ),
-                                        }}
-                                    >
-                                        Hover
-                                    </span>
-                                </Show>
+                        {/* Top Row: Portrait + Name + Base WR */}
+                        <div class="relative z-10 flex items-center gap-2.5 min-w-0">
+                            <div
+                                class={cn(
+                                    "w-10 h-10 rounded-md overflow-hidden border border-white/[0.1] bg-[#171A23] shrink-0",
+                                    isHovered() && "opacity-65",
+                                )}
+                            >
+                                <img
+                                    src={`https://ddragon.leagueoflegends.com/cdn/${
+                                        dataset()!.version
+                                    }/img/champion/${champion()!.id}.png`}
+                                    alt={displayName()}
+                                    class="w-full h-full object-cover scale-110"
+                                />
                             </div>
 
-                            <div class="flex items-center justify-between gap-1 min-w-0">
+                            <div class="flex-1 min-w-0 flex flex-col justify-center gap-1">
+                                <div class="flex items-center gap-1 min-w-0 group-hover:pr-5">
+                                    <span
+                                        class={cn(
+                                            "text-[14px] font-medium leading-tight truncate min-w-0",
+                                            isHovered()
+                                                ? "text-amber-200/90"
+                                                : "text-gray-100",
+                                        )}
+                                    >
+                                        {displayName()}
+                                    </span>
+                                    <Show when={isHovered()}>
+                                        <span
+                                            class="shrink-0 px-1 py-0.5 rounded text-[9px] font-medium leading-none text-amber-300/85 bg-amber-400/10 border border-amber-400/20"
+                                            // @ts-ignore
+                                            use:tooltip={{
+                                                content: () => (
+                                                    <>
+                                                        Hovered only (not yet
+                                                        locked in). Kept open in
+                                                        draft suggestions.
+                                                    </>
+                                                ),
+                                            }}
+                                        >
+                                            Hover
+                                        </span>
+                                    </Show>
+                                </div>
+
                                 <div class="flex items-center gap-1 min-w-0">
                                     <Show when={individualWinrate() !== undefined}>
                                         <span
-                                            class="text-[12px] text-zinc-400 tabular-nums leading-none truncate"
+                                            class="text-[11.5px] text-zinc-400 tabular-nums leading-none truncate"
                                             // @ts-ignore
                                             use:tooltip={{
                                                 content: () => (
@@ -552,170 +726,172 @@ export function Pick(props: Props) {
                                         )}
                                     </Show>
                                 </div>
+                            </div>
+                        </div>
 
-                                {/* Right-aligned Clickable Role Pill */}
+                        {/* Bottom Strip: Assigned Role (Ally & Locked Opponent) or Plausible Auto Role-% Pills (Opponent) + 5-Lane Switcher */}
+                        <div
+                            class={cn(
+                                "relative z-10 flex items-center gap-1 min-w-0",
+                                props.team === "opponent"
+                                    ? "flex-nowrap"
+                                    : "flex-wrap",
+                            )}
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <Show
+                                when={
+                                    props.team === "opponent" &&
+                                    !isManuallyLocked() &&
+                                    !isLcuFixedOnly() &&
+                                    visibleOpponentAutoPills().length > 0
+                                }
+                                fallback={
                                 <Show when={activeRole() !== undefined}>
-                                    <div
-                                        class="shrink-0"
-                                        onClick={(e) => e.stopPropagation()}
-                                        // @ts-ignore
-                                        use:tooltip={{
-                                            content: () =>
-                                                rolePickerOpen()
-                                                    ? null
-                                                    : roleTooltipContent(),
-                                        }}
-                                    >
-                                        <DropdownMenu
-                                            open={rolePickerOpen()}
-                                            onOpenChange={setRolePickerOpen}
+                                        <button
+                                            type="button"
+                                            aria-label={`Change role (${displayNameByRole[activeRole()!]})`}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                hidePopover();
+                                                setRolePickerOpen((v) => !v);
+                                            }}
+                                            class="inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium leading-none transition-colors shrink-0 bg-white/[0.08] border-white/[0.16] text-zinc-100 hover:bg-white/[0.12]"
                                         >
-                                            <DropdownMenuTrigger
-                                                as="button"
+                                            <RoleIcon
+                                                role={activeRole()!}
+                                                class="h-3 w-3 shrink-0"
+                                            />
+                                            <span>
+                                                {shortNameByRole[activeRole()!]}
+                                            </span>
+                                            <Show
+                                                when={
+                                                    isManuallyLocked() ||
+                                                    isLcuFixedOnly()
+                                                }
+                                            >
+                                                <Icon
+                                                    path={lockClosed}
+                                                    class="w-2.5 h-2.5 text-zinc-300"
+                                                />
+                                            </Show>
+                                        </button>
+                                    </Show>
+                                }
+                            >
+                                <For each={visibleOpponentAutoPills()}>
+                                    {([role, prob]) => {
+                                        const shortRole = shortNameByRole[role];
+                                        const isActivePill = () =>
+                                            activeRole() === role;
+                                        return (
+                                            <button
                                                 type="button"
-                                                aria-label={`Change role (${displayNameByRole[activeRole()!]})`}
+                                                aria-label={`Lock ${displayNameByRole[role]} (${Math.round(prob * 100)}%)`}
                                                 class={cn(
-                                                    "inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-medium leading-none tabular-nums transition-colors",
-                                                    isManuallyLocked()
-                                                        ? "bg-[#1F2430] border-white/[0.16] text-gray-100"
-                                                        : "bg-[#171A23] hover:bg-[#1F2430] border-white/[0.08] text-zinc-300 hover:text-gray-100",
+                                                    "inline-flex items-center gap-0.5 min-[1440px]:gap-1 px-1 min-[1440px]:px-1.5 py-0.5 rounded border text-[10px] min-[1440px]:text-[11px] font-medium leading-none tabular-nums whitespace-nowrap transition-colors shrink-0",
+                                                    isActivePill()
+                                                        ? "bg-white/[0.08] border-white/[0.16] text-zinc-100 hover:bg-white/[0.12]"
+                                                        : "bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.07]",
                                                 )}
-                                                onClick={(e: MouseEvent) => {
+                                                onClick={(e) => {
+                                                    e.preventDefault();
                                                     e.stopPropagation();
                                                     hidePopover();
+                                                    setSlotRole(
+                                                        props.team,
+                                                        props.index,
+                                                        role,
+                                                    );
                                                 }}
                                             >
                                                 <RoleIcon
-                                                    role={activeRole()!}
-                                                    class="h-3 w-3 shrink-0"
+                                                    role={role}
+                                                    class="h-2.5 w-2.5 shrink-0"
                                                 />
-                                                <span>
-                                                    {
-                                                        shortNameByRole[
-                                                            activeRole()!
-                                                        ]
-                                                    }
-                                                </span>
-                                                <Show when={showFlexPercent()}>
-                                                    <span class="text-zinc-400">
-                                                        {Math.round(
-                                                            (activeRoleProbability() ??
-                                                                0) * 100,
-                                                        )}
-                                                        %
-                                                    </span>
-                                                </Show>
-                                                <Show
-                                                    when={
-                                                        isManuallyLocked() ||
-                                                        isLcuFixedOnly()
+                                                <span>{shortRole}</span>
+                                                <span
+                                                    class={
+                                                        isActivePill()
+                                                            ? "text-zinc-300"
+                                                            : "text-zinc-500"
                                                     }
                                                 >
-                                                    <Icon
-                                                        path={lockClosed}
-                                                        class="w-2.5 h-2.5 text-zinc-400"
-                                                    />
-                                                </Show>
-                                            </DropdownMenuTrigger>
-                                            <DropdownMenuContent class="min-w-0 p-1">
-                                                <div class="flex items-center gap-0.5">
-                                                    <For each={ROLES}>
-                                                        {(role) => {
-                                                            const isLockedHere =
-                                                                () =>
-                                                                    pick()
-                                                                        ?.role ===
-                                                                    role;
-                                                            const isActiveHere =
-                                                                () =>
-                                                                    activeRole() ===
-                                                                    role;
-                                                            return (
-                                                                <button
-                                                                    type="button"
-                                                                    aria-label={
-                                                                        displayNameByRole[
-                                                                            role
-                                                                        ]
-                                                                    }
-                                                                    class={cn(
-                                                                        "p-1.5 rounded-md transition-colors",
-                                                                        isLockedHere()
-                                                                            ? "bg-[#1F2430] ring-1 ring-white/[0.16] text-gray-100"
-                                                                            : isActiveHere()
-                                                                              ? "bg-white/[0.06] text-zinc-200"
-                                                                              : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06]",
-                                                                    )}
-                                                                    onClick={(
-                                                                        e,
-                                                                    ) => {
-                                                                        e.preventDefault();
-                                                                        e.stopPropagation();
-                                                                        hidePopover();
-                                                                        setSlotRole(
-                                                                            props.team,
-                                                                            props.index,
-                                                                            role,
-                                                                        );
-                                                                        setRolePickerOpen(
-                                                                            false,
-                                                                        );
-                                                                    }}
-                                                                >
-                                                                    <RoleIcon
-                                                                        role={
-                                                                            role
-                                                                        }
-                                                                        class="h-4 w-4"
-                                                                    />
-                                                                </button>
-                                                            );
-                                                        }}
-                                                    </For>
-                                                    <Show
-                                                        when={
-                                                            pick()?.role !==
-                                                                undefined &&
-                                                            (pick()?.lcuRole ===
-                                                                undefined ||
-                                                                pick()
-                                                                    ?.roleOverridden)
-                                                        }
-                                                    >
-                                                        <button
-                                                            type="button"
-                                                            aria-label="Unlock auto role"
-                                                            class="p-1.5 ml-0.5 rounded-md text-zinc-400 hover:text-gray-100 hover:bg-white/[0.06] transition-colors"
-                                                            onClick={(e) => {
-                                                                e.preventDefault();
-                                                                e.stopPropagation();
-                                                                hidePopover();
-                                                                setSlotRole(
-                                                                    props.team,
-                                                                    props.index,
-                                                                    undefined,
-                                                                );
-                                                                setRolePickerOpen(
-                                                                    false,
-                                                                );
-                                                            }}
-                                                            // @ts-ignore
-                                                            use:tooltip={{
-                                                                content: () =>
-                                                                    "Unlock manual lane override",
-                                                            }}
-                                                        >
-                                                            <Icon
-                                                                path={lockOpen}
-                                                                class="w-3.5 h-3.5"
-                                                            />
-                                                        </button>
-                                                    </Show>
-                                                </div>
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
-                                    </div>
-                                </Show>
+                                                    {Math.round(prob * 100)}%
+                                                </span>
+                                            </button>
+                                        );
+                                    }}
+                                </For>
+                            </Show>
+
+                            <div
+                                class="ml-auto shrink-0"
+                                // @ts-ignore
+                                use:tooltip={{
+                                    content: () =>
+                                        rolePickerOpen()
+                                            ? null
+                                            : roleTooltipContent(),
+                                }}
+                            >
+                                <DropdownMenu
+                                    placement={
+                                        props.team === "opponent"
+                                            ? "bottom-end"
+                                            : "bottom-start"
+                                    }
+                                    open={rolePickerOpen()}
+                                    onOpenChange={setRolePickerOpen}
+                                >
+                                    <DropdownMenuTrigger
+                                        as="button"
+                                        type="button"
+                                        aria-label="Choose any role"
+                                        class="inline-flex items-center justify-center h-[19px] px-1 rounded bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] hover:border-white/[0.16] text-zinc-400 hover:text-zinc-200 transition-colors"
+                                        onClick={(e: MouseEvent) => {
+                                            e.stopPropagation();
+                                            hidePopover();
+                                        }}
+                                    >
+                                        <Icon
+                                            path={chevronUpDown}
+                                            class="h-3 w-3"
+                                        />
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent class="min-w-0 w-[236px] p-1.5">
+                                        <RoleProbabilitySelector
+                                            showPercentages={
+                                                props.team === "opponent"
+                                            }
+                                            slotProbabilities={datasetRoleShares()}
+                                            activeRole={activeRole()}
+                                            lockedRole={
+                                                isManuallyLocked()
+                                                    ? pick()?.role
+                                                    : undefined
+                                            }
+                                            canUnlock={
+                                                pick()?.role !== undefined &&
+                                                (pick()?.lcuRole ===
+                                                    undefined ||
+                                                    Boolean(
+                                                        pick()?.roleOverridden,
+                                                    ))
+                                            }
+                                            onSelectRole={(role) => {
+                                                hidePopover();
+                                                setSlotRole(
+                                                    props.team,
+                                                    props.index,
+                                                    role,
+                                                );
+                                                setRolePickerOpen(false);
+                                            }}
+                                        />
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
                             </div>
                         </div>
                     </>
@@ -732,7 +908,7 @@ export function Pick(props: Props) {
                     />
                 </Show>
             </ContextMenuTrigger>
-            <ContextMenuContent>
+            <ContextMenuContent class="w-[236px] p-1.5">
                 <PickSlotMenuItems team={props.team} index={props.index} />
             </ContextMenuContent>
         </ContextMenu>

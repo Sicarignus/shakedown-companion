@@ -1,4 +1,5 @@
 import {
+    type Accessor,
     For,
     Show,
     createEffect,
@@ -17,14 +18,15 @@ import {
 import type {
     CoreBuildEntry,
     ResolvedRoleBuild,
-    SkillMaxOrderEntry,
     StaticAbilityDetail,
     StaticItemMeta,
     StaticSpellData,
 } from "@draftgap/core/src/builds/types";
 import { Role } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
+import type { LiveRunes } from "../../../api/live-api";
 import { tooltip } from "../../../directives/tooltip";
+import type { BuildSelectionTarget } from "../../../utils/liveBuildMatch";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";
 import {
@@ -240,10 +242,12 @@ type Props = {
     champId: string;
     displayedRole: Role | null;
     resolvedBuild: ResolvedRoleBuild | null;
-    selectedRunePageIdx: number;
-    onSelectRunePage: (idx: number) => void;
-    selectedSummonerIdx: number;
-    onSelectSummoner: (idx: number) => void;
+    selectedRunePage: BuildSelectionTarget;
+    onSelectRunePage: (sel: BuildSelectionTarget) => void;
+    selectedSummoner: BuildSelectionTarget;
+    onSelectSummoner: (sel: BuildSelectionTarget) => void;
+    equippedRunes?: LiveRunes | null;
+    equippedSummonerSpellIds?: readonly number[] | null;
     inventoryIds?: readonly number[];
 };
 
@@ -313,17 +317,19 @@ export function ChampionBuildsView(props: Props) {
         props.mode === "in_game" ? (props.inventoryIds ?? []) : [];
 
     const renderSkillPriorityBlock = (
-        earlySkillOrder: readonly ("Q" | "W" | "E" | "R")[] | undefined,
-        skillMaxOrders: readonly SkillMaxOrderEntry[] | undefined,
+        res: Accessor<ResolvedRoleBuild>,
         isFullWidth: boolean,
     ) => {
-        const primaryStat = () => skillMaxOrders?.[0];
+        const earlySkillOrder = () => res().snapshot.earlySkillOrder;
+        const skillMaxOrders = () => res().snapshot.skillMaxOrders;
+        const primaryStat = () => skillMaxOrders()?.[0];
         const primaryOrder = () =>
             primaryStat()?.order ?? (skillOrder() as readonly string[] | undefined);
         const qualifiedAlternatives = () => {
-            if (!skillMaxOrders || skillMaxOrders.length <= 1) return [];
+            const orders = skillMaxOrders();
+            if (!orders || orders.length <= 1) return [];
             const baseWr = primaryStat()?.winrate ?? 0;
-            return skillMaxOrders
+            return orders
                 .slice(1)
                 .filter(
                     (alt) =>
@@ -337,7 +343,9 @@ export function ChampionBuildsView(props: Props) {
                         alt.winrate - baseWr >= SIGNIFICANT_ALT_SKILL_WR_GAIN,
                 }));
         };
-        const skillAnalysis = createMemo(() => analyzeSkillOrder(earlySkillOrder));
+        const skillAnalysis = createMemo(() =>
+            analyzeSkillOrder(earlySkillOrder()),
+        );
         const pivotInfoByLevel = createMemo(() => {
             const map = new Map<number, SkillAnomaly>();
             for (const anomaly of skillAnalysis().anomalies) {
@@ -351,7 +359,7 @@ export function ChampionBuildsView(props: Props) {
         });
 
         const progressionLabel = () => {
-            const len = earlySkillOrder?.length ?? 0;
+            const len = earlySkillOrder()?.length ?? 0;
             return len > 0 ? `Lv 1–${len}` : "Lv 1–11";
         };
 
@@ -359,7 +367,7 @@ export function ChampionBuildsView(props: Props) {
             <Show
                 when={
                     primaryOrder() ||
-                    (earlySkillOrder && earlySkillOrder.length > 0)
+                    ((earlySkillOrder()?.length ?? 0) > 0)
                 }
             >
                 <div
@@ -597,15 +605,13 @@ export function ChampionBuildsView(props: Props) {
                         </Show>
 
                         {/* Row 2: Scannable 28x28 Lv 1-11 Strip with Switch-Level Marker */}
-                        <Show
-                            when={earlySkillOrder && earlySkillOrder.length > 0}
-                        >
+                        <Show when={(earlySkillOrder()?.length ?? 0) > 0}>
                             <div class="flex flex-wrap items-center gap-2 min-w-0 pt-1">
                                 <span class="text-xs font-medium text-zinc-400 shrink-0">
                                     {progressionLabel()}
                                 </span>
                                 <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                                    <For each={earlySkillOrder}>
+                                    <For each={earlySkillOrder() ?? []}>
                                         {(slot, idx) => {
                                             const level = () => idx() + 1;
                                             const spell = () =>
@@ -830,8 +836,8 @@ export function ChampionBuildsView(props: Props) {
         );
     };
 
-    const renderStarterCard = (res: ResolvedRoleBuild) => {
-        const snap = () => res.snapshot;
+    const renderStarterCard = (res: Accessor<ResolvedRoleBuild>) => {
+        const snap = () => res().snapshot;
         return (
             <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
                 <span class="text-xs font-semibold text-zinc-300">
@@ -891,8 +897,8 @@ export function ChampionBuildsView(props: Props) {
         );
     };
 
-    const renderBootsCard = (res: ResolvedRoleBuild) => {
-        const snap = () => res.snapshot;
+    const renderBootsCard = (res: Accessor<ResolvedRoleBuild>) => {
+        const snap = () => res().snapshot;
         return (
             <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
                 <span class="text-xs font-semibold text-zinc-300">Boots</span>
@@ -940,8 +946,8 @@ export function ChampionBuildsView(props: Props) {
         );
     };
 
-    const renderSupportUpgradeCard = (res: ResolvedRoleBuild) => {
-        const snap = () => res.snapshot;
+    const renderSupportUpgradeCard = (res: Accessor<ResolvedRoleBuild>) => {
+        const snap = () => res().snapshot;
         return (
             <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
                 <span class="text-xs font-semibold text-zinc-300">
@@ -987,10 +993,10 @@ export function ChampionBuildsView(props: Props) {
     };
 
     const renderCoreBuildsSection = (
-        res: ResolvedRoleBuild,
+        res: Accessor<ResolvedRoleBuild>,
         isFullWidth: boolean,
     ) => {
-        const snap = () => res.snapshot;
+        const snap = () => res().snapshot;
         const badges = createMemo(() => computeHonestCoreBadges(snap().coreBuilds));
 
         return (
@@ -1020,14 +1026,15 @@ export function ChampionBuildsView(props: Props) {
                                     classes:
                                         "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
                                 };
-                            const inv = effectiveInventoryIds();
-                            const firstUnboughtIdx = () =>
-                                inv.length > 0
+                            const firstUnboughtIdx = () => {
+                                const inv = effectiveInventoryIds();
+                                return inv.length > 0
                                     ? core.itemIds.findIndex(
                                           (id) =>
                                               !isItemOwned(id, inv, itemMeta()),
                                       )
                                     : -1;
+                            };
 
                             return (
                                 <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2 py-2.5 first:pt-1 last:pb-0 min-w-0">
@@ -1080,7 +1087,7 @@ export function ChampionBuildsView(props: Props) {
                                                         </Show>
                                                         <BuildItemIcon
                                                             itemId={itemId}
-                                                            inventoryIds={inv}
+                                                            inventoryIds={effectiveInventoryIds()}
                                                             itemMeta={itemMeta()}
                                                             ddragonVersion={ddragonVersion()}
                                                             sizeClass={
@@ -1128,10 +1135,10 @@ export function ChampionBuildsView(props: Props) {
     };
 
     const renderSituationalSection = (
-        res: ResolvedRoleBuild,
+        res: Accessor<ResolvedRoleBuild>,
         isFullWidth: boolean,
     ) => {
-        const snap = () => res.snapshot;
+        const snap = () => res().snapshot;
         // Keep bought situational items visible so live inventory badges check them off cleanly.
         const displayedSituational = createMemo(() =>
             snap().situational.slice(0, 6),
@@ -1260,17 +1267,23 @@ export function ChampionBuildsView(props: Props) {
                                                 summoners={
                                                     res().snapshot.summoners
                                                 }
-                                                selectedPageIdx={
-                                                    props.selectedRunePageIdx
+                                                selectedPage={
+                                                    props.selectedRunePage
                                                 }
                                                 onSelectPage={
                                                     props.onSelectRunePage
                                                 }
-                                                selectedSummonerIdx={
-                                                    props.selectedSummonerIdx
+                                                selectedSummoner={
+                                                    props.selectedSummoner
                                                 }
                                                 onSelectSummoner={
                                                     props.onSelectSummoner
+                                                }
+                                                equippedRunes={
+                                                    props.equippedRunes
+                                                }
+                                                equippedSummonerSpellIds={
+                                                    props.equippedSummonerSpellIds
                                                 }
                                                 staticGameData={staticGameData()}
                                                 used30DayData={
@@ -1282,11 +1295,7 @@ export function ChampionBuildsView(props: Props) {
                                             />
                                         </div>
                                         <div class="lg:col-span-8 min-w-0">
-                                            {renderSkillPriorityBlock(
-                                                res().snapshot.earlySkillOrder,
-                                                res().snapshot.skillMaxOrders,
-                                                true,
-                                            )}
+                                            {renderSkillPriorityBlock(res, true)}
                                         </div>
                                     </div>
 
@@ -1300,23 +1309,23 @@ export function ChampionBuildsView(props: Props) {
                                                 : "grid-cols-1 md:grid-cols-2",
                                         )}
                                     >
-                                        {renderStarterCard(res())}
-                                        {renderBootsCard(res())}
+                                        {renderStarterCard(res)}
+                                        {renderBootsCard(res)}
                                         <Show
                                             when={
                                                 (res().snapshot.supportUpgrades
                                                     ?.length ?? 0) > 0
                                             }
                                         >
-                                            {renderSupportUpgradeCard(res())}
+                                            {renderSupportUpgradeCard(res)}
                                         </Show>
                                     </div>
 
                                     {/* Shop Row 2: Core Build Paths */}
-                                    {renderCoreBuildsSection(res(), true)}
+                                    {renderCoreBuildsSection(res, true)}
 
                                     {/* Shop Row 3: Situational (4th / 5th) Slim Tiles */}
-                                    {renderSituationalSection(res(), true)}
+                                    {renderSituationalSection(res, true)}
                                 </div>
                             }
                         >
@@ -1328,31 +1337,29 @@ export function ChampionBuildsView(props: Props) {
                                         onExpandedChange={setRunesExpanded}
                                         runePages={res().snapshot.runePages}
                                         summoners={res().snapshot.summoners}
-                                        selectedPageIdx={
-                                            props.selectedRunePageIdx
-                                        }
+                                        selectedPage={props.selectedRunePage}
                                         onSelectPage={props.onSelectRunePage}
-                                        selectedSummonerIdx={
-                                            props.selectedSummonerIdx
+                                        selectedSummoner={
+                                            props.selectedSummoner
                                         }
                                         onSelectSummoner={
                                             props.onSelectSummoner
+                                        }
+                                        equippedRunes={props.equippedRunes}
+                                        equippedSummonerSpellIds={
+                                            props.equippedSummonerSpellIds
                                         }
                                         staticGameData={staticGameData()}
                                         used30DayData={res().used30DayData}
                                         isInGame={props.mode === "in_game"}
                                     />
-                                    {renderSkillPriorityBlock(
-                                        res().snapshot.earlySkillOrder,
-                                        res().snapshot.skillMaxOrders,
-                                        false,
-                                    )}
+                                    {renderSkillPriorityBlock(res, false)}
                                 </div>
 
                                 <div class="xl:col-span-7 flex flex-col gap-4 min-w-0">
                                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
-                                        {renderStarterCard(res())}
-                                        {renderBootsCard(res())}
+                                        {renderStarterCard(res)}
+                                        {renderBootsCard(res)}
                                     </div>
                                     <Show
                                         when={
@@ -1360,10 +1367,10 @@ export function ChampionBuildsView(props: Props) {
                                                 ?.length ?? 0) > 0
                                         }
                                     >
-                                        {renderSupportUpgradeCard(res())}
+                                        {renderSupportUpgradeCard(res)}
                                     </Show>
-                                    {renderCoreBuildsSection(res(), false)}
-                                    {renderSituationalSection(res(), false)}
+                                    {renderCoreBuildsSection(res, false)}
+                                    {renderSituationalSection(res, false)}
                                 </div>
                             </div>
                         </Show>

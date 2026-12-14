@@ -43,12 +43,12 @@ export function TeamSidebar(props: Props) {
                           isAlly() ? "-translate-x-4" : "translate-x-4",
                       )
                     : cn(
-                          "w-[168px] min-[1440px]:w-[196px] opacity-100 translate-x-0 border-white/[0.06]",
+                          "w-[184px] min-[1440px]:w-[214px] opacity-100 translate-x-0 border-white/[0.06]",
                           isAlly() ? "border-r" : "border-l",
                       ),
             )}
         >
-            <div class="w-[168px] min-[1440px]:w-[196px] h-full flex flex-col shrink-0 relative">
+            <div class="w-[184px] min-[1440px]:w-[214px] h-full flex flex-col shrink-0 relative">
                 {/* Subtle Team Top Accent Line */}
                 <div
                     class={cn(
@@ -61,7 +61,7 @@ export function TeamSidebar(props: Props) {
                 <ContextMenu>
                     <ContextMenuTrigger
                         as="div"
-                        class="peer/header relative shrink-0 px-3 py-3 border-b border-white/[0.06] flex flex-col items-center justify-center text-center"
+                        class="peer/header relative shrink-0 px-3 py-2.5 border-b border-white/[0.06] flex flex-col items-center justify-center text-center"
                     >
                         <div
                             class="flex flex-col items-center cursor-default"
@@ -107,8 +107,8 @@ export function TeamSidebar(props: Props) {
                 </ContextMenu>
 
                 {/* 5 Pick Slots + Compact Bans Strip grouped closely */}
-                <div class="flex-1 min-h-0 overflow-y-auto px-2 py-2 flex flex-col">
-                    <div class="flex flex-col gap-1.5">
+                <div class="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 flex flex-col">
+                    <div class="flex flex-col gap-2">
                         <For each={[0, 1, 2, 3, 4]}>
                             {(index) => (
                                 <Pick team={props.team} index={index} />
@@ -116,7 +116,7 @@ export function TeamSidebar(props: Props) {
                         </For>
                     </div>
 
-                    <div class="mt-3 pt-3 border-t border-white/[0.06] px-0.5 pb-1 flex flex-col items-center gap-1.5 shrink-0">
+                    <div class="mt-2.5 pt-2.5 border-t border-white/[0.06] px-0.5 pb-1 flex flex-col items-center gap-1.5 shrink-0">
                         <span class="text-[11px] font-medium text-zinc-400 leading-none">
                             Bans
                         </span>
