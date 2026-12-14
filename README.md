@@ -1,78 +1,68 @@
 # Shakedown
 
-A League of Legends desktop draft analyzer and champion builds & runes companion built with **Tauri v2**, **SolidJS**, **TypeScript**, and **Bun**.
+**A fast, quiet, scientifically calibrated League of Legends companion for your second monitor.**
 
-## Core Features
+Shakedown connects automatically to your local League Client—no account, no Riot API key, no bloat. It tells you what to pick in Champ Select, why a draft wins or loses, and what to build and level up once you load into the Rift.
 
-### 1. Out-of-Sample Calibrated Draft Engine & 5v5 Analysis
-- **Validated Draft Score (50.0% Zero-Sum Baseline):** Single out-of-sample calibrated log-odds model validated on 51,000+ ranked Emerald+ matches (`T = 1.00`, Empirical-Bayes priors `180` / `500` / `1400`, calibrated component weights `0.85` base / `1.33` matchups / `1.13` synergy, gentle outlier shrinkage below `0.25%` pickrate, and blind-pick CVaR safety while direct lane opponents remain unpicked).
-- **Tactical Draft Analysis:** Full **5v5 Lane Board** showing `Base · 5v5 MU · Duo` impact deltas with per-opponent matchup hover tooltips, damage distribution alerts, Draft Verdict summary, calibrated **Power Curve** (bucket-calibrated early/mid/late win-chance multipliers anchored on Draft Score), and Counter/Threat ban recommendations.
-- **Streamlined Controls & Draft History:** Clean pickrate filter, hover toggles, favorites pinning, and **Draft History** tracking with automatic post-game Win/Loss reconciliation.
+<img width="1198" height="1196" alt="image" src="https://github.com/user-attachments/assets/1c98cb17-c909-4c44-93e1-53ab3223db39" />
 
-### 2. Automatic `30D` Stabilization (`< 1,000` Games Rule)
-- Always active automatically so thin early-patch stats or flex roles stay reliable without manual toggling:
-  - Draft winrates apply smooth sample-weighted 30-day Empirical-Bayes stabilization, and champion builds/runes/skill paths seamlessly fall back to 30-day snapshots whenever a champion-role has `< 1,000` current-patch games.
-  - Affected champions and summaries show passive **`30D`**, **`30D DATA`**, and **`30D BLEND`** badges with exact sample tooltips.
+---
 
-### 3. Empirical Builds, Runes, Lv 1–11 Skills, Anomaly Highlights & Alt Max Orders
-- **Pure Empirical Core Builds (No Synthetic Mashups):** Aggregated directly from Lolalytics `build-itemset` (`itemSet3..5`) preserving exact purchase order, excluding Mejai's Soulstealer and shop-exclusive duplicates:
-  - **POPULAR:** Highest pickrate 3-Legendary path.
-  - **HIGHEST WR:** Highest Bayesian-weighted winrate (`prior = 60`) with `>= 1%` pickrate or `>= 300` games and strictly higher raw WR than Popular.
-  - **#3–#5:** Distinct relevant builds (including alternate 1st-item archetypes) sorted by games descending.
-- **Lv 1–11 Skill Progression, Anomalies & Alternative Max Orders:**
-  - Displays levels **1 through 11** cleanly (including Rank 1 & Rank 2 Ult spikes at Lv 6 and Lv 11) with automatic **Skill Anomaly** detection — highlighting early-point split pauses (e.g., `3× Q → W MAX`) with marked pivot levels and Lv 3 double-points (`2× Q @ LV3`).
-  - Displays qualified **Alternative Skill-Max Orders** (`>= 5%` pickrate & `>= 100` games) alongside Winrate & Pickrate, highlighting paths with `>= +1.0%` higher WR than Primary.
-- **Complete Loadout Guidance:** Interactive Rune Pages & Summoner Spell pairs (expanded in Champ Select, compact summary strip in-game), Starter sets (preserving stack counts like `2x Pot`), Boots, Support Quest upgrades, rich hover tooltips for items/runes/abilities, and dynamic **Situational (4th / 5th)** filtering in-game that hides already-owned items, Ornn upgrades, and mutually exclusive Legendaries.
+## Why Shakedown?
 
-### 4. Streamlined Navigation (`Draft`, `Draft Analysis`, `Builds`, `Draft History`) & Auto Lifecycle
-- **Seamless Phase Auto-Switching & Late-Join Hydration (No Riot API Key Needed):**
-  1. **Champ Select:** Switches to **Builds** once when your own champion locks in (and when all allies lock), defaulting to your pick and preserving manual teammate/lookup selections across phase transitions.
-  2. **Loading Screen:** Opens **Draft Analysis** and syncs official Riot lane positions for flex picks automatically.
-  3. **In-Game (Late-Join Ready):** Switches cleanly directly to **Builds** (even if Shakedown is launched mid-game) — powered solely by the key-free local League Client (LCU) and Riot Live Client Data API (`127.0.0.1:2999`) for live owned-item/recipe tracking.
-- **Integrated Collapsible Match Brief:** Appears right at the top of **Builds** whenever drafted teams or a live match are active, showing the enemy damage profile (Physical / Magic / True), Draft Verdict delta, calibrated Power Curve, and high-contrast tactical callouts (Heavy AP/AD, Anti-Heal, Armor Stack, etc.).
+* **Scientifically Calibrated Predictions (< 0.3% Average Calibration Error):** Validated out-of-sample against **51,000+ Emerald+ ranked matches**. When Shakedown predicts a 62% win chance for a draft, teams in that bracket actually win ~62% of the time (within ~1% even at extreme draft gaps). No arbitrary "S+ tier" guesses—just real win probability.
+* **Zero Setup, Zero API Keys:** Uses only your local League Client (LCU) and Riot's local Live Client Data endpoint (`127.0.0.1:2999`). Install, launch League, play.
+* **Built for 20-Second Champ Select Decisions:** Designed for dark rooms, second monitors, and vertical screens—instant signal without visual clutter.
+* **Always Fresh & Self-Updating:** Patch stats refresh automatically every 6 hours, and the desktop app updates itself in 1 click via signed GitHub Releases.
 
-- **Automatic In-App Updates:** Shakedown checks signed GitHub Releases silently on startup (and via **Settings → Updates → Check for Updates**) using Tauri's NSIS per-user updater (`%LOCALAPPDATA%`, no admin prompt required) with live download progress and 1-click **Update & Restart**.
+---
 
-## Monorepo Architecture
+## What It Does
 
-- `apps/frontend/src` — SolidJS + Tailwind CSS desktop/web UI (`Draft`, `Draft Analysis`, `Builds`, `Draft History`)
-- `apps/frontend/src-tauri` — Tauri v2 Rust backend (League Client LCU sync & local Live Client Data poller)
-- `packages/core/src` — Pure TypeScript draft engine, calibration/scoring, damage distribution, item-build resolution (`LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 1000`), and pure skill-anomaly analyzer
-- `apps/dataset/src` — Scheduled scraper pipeline generating `v5/current-patch.json`, `v5/30-days.json`, `v5/item-builds.json`, and `v5/static-game-data.json` (published every 6h to the `datasets` branch at `23 3,9,15,21 * * *` UTC)
+### 1. Live Champ Select Recommendations (`Draft`)
+See your best picks in seconds. Every champion is scored against the live lobby using calibrated base strength, 5v5 matchups, and team synergies—with built-in blind-pick safety when your lane opponent hasn't picked yet.
+* Expand any champion row to see *why* it's strong (top matchup edges & ally synergies).
+* Pin favorites to the top, filter by role or pickrate, and sort by **Draft Score**, **Base WR**, or **Pickrate**.
 
-## Development, Testing & Build Commands
+<img width="1198" height="875" alt="image" src="https://github.com/user-attachments/assets/da963e4e-8551-41d4-b73e-da8c3ca1f527" />
 
-Requires **Bun `1.3.6`** (`bun@1.3.6`) and Rust/MSVC toolchain for desktop builds.
+### 2. Full 5v5 Draft Breakdown (`Analysis`)
+Understand the game before minions spawn.
+* **Draft Verdict & Lane Board:** Exact win probability, Base / Matchup / Synergy split, and a lane-by-lane 1v1 impact breakdown.
+* **Calibrated Power Curve:** Empirically calibrated Early → Mid → Late win-chance curve (`0–20m` to `35+m`) so you know whether to force early fights or play to scale.
+* **Draft History:** Automatically tracks your drafts and reconciles post-game Win/Loss results.
 
-```bash
-# Install dependencies
-bun install
+### 3. Real Builds, Runes & Lv 1–11 Skill Paths (`Builds`)
+No mashed-together "highest winrate slot-by-slot" nonsense—only **real 3-item builds** actually played in Emerald+, ordered by purchase sequence.
+* **Smart Build Paths:** Clearly separated **Popular**, **Highest WR**, and distinct alternate core archetypes, plus Starters, Boots, and Support upgrades.
+* **Lv 1–11 Skill Order & Anomaly Highlights:** Shows your full early leveling path through Rank 2 Ult and automatically flags split-max anomalies (like `3× Q → W MAX`) plus high-winrate **Alternative Max Orders**.
+* **In-Game Auto-Pilot:** Switches straight to `Builds` when the match starts, collapses runes out of the way, checks off items as you buy them, and surfaces a compact **Match Brief** (enemy damage split & tactical alerts like *Anti-Heal* or *Heavy AP*).
 
-# Start frontend dev server (http://localhost:3000)
-bun dev
+<img width="1422" height="1017" alt="image" src="https://github.com/user-attachments/assets/e8b979bd-7750-457e-a203-9696f078529b" />
 
-# Start Tauri desktop app in dev mode
-bun tauri dev
+### 4. Automatic Early-Patch Safety (`30D`)
+Fresh patches have noisy low-sample data. Whenever a champion or flex role has fewer than **1,000 games** on the current patch, Shakedown automatically stabilizes winrates and builds using 30-day data and marks them with a subtle `30D` badge—no manual toggles needed.
 
-# Typecheck & unit tests across packages
-bun --cwd packages/core typecheck
-bun --cwd packages/core test
-bun --cwd apps/dataset typecheck
-bun --cwd apps/dataset test
-bun --cwd apps/frontend typecheck
-bun --cwd apps/frontend lint
-bun --cwd apps/frontend build
+---
 
-# Run dataset generator locally to an output directory
-bun run --filter @draftgap/dataset start --out ./tmp-datasets
+## Automatic Match Flow
 
-# Build signed Windows NSIS release automatically via GitHub Actions:
-# 1. Bump version in package.json, apps/frontend/src-tauri/Cargo.toml, and tauri.conf.json
-# 2. Push a matching semver tag:
-git tag vX.Y.Z && git push origin vX.Y.Z
-```
+1. **Champ Select:** Syncs picks & bans live → automatically switches to `Builds` once you lock in so you can set runes and spells.
+2. **Loading Screen:** Opens `Analysis` and locks in official Riot lane assignments for flex picks.
+3. **In-Game:** Switches cleanly to `Builds` (even if you open Shakedown mid-game) and tracks your purchased items live.
 
-## Privacy & Attribution
+---
 
-- Live in-game match and item-purchase tracking uses only the local League Client (LCU) and Riot's local Live Client Data endpoint (`127.0.0.1:2999`) with zero external API keys required.
-- Ranked Emerald+ statistics are sourced from [Lolalytics](https://lolalytics.com), enriched with Riot Data Dragon & CommunityDragon metadata, and built atop the open-source [DraftGap](https://github.com/vigovlugt/draftgap) foundation.
+## Download & Installation (Windows)
+
+1. Go to [**Releases**](https://github.com/Sicarignus/shakedown-companion/releases/latest) and download **`Shakedown_x.x.x_x64-setup.exe`**.
+2. Run the installer (installs cleanly per-user—no admin privileges required).
+   > *Note: On first install, Windows SmartScreen may show an unrecognized publisher warning because Shakedown is an independent open-source app. Click **More info → Run anyway** once—all future in-app updates are cryptographically signed and install automatically.*
+3. Launch League of Legends—Shakedown connects automatically.
+
+---
+
+## Privacy & Credits
+
+* **100% Local Client Integration:** Reads only your local League Client and `127.0.0.1:2999`. Zero external API keys, zero account logins, zero telemetry.
+* **Data Sources:** Emerald+ ranked stats from Lolalytics, enriched with Riot Data Dragon & CommunityDragon metadata. Built on top of the open-source DraftGap foundation.
