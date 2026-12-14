@@ -13,7 +13,14 @@ import type {
     StaticStatShard,
     SummonerPairEntry,
 } from "@draftgap/core/src/builds/types";
+import type { LiveRunes } from "../../../api/live-api";
 import { tooltip } from "../../../directives/tooltip";
+import {
+    type BuildSelectionTarget,
+    buildSyntheticEquippedRunePage,
+    findMatchingRunePageIndex,
+    findMatchingSummonerIndex,
+} from "../../../utils/liveBuildMatch";
 import { cn } from "../../../utils/style";
 import { RuneRichTooltipContent } from "../../common/RichGameTooltips";
 // eslint-disable-next-line
@@ -170,10 +177,12 @@ type Props = {
     onExpandedChange: (expanded: boolean) => void;
     runePages: readonly RunePageEntry[];
     summoners: readonly SummonerPairEntry[];
-    selectedPageIdx: number;
-    onSelectPage: (idx: number) => void;
-    selectedSummonerIdx: number;
-    onSelectSummoner: (idx: number) => void;
+    selectedPage: BuildSelectionTarget;
+    onSelectPage: (selection: BuildSelectionTarget) => void;
+    selectedSummoner: BuildSelectionTarget;
+    onSelectSummoner: (selection: BuildSelectionTarget) => void;
+    equippedRunes?: LiveRunes | null;
+    equippedSummonerSpellIds?: readonly number[] | null;
     staticGameData: StaticGameData | undefined;
     used30DayData?: boolean;
     isInGame?: boolean;
@@ -182,10 +191,89 @@ type Props = {
 export function RunesAndSummonersSection(props: Props) {
     const visiblePages = createMemo(() => props.runePages.slice(0, 4));
     const visibleSummoners = createMemo(() => props.summoners.slice(0, 3));
-    const selectedPage = () =>
-        visiblePages()[props.selectedPageIdx] ?? visiblePages()[0];
-    const selectedSummoner = () =>
-        visibleSummoners()[props.selectedSummonerIdx] ?? visibleSummoners()[0];
+
+    const syntheticEquippedPage = createMemo(() =>
+        props.isInGame && props.equippedRunes
+            ? buildSyntheticEquippedRunePage(
+                  props.equippedRunes,
+                  props.staticGameData,
+              )
+            : null,
+    );
+
+    const matchedRunePageIdx = createMemo(() =>
+        props.isInGame && props.equippedRunes
+            ? findMatchingRunePageIndex(
+                  props.equippedRunes,
+                  visiblePages(),
+                  props.staticGameData,
+              )
+            : -1,
+    );
+
+    const liveEquippedSpellIds = createMemo(() =>
+        props.isInGame && props.equippedSummonerSpellIds?.length
+            ? props.equippedSummonerSpellIds.map(String)
+            : [],
+    );
+
+    const matchedSummonerIdx = createMemo(() =>
+        props.isInGame && props.equippedSummonerSpellIds?.length
+            ? findMatchingSummonerIndex(
+                  props.equippedSummonerSpellIds,
+                  visibleSummoners(),
+              )
+            : -1,
+    );
+
+    const hasLiveEquippedRunes = () => syntheticEquippedPage() !== null;
+    const hasLiveEquippedSpells = () => liveEquippedSpellIds().length > 0;
+    const hasAnyEquippedLive = () =>
+        Boolean(
+            props.isInGame &&
+                (hasLiveEquippedRunes() || hasLiveEquippedSpells()),
+        );
+    const isOffMetaRunes = () =>
+        hasLiveEquippedRunes() && matchedRunePageIdx() === -1;
+    const isOffMetaSpells = () =>
+        hasLiveEquippedSpells() && matchedSummonerIdx() === -1;
+
+    const selectedPage = () => {
+        if (props.selectedPage === "equipped") {
+            return syntheticEquippedPage() ?? visiblePages()[0];
+        }
+        return (
+            visiblePages()[props.selectedPage] ??
+            visiblePages()[0] ??
+            syntheticEquippedPage() ??
+            undefined
+        );
+    };
+
+    const selectedSummoner = () => {
+        if (props.selectedSummoner === "equipped") {
+            return undefined;
+        }
+        return visibleSummoners()[props.selectedSummoner] ?? visibleSummoners()[0];
+    };
+
+    const collapsedRunePage = () =>
+        hasLiveEquippedRunes()
+            ? {
+                  page: syntheticEquippedPage()!,
+                  matched:
+                      matchedRunePageIdx() >= 0
+                          ? visiblePages()[matchedRunePageIdx()]
+                          : undefined,
+                  isLive: true,
+              }
+            : selectedPage()
+              ? {
+                    page: selectedPage()!,
+                    matched: selectedPage()!,
+                    isLive: false,
+                }
+              : undefined;
 
     const ddragonVersion = () => props.staticGameData?.ddragonVersion ?? "";
 
@@ -220,14 +308,41 @@ export function RunesAndSummonersSection(props: Props) {
     };
 
     const hasContent = () =>
-        visiblePages().length > 0 || visibleSummoners().length > 0;
+        visiblePages().length > 0 ||
+        visibleSummoners().length > 0 ||
+        hasAnyEquippedLive();
 
-    const selectedKeystone = () =>
-        findRuneMeta(props.staticGameData, selectedPage()?.primaryPerks[0]);
-    const selectedSubTree = () => {
-        const subId = selectedPage()?.subStyleId;
+    const collapsedKeystone = () =>
+        findRuneMeta(
+            props.staticGameData,
+            collapsedRunePage()?.page.primaryPerks[0],
+        );
+    const collapsedSubTree = () => {
+        const subId = collapsedRunePage()?.page.subStyleId;
         return subId !== undefined
             ? props.staticGameData?.runeTrees?.[String(subId)]
+            : undefined;
+    };
+
+    const collapsedSpellsInfo = () => {
+        if (hasLiveEquippedSpells()) {
+            const matched =
+                matchedSummonerIdx() >= 0
+                    ? visibleSummoners()[matchedSummonerIdx()]
+                    : undefined;
+            return {
+                spellIds: liveEquippedSpellIds(),
+                matched,
+                isLive: true,
+            };
+        }
+        const sum = selectedSummoner();
+        return sum
+            ? {
+                  spellIds: sum.spellIds,
+                  matched: sum,
+                  isLive: false,
+              }
             : undefined;
     };
 
@@ -242,7 +357,7 @@ export function RunesAndSummonersSection(props: Props) {
                 <Show
                     when={props.expanded}
                     fallback={
-                        /* Collapsed In-Game Summary Chip synced to user selection */
+                        /* Collapsed In-Game Summary Chip */
                         <div class="w-full px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap min-w-0">
                             <div class="flex flex-col gap-1.5 min-w-0">
                                 <div class="flex items-center gap-2">
@@ -250,36 +365,45 @@ export function RunesAndSummonersSection(props: Props) {
                                         Runes &amp; Spells
                                     </span>
                                     <Show when={props.isInGame}>
-                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#171A23] border border-white/[0.06] text-zinc-400 leading-none">
-                                            Recommended
-                                        </span>
+                                        <Show
+                                            when={hasAnyEquippedLive()}
+                                            fallback={
+                                                <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#171A23] border border-white/[0.06] text-zinc-400 leading-none">
+                                                    Recommended
+                                                </span>
+                                            }
+                                        >
+                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 leading-none">
+                                                Equipped
+                                            </span>
+                                        </Show>
                                     </Show>
                                 </div>
                                 <div class="flex items-center gap-3 flex-wrap min-w-0">
-                                    <Show when={selectedPage()}>
-                                        {(page) => (
+                                    <Show when={collapsedRunePage()}>
+                                        {(entry) => (
                                             <div class="flex items-center gap-2 min-w-0">
                                                 <div class="relative flex items-center shrink-0">
                                                     <DdragonAssetIcon
                                                         src={
-                                                            selectedKeystone()
+                                                            collapsedKeystone()
                                                                 ?.icon
-                                                                ? `https://ddragon.leagueoflegends.com/cdn/img/${selectedKeystone()!.icon}`
+                                                                ? `https://ddragon.leagueoflegends.com/cdn/img/${collapsedKeystone()!.icon}`
                                                                 : ""
                                                         }
                                                         alt={
-                                                            selectedKeystone()
+                                                            collapsedKeystone()
                                                                 ?.name ??
                                                             "Keystone"
                                                         }
                                                         richContent={() =>
                                                             renderRuneRichTooltip(
-                                                                selectedKeystone()
+                                                                collapsedKeystone()
                                                                     ?.id,
-                                                                selectedKeystone()
+                                                                collapsedKeystone()
                                                                     ?.name ??
                                                                     "Primary Keystone",
-                                                                selectedKeystone()
+                                                                collapsedKeystone()
                                                                     ?.icon ??
                                                                     "",
                                                                 undefined,
@@ -291,7 +415,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                         sizeClass="w-8 h-8 rounded-full border border-amber-400/50 bg-[#090A0E]"
                                                     />
                                                     <Show
-                                                        when={selectedSubTree()}
+                                                        when={collapsedSubTree()}
                                                     >
                                                         {(tree) => (
                                                             <DdragonAssetIcon
@@ -320,42 +444,68 @@ export function RunesAndSummonersSection(props: Props) {
                                                         )}
                                                     </Show>
                                                 </div>
-                                                <div class="text-xs leading-tight tabular-nums">
-                                                    <div
-                                                        class={cn(
-                                                            "font-semibold",
-                                                            getWinrateClass(
-                                                                page().winrate,
-                                                            ),
-                                                        )}
-                                                    >
-                                                        {formatPct(
-                                                            page().winrate,
-                                                        )}
-                                                    </div>
-                                                    <div class="text-[11px] text-zinc-400">
-                                                        {formatPct(
-                                                            page().pickrate,
-                                                        )}
-                                                    </div>
-                                                </div>
+                                                <Show
+                                                    when={entry().matched}
+                                                    fallback={
+                                                        <div class="text-xs leading-tight min-w-0">
+                                                            <div class="font-medium text-zinc-200 truncate max-w-[110px]">
+                                                                {collapsedKeystone()
+                                                                    ?.name ??
+                                                                    "Custom Runes"}
+                                                            </div>
+                                                            <div class="text-[11px] text-emerald-300/80">
+                                                                This Match
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                >
+                                                    {(stats) => (
+                                                        <div class="text-xs leading-tight tabular-nums">
+                                                            <div
+                                                                class={cn(
+                                                                    "font-semibold",
+                                                                    getWinrateClass(
+                                                                        stats()
+                                                                            .winrate,
+                                                                    ),
+                                                                )}
+                                                            >
+                                                                {formatPct(
+                                                                    stats()
+                                                                        .winrate,
+                                                                )}
+                                                            </div>
+                                                            <div class="text-[11px] text-zinc-400">
+                                                                {formatPct(
+                                                                    stats()
+                                                                        .pickrate,
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </Show>
                                             </div>
                                         )}
                                     </Show>
 
                                     <Show
                                         when={
-                                            selectedPage() && selectedSummoner()
+                                            collapsedRunePage() &&
+                                            collapsedSpellsInfo()
                                         }
                                     >
                                         <span class="w-px h-6 bg-white/[0.08] shrink-0" />
                                     </Show>
 
-                                    <Show when={selectedSummoner()}>
-                                        {(sum) => (
+                                    <Show when={collapsedSpellsInfo()}>
+                                        {(sumInfo) => (
                                             <div class="flex items-center gap-2 min-w-0">
                                                 <div class="flex items-center gap-1">
-                                                    <For each={sum().spellIds}>
+                                                    <For
+                                                        each={
+                                                            sumInfo().spellIds
+                                                        }
+                                                    >
                                                         {(spellId) => {
                                                             const meta = () =>
                                                                 spellMetaById(
@@ -386,25 +536,44 @@ export function RunesAndSummonersSection(props: Props) {
                                                         }}
                                                     </For>
                                                 </div>
-                                                <div class="text-xs leading-tight tabular-nums">
-                                                    <div
-                                                        class={cn(
-                                                            "font-semibold",
-                                                            getWinrateClass(
-                                                                sum().winrate,
-                                                            ),
-                                                        )}
-                                                    >
-                                                        {formatPct(
-                                                            sum().winrate,
-                                                        )}
-                                                    </div>
-                                                    <div class="text-[11px] text-zinc-400">
-                                                        {formatPct(
-                                                            sum().pickrate,
-                                                        )}
-                                                    </div>
-                                                </div>
+                                                <Show
+                                                    when={sumInfo().matched}
+                                                    fallback={
+                                                        <div class="text-xs leading-tight">
+                                                            <div class="font-medium text-emerald-300/90">
+                                                                Live Spells
+                                                            </div>
+                                                            <div class="text-[11px] text-zinc-400">
+                                                                This Match
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                >
+                                                    {(stats) => (
+                                                        <div class="text-xs leading-tight tabular-nums">
+                                                            <div
+                                                                class={cn(
+                                                                    "font-semibold",
+                                                                    getWinrateClass(
+                                                                        stats()
+                                                                            .winrate,
+                                                                    ),
+                                                                )}
+                                                            >
+                                                                {formatPct(
+                                                                    stats()
+                                                                        .winrate,
+                                                                )}
+                                                            </div>
+                                                            <div class="text-[11px] text-zinc-400">
+                                                                {formatPct(
+                                                                    stats()
+                                                                        .pickrate,
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </Show>
                                             </div>
                                         )}
                                     </Show>
@@ -432,6 +601,11 @@ export function RunesAndSummonersSection(props: Props) {
                                         30D
                                     </span>
                                 </Show>
+                                <Show when={hasAnyEquippedLive()}>
+                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 leading-none">
+                                        Equipped
+                                    </span>
+                                </Show>
                             </div>
                             <button
                                 type="button"
@@ -443,17 +617,81 @@ export function RunesAndSummonersSection(props: Props) {
                         </div>
 
                         {/* Summoner Spells (selectable) */}
-                        <Show when={visibleSummoners().length > 0}>
+                        <Show
+                            when={
+                                visibleSummoners().length > 0 ||
+                                hasLiveEquippedSpells()
+                            }
+                        >
                             <div class="flex flex-col gap-1.5 min-w-0">
                                 <span class="text-xs font-medium text-zinc-400">
                                     Summoner Spells
                                 </span>
                                 <div class="flex flex-wrap gap-2 min-w-0">
+                                    <Show when={isOffMetaSpells()}>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                props.onSelectSummoner(
+                                                    "equipped",
+                                                )
+                                            }
+                                            class={cn(
+                                                "flex items-center gap-2 rounded-lg border px-2.5 py-1.5 min-w-0 text-left transition-colors",
+                                                props.selectedSummoner ===
+                                                    "equipped"
+                                                    ? "bg-[#1F2430] border-emerald-400/55 ring-1 ring-emerald-400/25"
+                                                    : "bg-[#0C0E14] border-emerald-500/25 hover:border-emerald-400/45",
+                                            )}
+                                        >
+                                            <div class="flex items-center gap-1 shrink-0">
+                                                <For each={liveEquippedSpellIds()}>
+                                                    {(spellId) => {
+                                                        const meta = () =>
+                                                            spellMetaById(
+                                                                spellId,
+                                                            );
+                                                        return (
+                                                            <DdragonAssetIcon
+                                                                src={
+                                                                    meta()?.icon
+                                                                        ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
+                                                                        : ""
+                                                                }
+                                                                alt={
+                                                                    meta()?.name ??
+                                                                    spellId
+                                                                }
+                                                                tooltipText={
+                                                                    meta()?.name ??
+                                                                    `Spell ${spellId}`
+                                                                }
+                                                                fallbackLabel="S"
+                                                                sizeClass="w-7 h-7 rounded-md border border-white/[0.11] bg-[#090A0E]"
+                                                            />
+                                                        );
+                                                    }}
+                                                </For>
+                                            </div>
+                                            <div class="leading-tight">
+                                                <div class="text-[11px] font-medium text-emerald-300 leading-none">
+                                                    Equipped
+                                                </div>
+                                                <div class="text-[10.5px] text-zinc-400 mt-0.5">
+                                                    This Match
+                                                </div>
+                                            </div>
+                                        </button>
+                                    </Show>
+
                                     <For each={visibleSummoners()}>
                                         {(pair, idx) => {
                                             const isSelected = () =>
-                                                props.selectedSummonerIdx ===
+                                                props.selectedSummoner ===
                                                 idx();
+                                            const isEquippedMatch = () =>
+                                                hasLiveEquippedSpells() &&
+                                                matchedSummonerIdx() === idx();
                                             return (
                                                 <button
                                                     type="button"
@@ -505,17 +743,26 @@ export function RunesAndSummonersSection(props: Props) {
                                                         </For>
                                                     </div>
                                                     <div class="leading-tight tabular-nums">
-                                                        <div
-                                                            class={cn(
-                                                                "text-xs font-semibold",
-                                                                getWinrateClass(
+                                                        <div class="flex items-center gap-1.5">
+                                                            <span
+                                                                class={cn(
+                                                                    "text-xs font-semibold",
+                                                                    getWinrateClass(
+                                                                        pair.winrate,
+                                                                    ),
+                                                                )}
+                                                            >
+                                                                {formatPct(
                                                                     pair.winrate,
-                                                                ),
-                                                            )}
-                                                        >
-                                                            {formatPct(
-                                                                pair.winrate,
-                                                            )}
+                                                                )}
+                                                            </span>
+                                                            <Show
+                                                                when={isEquippedMatch()}
+                                                            >
+                                                                <span class="px-1 py-0.5 rounded text-[9.5px] font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 leading-none">
+                                                                    Equipped
+                                                                </span>
+                                                            </Show>
                                                         </div>
                                                         <div class="text-[11px] text-zinc-400">
                                                             {formatPct(
@@ -537,13 +784,127 @@ export function RunesAndSummonersSection(props: Props) {
                         </Show>
 
                         {/* Rune Pages */}
-                        <Show when={visiblePages().length > 0}>
+                        <Show
+                            when={
+                                visiblePages().length > 0 ||
+                                syntheticEquippedPage() !== null
+                            }
+                        >
                             <div class="flex flex-col gap-2.5 min-w-0">
                                 <span class="text-xs font-medium text-zinc-400">
                                     Rune Pages
                                 </span>
 
                                 <div class="flex flex-wrap gap-1.5">
+                                    <Show
+                                        when={
+                                            isOffMetaRunes()
+                                                ? syntheticEquippedPage()
+                                                : null
+                                        }
+                                    >
+                                        {(equippedPage) => {
+                                            const ks = () =>
+                                                findRuneMeta(
+                                                    props.staticGameData,
+                                                    equippedPage()
+                                                        .primaryPerks[0],
+                                                );
+                                            const subTree = () =>
+                                                props.staticGameData?.runeTrees?.[
+                                                    String(
+                                                        equippedPage()
+                                                            .subStyleId,
+                                                    )
+                                                ];
+                                            const isSelected = () =>
+                                                props.selectedPage ===
+                                                "equipped";
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        props.onSelectPage(
+                                                            "equipped",
+                                                        )
+                                                    }
+                                                    class={cn(
+                                                        "flex items-center gap-2 rounded-lg px-2.5 py-1.5 border transition-colors text-left",
+                                                        isSelected()
+                                                            ? "bg-[#1F2430] border-emerald-400/55 ring-1 ring-emerald-400/25"
+                                                            : "bg-[#0C0E14] border-emerald-500/25 hover:border-emerald-400/45",
+                                                    )}
+                                                >
+                                                    <div class="relative flex items-center shrink-0">
+                                                        <DdragonAssetIcon
+                                                            src={
+                                                                ks()?.icon
+                                                                    ? `https://ddragon.leagueoflegends.com/cdn/img/${ks()!.icon}`
+                                                                    : ""
+                                                            }
+                                                            alt={
+                                                                ks()?.name ??
+                                                                "Keystone"
+                                                            }
+                                                            richContent={() =>
+                                                                renderRuneRichTooltip(
+                                                                    ks()?.id,
+                                                                    ks()?.name ??
+                                                                        "Keystone",
+                                                                    ks()?.icon ??
+                                                                        "",
+                                                                    undefined,
+                                                                    undefined,
+                                                                    "K",
+                                                                )
+                                                            }
+                                                            fallbackLabel="K"
+                                                            sizeClass="w-7 h-7 rounded-full border border-emerald-400/55 bg-[#090A0E]"
+                                                        />
+                                                        <Show when={subTree()}>
+                                                            {(tree) => (
+                                                                <DdragonAssetIcon
+                                                                    src={`https://ddragon.leagueoflegends.com/cdn/img/${tree().icon}`}
+                                                                    alt={
+                                                                        tree()
+                                                                            .name
+                                                                    }
+                                                                    richContent={() => (
+                                                                        <RuneRichTooltipContent
+                                                                            icon={
+                                                                                tree()
+                                                                                    .icon
+                                                                            }
+                                                                            name={`${tree().name} Secondary`}
+                                                                            treeName="Secondary Rune Path"
+                                                                            fallbackLabel={tree().name.slice(
+                                                                                0,
+                                                                                1,
+                                                                            )}
+                                                                        />
+                                                                    )}
+                                                                    fallbackLabel={tree().name.slice(
+                                                                        0,
+                                                                        1,
+                                                                    )}
+                                                                    sizeClass="w-4 h-4 rounded-full border border-white/25 bg-[#090A0E] -ml-1.5 mt-3 p-0.5"
+                                                                />
+                                                            )}
+                                                        </Show>
+                                                    </div>
+                                                    <div class="leading-tight">
+                                                        <div class="text-[11px] font-medium text-emerald-300 leading-none">
+                                                            Equipped
+                                                        </div>
+                                                        <div class="text-[10.5px] text-zinc-400 mt-0.5">
+                                                            This Match
+                                                        </div>
+                                                    </div>
+                                                </button>
+                                            );
+                                        }}
+                                    </Show>
+
                                     <For each={visiblePages()}>
                                         {(page, idx) => {
                                             const ks = () =>
@@ -556,7 +917,10 @@ export function RunesAndSummonersSection(props: Props) {
                                                     String(page.subStyleId)
                                                 ];
                                             const isSelected = () =>
-                                                props.selectedPageIdx === idx();
+                                                props.selectedPage === idx();
+                                            const isEquippedMatch = () =>
+                                                hasLiveEquippedRunes() &&
+                                                matchedRunePageIdx() === idx();
 
                                             return (
                                                 <button
@@ -631,17 +995,26 @@ export function RunesAndSummonersSection(props: Props) {
                                                         </Show>
                                                     </div>
                                                     <div class="leading-tight tabular-nums">
-                                                        <div
-                                                            class={cn(
-                                                                "text-xs font-semibold",
-                                                                getWinrateClass(
+                                                        <div class="flex items-center gap-1.5">
+                                                            <span
+                                                                class={cn(
+                                                                    "text-xs font-semibold",
+                                                                    getWinrateClass(
+                                                                        page.winrate,
+                                                                    ),
+                                                                )}
+                                                            >
+                                                                {formatPct(
                                                                     page.winrate,
-                                                                ),
-                                                            )}
-                                                        >
-                                                            {formatPct(
-                                                                page.winrate,
-                                                            )}
+                                                                )}
+                                                            </span>
+                                                            <Show
+                                                                when={isEquippedMatch()}
+                                                            >
+                                                                <span class="px-1 py-0.5 rounded text-[9.5px] font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 leading-none">
+                                                                    Equipped
+                                                                </span>
+                                                            </Show>
                                                         </div>
                                                         <div class="text-[11px] text-zinc-400">
                                                             {formatPct(

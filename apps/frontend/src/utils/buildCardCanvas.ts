@@ -1,6 +1,7 @@
 import { analyzeSkillOrder } from "@draftgap/core/src/builds";
 import type {
     ResolvedRoleBuild,
+    RunePageEntry,
     StaticGameData,
     StaticRuneSlotEntry,
 } from "@draftgap/core/src/builds/types";
@@ -27,6 +28,10 @@ export type BuildCardRenderInput = {
     staticGameData: StaticGameData | undefined;
     selectedRunePageIdx: number;
     selectedSummonerIdx: number;
+    customRunePage?: RunePageEntry;
+    isEquippedRunePage?: boolean;
+    customSummonerSpellIds?: readonly string[];
+    isEquippedSummonerPair?: boolean;
     fallbackSkillOrder?: readonly string[];
 };
 
@@ -119,13 +124,65 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
 
     const runePages = snap.runePages.slice(0, 4);
     const activeRunePage =
-        runePages[input.selectedRunePageIdx] ?? runePages[0];
+        input.customRunePage ??
+        runePages[input.selectedRunePageIdx] ??
+        runePages[0];
     const summoners = snap.summoners.slice(0, 3);
     const activeSummoner =
         summoners[input.selectedSummonerIdx] ?? summoners[0];
     const secondarySummoner = summoners.find(
         (s) => s !== activeSummoner,
     );
+
+    type CardSummonerBox = {
+        spellIds: readonly string[];
+        winrate?: number;
+        pickrate?: number;
+        isEquipped?: boolean;
+        isPrimary: boolean;
+    };
+
+    const displayedSums: CardSummonerBox[] = input.customSummonerSpellIds?.length
+        ? [
+              {
+                  spellIds: input.customSummonerSpellIds,
+                  isEquipped: true,
+                  isPrimary: true,
+              },
+              ...(summoners[0]
+                  ? [
+                        {
+                            spellIds: summoners[0].spellIds,
+                            winrate: summoners[0].winrate,
+                            pickrate: summoners[0].pickrate,
+                            isPrimary: false,
+                        },
+                    ]
+                  : []),
+          ]
+        : [
+              ...(activeSummoner
+                  ? [
+                        {
+                            spellIds: activeSummoner.spellIds,
+                            winrate: activeSummoner.winrate,
+                            pickrate: activeSummoner.pickrate,
+                            isEquipped: input.isEquippedSummonerPair,
+                            isPrimary: true,
+                        },
+                    ]
+                  : []),
+              ...(secondarySummoner
+                  ? [
+                        {
+                            spellIds: secondarySummoner.spellIds,
+                            winrate: secondarySummoner.winrate,
+                            pickrate: secondarySummoner.pickrate,
+                            isPrimary: false,
+                        },
+                    ]
+                  : []),
+          ];
 
     const starters = snap.starters.slice(0, 2);
     const boots = snap.boots.slice(0, 2);
@@ -164,8 +221,8 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
     }
     for (const sit of situational) urlsToLoad.add(itemUrl(sit.itemId));
 
-    for (const sum of [activeSummoner, secondarySummoner].filter(Boolean)) {
-        for (const sid of sum!.spellIds) urlsToLoad.add(spellUrl(sid));
+    for (const box of displayedSums) {
+        for (const sid of box.spellIds) urlsToLoad.add(spellUrl(sid));
     }
 
     if (activeRunePage) {
@@ -327,17 +384,58 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
             staticData?.runeTrees?.[String(activeRunePage.primaryStyleId)];
         const subTree =
             staticData?.runeTrees?.[String(activeRunePage.subStyleId)];
-        const wrText = formatPct(activeRunePage.winrate);
-        const prText = ` · ${formatPct(activeRunePage.pickrate)}`;
 
-        ctx.textAlign = "right";
-        ctx.fillStyle = "#71717A";
-        ctx.font = `500 11px ${FONT_SANS}`;
-        ctx.fillText(prText, leftX + leftW - 14, runeY + 18);
-        const prW = ctx.measureText(prText).width;
-        ctx.fillStyle = wrColorHex(activeRunePage.winrate);
-        ctx.font = `600 11.5px ${FONT_SANS}`;
-        ctx.fillText(wrText, leftX + leftW - 14 - prW, runeY + 18);
+        if (input.customRunePage) {
+            const bText = "Equipped";
+            ctx.font = `600 10px ${FONT_SANS}`;
+            const bw = ctx.measureText(bText).width + 12;
+            fillStrokeRoundedRect(
+                ctx,
+                leftX + leftW - 14 - bw,
+                runeY + 9,
+                bw,
+                18,
+                4,
+                "rgba(16, 185, 129, 0.12)",
+                "rgba(16, 185, 129, 0.35)",
+            );
+            ctx.fillStyle = "#6EE7B7";
+            ctx.textAlign = "center";
+            ctx.fillText(bText, leftX + leftW - 14 - bw / 2, runeY + 18.5);
+        } else {
+            const wrText = formatPct(activeRunePage.winrate);
+            const prText = ` · ${formatPct(activeRunePage.pickrate)}`;
+
+            ctx.textAlign = "right";
+            ctx.fillStyle = "#71717A";
+            ctx.font = `500 11px ${FONT_SANS}`;
+            ctx.fillText(prText, leftX + leftW - 14, runeY + 18);
+            const prW = ctx.measureText(prText).width;
+            ctx.fillStyle = wrColorHex(activeRunePage.winrate);
+            ctx.font = `600 11.5px ${FONT_SANS}`;
+            ctx.fillText(wrText, leftX + leftW - 14 - prW, runeY + 18);
+            const wrW = ctx.measureText(wrText).width;
+
+            if (input.isEquippedRunePage) {
+                const bText = "Equipped";
+                ctx.font = `600 9.5px ${FONT_SANS}`;
+                const bw = ctx.measureText(bText).width + 10;
+                const bx = leftX + leftW - 14 - prW - wrW - bw - 8;
+                fillStrokeRoundedRect(
+                    ctx,
+                    bx,
+                    runeY + 10,
+                    bw,
+                    16,
+                    4,
+                    "rgba(16, 185, 129, 0.12)",
+                    "rgba(16, 185, 129, 0.35)",
+                );
+                ctx.fillStyle = "#6EE7B7";
+                ctx.textAlign = "center";
+                ctx.fillText(bText, bx + bw / 2, runeY + 18.5);
+            }
+        }
 
         // Keystone Hero + Name
         const ksId = activeRunePage.primaryPerks[0];
@@ -481,9 +579,6 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
     ctx.font = `600 11.5px ${FONT_SANS}`;
     ctx.fillText("Summoner Spells", leftX + 14, sumY + 18);
 
-    const displayedSums = [activeSummoner, secondarySummoner].filter(
-        (s): s is NonNullable<typeof s> => Boolean(s),
-    );
     displayedSums.forEach((pair, idx) => {
         const boxX = leftX + 14 + idx * 176;
         const boxY = sumY + 32;
@@ -494,8 +589,12 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
             168,
             30,
             7,
-            idx === 0 ? "#171A23" : "#0C0E14",
-            idx === 0 ? "rgba(59, 130, 246, 0.35)" : "rgba(255, 255, 255, 0.06)",
+            pair.isPrimary ? "#171A23" : "#0C0E14",
+            pair.isEquipped
+                ? "rgba(52, 211, 153, 0.4)"
+                : pair.isPrimary
+                  ? "rgba(59, 130, 246, 0.35)"
+                  : "rgba(255, 255, 255, 0.06)",
         );
         pair.spellIds.forEach((sid, sIdx) => {
             const url = spellUrl(sid);
@@ -503,12 +602,25 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
             drawBitmapTile(ctx, bmp, "S", boxX + 5 + sIdx * 24, boxY + 4, 22, 5);
         });
         ctx.textAlign = "left";
-        ctx.fillStyle = wrColorHex(pair.winrate);
-        ctx.font = `600 11px ${FONT_SANS}`;
-        ctx.fillText(formatPct(pair.winrate), boxX + 56, boxY + 15.5);
-        ctx.fillStyle = "#9CA3AF";
-        ctx.font = `500 10.5px ${FONT_SANS}`;
-        ctx.fillText(formatPct(pair.pickrate), boxX + 102, boxY + 15.5);
+        if (pair.winrate !== undefined && pair.pickrate !== undefined) {
+            ctx.fillStyle = wrColorHex(pair.winrate);
+            ctx.font = `600 11px ${FONT_SANS}`;
+            ctx.fillText(formatPct(pair.winrate), boxX + 56, boxY + 15.5);
+            ctx.fillStyle = "#9CA3AF";
+            ctx.font = `500 10.5px ${FONT_SANS}`;
+            ctx.fillText(
+                pair.isEquipped ? "Equipped" : formatPct(pair.pickrate),
+                boxX + 102,
+                boxY + 15.5,
+            );
+        } else {
+            ctx.fillStyle = "#6EE7B7";
+            ctx.font = `600 10.5px ${FONT_SANS}`;
+            ctx.fillText("Equipped", boxX + 56, boxY + 15.5);
+            ctx.fillStyle = "#71717A";
+            ctx.font = `500 10px ${FONT_SANS}`;
+            ctx.fillText("Match", boxX + 112, boxY + 15.5);
+        }
     });
 
     // 2c. Skill Order & Lv 1-11 Strip Card

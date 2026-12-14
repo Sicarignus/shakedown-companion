@@ -29,8 +29,10 @@ import { Team } from "@draftgap/core/src/models/Team";
 import {
     LolChampSelectChampSelectPlayerSelection,
     LolChampSelectChampSelectSession,
+    LolGameflowSession,
     LolSummonerSummoner,
 } from "../types/Lcu";
+import { buildGameflowRoleSignature } from "../utils/matchPhase";
 import { isSlotLocked, useDraft } from "./DraftContext";
 import { useDraftFilters } from "./DraftFiltersContext";
 import { useDraftHistory } from "./DraftHistoryContext";
@@ -127,6 +129,11 @@ export const createLolClientContext = () => {
         );
     const [localPlayerLocked, setLocalPlayerLocked] = createSignal(false);
     const [allAlliesLocked, setAllAlliesLocked] = createSignal(false);
+    const [gameflowPhase, setGameflowPhase] = createSignal<string | undefined>(
+        undefined,
+    );
+    const [gameflowSession, setGameflowSession] =
+        createSignal<LolGameflowSession | null>(null);
     const [hasCurrentSummoner, setHasCurrentSummoner] = createSignal(false);
     const [currentSummoner, setCurrentSummoner] =
         createStore<LolSummonerSummoner>({
@@ -774,10 +781,20 @@ export const createLolClientContext = () => {
                     });
                 }
                 lastGameflowPhase = phase;
+                setGameflowPhase(phase);
+                setGameflowSession((prev) => {
+                    const next = gameflow ?? null;
+                    return buildGameflowRoleSignature(prev) ===
+                        buildGameflowRoleSignature(next)
+                        ? prev
+                        : next;
+                });
                 setClientError(undefined);
             } catch (e) {
                 if (generation !== pollGeneration) return;
                 setClientState(ClientState.NotFound);
+                setGameflowPhase(undefined);
+                setGameflowSession(null);
                 setClientError(String(e));
             }
 
@@ -799,6 +816,8 @@ export const createLolClientContext = () => {
         clearIntegrationTimeout();
         setLocalPlayerLocked(false);
         setAllAlliesLocked(false);
+        setGameflowPhase(undefined);
+        setGameflowSession(null);
         setClientState(ClientState.Disabled);
     };
 
@@ -812,6 +831,10 @@ export const createLolClientContext = () => {
         champSelectSession,
         localPlayerLocked,
         allAlliesLocked,
+        gameflowPhase,
+        gameflowSession,
+        hasCurrentSummoner,
+        currentSummoner,
         startLolClientIntegration,
         stopLolClientIntegration,
         clientError,

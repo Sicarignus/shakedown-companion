@@ -1,10 +1,10 @@
-import { For, Show, createSignal, onCleanup } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { xMark } from "solid-heroicons/solid-mini";
+import { Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
 import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
 import {
-    getPickedChampionKey,
     getVisibleChampionKey,
     useDraft,
 } from "../../contexts/DraftContext";
@@ -34,8 +34,16 @@ tooltip;
 
 function CompactPickSlot(props: { team: Team; index: number }) {
     const { allyTeam, opponentTeam, selection, select, clearSlot } = useDraft();
-    const { allyTeamComp, opponentTeamComp, setAnalysisPick, analyzeHovers } =
-        useDraftAnalysis();
+    const {
+        allyTeamComp,
+        opponentTeamComp,
+        allyTeamData,
+        opponentTeamData,
+        allySlotRoleProbabilities,
+        opponentSlotRoleProbabilities,
+        setAnalysisPick,
+        analyzeHovers,
+    } = useDraftAnalysis();
     const { dataset } = useDataset();
     const { hidePopover } = useTooltip();
     const [menuOpen, setMenuOpen] = createSignal(false);
@@ -44,16 +52,64 @@ function CompactPickSlot(props: { team: Team; index: number }) {
         (props.team === "ally" ? allyTeam : opponentTeam)[props.index];
     const teamComp = () =>
         props.team === "ally" ? allyTeamComp() : opponentTeamComp();
+    const teamData = () =>
+        props.team === "ally" ? allyTeamData() : opponentTeamData();
 
     const championKey = () =>
         getVisibleChampionKey(pick(), analyzeHovers(), props.team);
     const champion = () =>
         championKey() ? dataset()?.championData[championKey()!] : undefined;
+    const pickData = () =>
+        championKey() ? teamData().get(championKey()!) : undefined;
     const role = () =>
         pick()?.role ??
         [...(teamComp()?.entries() ?? [])].find(
             (e) => e[1] === championKey(),
         )?.[0];
+
+    const slotProbabilities = (): ReadonlyMap<Role, number> | undefined => {
+        const bySlot = (
+            props.team === "ally"
+                ? allySlotRoleProbabilities()
+                : opponentSlotRoleProbabilities()
+        )[props.index];
+        return bySlot ?? pickData()?.probabilityByRole;
+    };
+
+    const roleProbabilityEntries = createMemo(() => {
+        const map = slotProbabilities();
+        if (!map || map.size === 0) return [];
+        return [...map.entries()].sort((a, b) => b[1] - a[1]);
+    });
+
+    const isFlex = () =>
+        props.team === "opponent" &&
+        roleProbabilityEntries().length > 1 &&
+        !pick()?.roleOverridden &&
+        pick()?.lcuRole === undefined;
+
+    const compactTooltipText = () => {
+        const c = champion();
+        if (!c) return `Pick ${props.index + 1}`;
+        if (props.team === "ally") {
+            const r = role();
+            return r !== undefined
+                ? `${c.name} · ${SHORT_ROLE_LABELS[r]} — Click to switch lane`
+                : `${c.name} — Click to switch lane`;
+        }
+        const probs = roleProbabilityEntries();
+        if (probs.length > 0) {
+            const summary = probs
+                .slice(0, 3)
+                .map(
+                    ([r, p]) =>
+                        `${SHORT_ROLE_LABELS[r]} ${Math.round(p * 100)}%`,
+                )
+                .join(" · ");
+            return `${c.name} · ${summary} — Click to switch lane`;
+        }
+        return `${c.name} — Click to switch lane`;
+    };
 
     const isSelected = () =>
         selection.type === "pick" &&
@@ -109,7 +165,10 @@ function CompactPickSlot(props: { team: Team; index: number }) {
                 <DropdownMenu
                     open={menuOpen()}
                     onOpenChange={(open) =>
-                        setMenuOpen(open && getPickedChampionKey(pick()) !== undefined)
+                        setMenuOpen(open && champion() !== undefined)
+                    }
+                    placement={
+                        props.team === "opponent" ? "bottom-end" : "bottom-start"
                     }
                 >
                     <DropdownMenuTrigger
@@ -130,7 +189,7 @@ function CompactPickSlot(props: { team: Team; index: number }) {
                                 "border-dashed! border-amber-400/60!",
                         )}
                         onClick={() => {
-                            if (!getPickedChampionKey(pick())) {
+                            if (!champion()) {
                                 select(props.team, props.index);
                             }
                         }}
@@ -140,11 +199,7 @@ function CompactPickSlot(props: { team: Team; index: number }) {
                             // @ts-ignore
                             use:tooltip={{
                                 content: () =>
-                                    menuOpen()
-                                        ? null
-                                        : champion()
-                                          ? champion()!.name
-                                          : `Pick ${props.index + 1}`,
+                                    menuOpen() ? null : compactTooltipText(),
                             }}
                         >
                             <Show
@@ -165,6 +220,9 @@ function CompactPickSlot(props: { team: Team; index: number }) {
                                         isHovered() && "opacity-60",
                                     )}
                                 />
+                                <Show when={isFlex()}>
+                                    <span class="absolute top-0.5 left-0.5 w-1.5 h-1.5 rounded-full bg-zinc-200 ring-1 ring-[#090A0E]" />
+                                </Show>
                                 <Show when={role() !== undefined}>
                                     <div class="absolute bottom-0 right-0 bg-[#090A0E]/90 rounded-tl border-t border-l border-white/[0.1] p-[1px]">
                                         <RoleIcon
@@ -180,10 +238,11 @@ function CompactPickSlot(props: { team: Team; index: number }) {
                             </Show>
                         </div>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent>
+                    <DropdownMenuContent class="w-[236px] p-1.5">
                         <PickSlotMenuItems
                             team={props.team}
                             index={props.index}
+                            onSelectRoleDone={() => setMenuOpen(false)}
                         />
                     </DropdownMenuContent>
                 </DropdownMenu>
@@ -207,7 +266,7 @@ function CompactPickSlot(props: { team: Team; index: number }) {
                     </button>
                 </Show>
             </ContextMenuTrigger>
-            <ContextMenuContent>
+            <ContextMenuContent class="w-[236px] p-1.5">
                 <PickSlotMenuItems team={props.team} index={props.index} />
             </ContextMenuContent>
         </ContextMenu>

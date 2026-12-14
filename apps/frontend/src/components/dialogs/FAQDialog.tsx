@@ -3,7 +3,12 @@ import { useMedia } from "../../hooks/useMedia";
 import { openExternalUrl } from "../../utils/sites";
 import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "../../utils/stabilize";
 import { cn } from "../../utils/style";
-import { DialogContent, DialogHeader, DialogTitle } from "../common/Dialog";
+import {
+    DialogContent,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "../common/Dialog";
 
 type FaqItem = {
     question: string;
@@ -29,7 +34,7 @@ function ExternalLink(props: {
     );
 }
 
-export function FAQDialog() {
+export function FAQDialog(props: { onOpenQuickGuide?: () => void }) {
     const { isDesktop } = useMedia();
     const thresholdLabel = LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString();
     const [openIndex, setOpenIndex] = createSignal<number | null>(0);
@@ -210,6 +215,17 @@ export function FAQDialog() {
                     }}
                 </For>
             </div>
+            <Show when={props.onOpenQuickGuide}>
+                <DialogFooter class="flex items-center justify-end pt-1">
+                    <button
+                        type="button"
+                        onClick={() => props.onOpenQuickGuide?.()}
+                        class="h-8 px-3 rounded-lg bg-transparent hover:bg-white/[0.06] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+                    >
+                        Open Quick Guide
+                    </button>
+                </DialogFooter>
+            </Show>
         </DialogContent>
     );
 }

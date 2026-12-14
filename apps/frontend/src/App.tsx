@@ -35,6 +35,11 @@ import { LoadingIcon } from "./components/icons/LoadingIcon";
 import { Dialog } from "./components/common/Dialog";
 import SettingsDialog from "./components/dialogs/SettingsDialog";
 import { FAQDialog } from "./components/dialogs/FAQDialog";
+import {
+    WelcomeDialog,
+    hasSeenWelcomeGuide,
+    markWelcomeGuideSeen,
+} from "./components/dialogs/WelcomeDialog";
 import shakedownLogo from "./assets/shakedown-logo.png";
 import { useDraftAnalysis } from "./contexts/DraftAnalysisContext";
 import { useDraft } from "./contexts/DraftContext";
@@ -48,6 +53,10 @@ import {
     buildLivePositionSignature,
     computeLoadingRoleSyncPlan,
 } from "./utils/loadingRoleSync";
+import {
+    buildGameflowRoleSignature,
+    computeGameflowLoadingRoleSyncPlan,
+} from "./utils/matchPhase";
 import { tooltip } from "./directives/tooltip";
 import { useTooltip } from "./contexts/TooltipContext";
 // eslint-disable-next-line
@@ -70,6 +79,10 @@ const App: Component = () => {
         champSelectSession,
         localPlayerLocked,
         allAlliesLocked,
+        gameflowPhase,
+        gameflowSession,
+        hasCurrentSummoner,
+        currentSummoner,
         startLolClientIntegration,
         stopLolClientIntegration,
     } = useLolClient();
@@ -161,6 +174,83 @@ const App: Component = () => {
         }
     });
 
+    const gameflowRoleSignature = createMemo(() =>
+        buildGameflowRoleSignature(gameflowSession()),
+    );
+    let lastAppliedGameflowRoleSignature = "";
+
+    const syncGameflowRolesIfNeeded = () => {
+        const currentPhase = untrack(phase);
+        const currFlow = untrack(gameflowSession);
+        const sig = untrack(gameflowRoleSignature);
+        const currDataset = untrack(dataset);
+        const currFullDataset = untrack(dataset30Days);
+
+        if (
+            (currentPhase !== "loading" && currentPhase !== "in_game") ||
+            !currFlow ||
+            !sig ||
+            !currDataset ||
+            !currFullDataset ||
+            sig === lastAppliedGameflowRoleSignature
+        ) {
+            return;
+        }
+
+        const plan = computeGameflowLoadingRoleSyncPlan({
+            gameflow: currFlow,
+            summonerIdentity: untrack(hasCurrentSummoner)
+                ? {
+                      summonerId: currentSummoner.summonerId,
+                      puuid: currentSummoner.puuid,
+                  }
+                : undefined,
+            dataset: currDataset,
+            dataset30Days: currFullDataset,
+            allyTeam,
+            opponentTeam,
+        });
+
+        lastAppliedGameflowRoleSignature = sig;
+
+        if (plan.hydrateTeams) {
+            clearLoadedEntry();
+            hydrateLiveTeams(
+                plan.hydrateTeams.ally,
+                plan.hydrateTeams.opponent,
+                { clearBans: true },
+            );
+            return;
+        }
+
+        if (plan.corrections.length > 0) {
+            batch(() => {
+                for (const correction of plan.corrections) {
+                    setSlotRole(
+                        correction.team,
+                        correction.index,
+                        correction.role,
+                    );
+                }
+            });
+        }
+    };
+
+    createEffect(() => {
+        const currentPhase = phase();
+        const sig = gameflowRoleSignature();
+        const currDataset = dataset();
+        const currFullDataset = dataset30Days();
+
+        if (currentPhase === "not_in_game" || !sig) {
+            lastAppliedGameflowRoleSignature = "";
+            return;
+        }
+
+        if (!currDataset || !currFullDataset) return;
+        syncGameflowRolesIfNeeded();
+    });
+
     const livePositionSignature = createMemo(() =>
         buildLivePositionSignature(snapshot()),
     );
@@ -229,6 +319,11 @@ const App: Component = () => {
     createEffect(() => {
         const currentPhase = phase();
         const csState = clientState();
+        const flowPhase = gameflowPhase();
+        const stillInChampSelect =
+            csState === ClientState.InChampSelect &&
+            flowPhase !== "GameStart" &&
+            flowPhase !== "InProgress";
 
         if (currentPhase === "not_in_game") {
             if (
@@ -258,13 +353,14 @@ const App: Component = () => {
 
         if (
             currentPhase === "loading" &&
-            csState !== ClientState.InChampSelect &&
+            !stillInChampSelect &&
             matchEnteredInGameSeq !== matchSeq &&
             autoSwitchedAnalysisMatchSeq !== matchSeq
         ) {
             autoSwitchedAnalysisMatchSeq = matchSeq;
+            syncGameflowRolesIfNeeded();
             const viewType = untrack(() => currentDraftView().type);
-            if (viewType === "draft" || viewType === "builds") {
+            if (viewType !== "analysis") {
                 setCurrentDraftView({ type: "analysis" });
             }
         }
@@ -280,6 +376,14 @@ const App: Component = () => {
 
     const [showSettings, setShowSettings] = createSignal(false);
     const [showFAQ, setShowFAQ] = createSignal(false);
+    const [showWelcome, setShowWelcome] = createSignal(!hasSeenWelcomeGuide());
+
+    const handleWelcomeOpenChange = (open: boolean) => {
+        setShowWelcome(open);
+        if (!open) {
+            markWelcomeGuideSeen();
+        }
+    };
 
     const timeAgo = () =>
         dataset()
@@ -303,8 +407,16 @@ const App: Component = () => {
                 height: "calc(var(--vh, 1vh) * 100)",
             }}
         >
+            <Dialog open={showWelcome()} onOpenChange={handleWelcomeOpenChange}>
+                <WelcomeDialog onClose={() => handleWelcomeOpenChange(false)} />
+            </Dialog>
             <Dialog open={showFAQ()} onOpenChange={setShowFAQ}>
-                <FAQDialog />
+                <FAQDialog
+                    onOpenQuickGuide={() => {
+                        setShowFAQ(false);
+                        queueMicrotask(() => setShowWelcome(true));
+                    }}
+                />
             </Dialog>
             <Dialog open={showSettings()} onOpenChange={setShowSettings}>
                 <SettingsDialog />
