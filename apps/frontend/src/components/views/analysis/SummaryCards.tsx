@@ -59,16 +59,16 @@ export const SummaryCard = (
             }}
         >
             <div
-                class={`rounded-full h-[48px] w-[48px] flex items-center justify-center ${colorClasses()}`}
+                class={`rounded-full h-10 w-10 flex items-center justify-center ${colorClasses()}`}
             >
-                <Icon path={props.icon} class="w-6" />
+                <Icon path={props.icon} class="w-5 h-5" />
             </div>
             <div>
-                <div class="text-lg text-neutral-400 uppercase">
+                <div class="text-xs font-medium text-zinc-400">
                     {props.title}
                 </div>
-                <div class="flex items-baseline justify-between md:block lg:flex -mt-1">
-                    <div class="flex items-baseline text-3xl">
+                <div class="flex items-baseline justify-between md:block lg:flex mt-0.5">
+                    <div class="flex items-baseline text-xl font-semibold tabular-nums">
                         <Show
                             when={props.rating !== undefined}
                             fallback={props.number}

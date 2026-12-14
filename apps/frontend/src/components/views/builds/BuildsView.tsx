@@ -1,21 +1,43 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import {
+    Accessor,
+    For,
+    Show,
+    createEffect,
+    createMemo,
+    createSignal,
+    on,
+    onCleanup,
+    onMount,
+} from "solid-js";
 import { Icon } from "solid-heroicons";
 import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
-import type { LivePlayerData } from "@draftgap/core/src/builds/types";
+import {
+    LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
+    resolveRoleBuild,
+} from "@draftgap/core/src/builds";
+import type {
+    ItemBuildsDataset,
+    LivePlayerData,
+} from "@draftgap/core/src/builds/types";
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
-import type { Role } from "@draftgap/core/src/models/Role";
-import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
+import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
+import { useDraftView } from "../../../contexts/DraftViewContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
 import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
-import { useUser } from "../../../contexts/UserContext";
-import { championName } from "../../../utils/i18n";
+import { tooltip } from "../../../directives/tooltip";
+import { useMedia } from "../../../hooks/useMedia";
+import { copyBuildCardPng, saveBuildCardPng } from "../../../utils/buildCardCanvas";
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
 import { championMatchesSearch } from "../../../utils/search";
 import { cn } from "../../../utils/style";
+import { CopyPngButton, SavePngButton } from "../../common/PngActionButtons";
+import { RoleIcon } from "../../icons/roles/RoleIcon";
 import { ChampionBuildsView } from "./ChampionBuildsView";
 import { MatchBriefCard } from "./MatchBriefCard";
+// eslint-disable-next-line
+tooltip;
 
 type AllyBuildPick = {
     slotIndex: number;
@@ -25,7 +47,6 @@ type AllyBuildPick = {
     role: Role | null;
     hovered: boolean;
     isSelf: boolean;
-    inventoryIds: number[];
 };
 
 function matchesActiveRiotId(
@@ -41,8 +62,30 @@ function matchesActiveRiotId(
     return Boolean(tName && pName && tName === pName);
 }
 
-export function BuildsView() {
+function resolveAvailableBuildRoles(
+    builds: ItemBuildsDataset["builds"],
+    champId: string,
+) {
+    const champRoles = builds[champId];
+    if (!champRoles) return [] as Role[];
+    return ROLES.filter((r) => Boolean(champRoles[String(r)]));
+}
+
+function formatCompactGames(games: number) {
+    if (games >= 1000) {
+        return `${(games / 1000).toFixed(1)}k`;
+    }
+    return String(Math.max(0, Math.round(games)));
+}
+
+type BuildsViewProps = {
+    showTeamsInGame?: Accessor<boolean>;
+    onToggleShowTeams?: () => void;
+};
+
+export function BuildsView(props: BuildsViewProps) {
     const { dataset, staticGameData, itemBuilds } = useDataset();
+    const { isDesktop } = useMedia();
     const {
         allyTeam,
         opponentTeam,
@@ -58,10 +101,26 @@ export function BuildsView() {
     } = useDraft();
     const { clientState, champSelectSession } = useLolClient();
     const { snapshot, phase } = useLiveGame();
-    const { config } = useUser();
+    const draftView = useDraftView();
+
+    const isShowingTeamsInGame = () =>
+        props.showTeamsInGame
+            ? props.showTeamsInGame()
+            : draftView.showTeamsInGame();
+    const handleToggleShowTeams = () => {
+        if (props.onToggleShowTeams) {
+            props.onToggleShowTeams();
+        } else {
+            draftView.toggleShowTeamsInGame();
+        }
+    };
 
     const [searchQuery, setSearchQuery] = createSignal("");
     const [searchOpen, setSearchOpen] = createSignal(false);
+    const [pngBusy, setPngBusy] = createSignal(false);
+    const [selectedRunePageIdx, setSelectedRunePageIdx] = createSignal(0);
+    const [selectedSummonerIdx, setSelectedSummonerIdx] = createSignal(0);
+    let emptySearchInputEl: HTMLInputElement | undefined;
 
     const lookupChampId = () => buildTarget().lookupChampionKey ?? null;
 
@@ -72,6 +131,7 @@ export function BuildsView() {
         );
     });
 
+    // Returns primitive string|undefined so live polls for the same champion do not re-trigger downstream effects.
     const selfChampKeyFromSnapshot = createMemo(() => {
         const snap = snapshot();
         const currDataset = dataset();
@@ -97,6 +157,40 @@ export function BuildsView() {
         dataset()?.version ??
         "";
 
+    // Separate stable live position map (keyed by role/champ only, unaffected by kills/items/gameTime ticks).
+    const liveRoleByChampKey = createMemo(
+        () => {
+            const snap = snapshot();
+            const currDataset = dataset();
+            const map = new Map<string, Role>();
+            if (snap.phase === "not_in_game" || !currDataset) return map;
+            for (const p of snap.players) {
+                if (snap.activePlayerTeam && p.team !== snap.activePlayerTeam) {
+                    continue;
+                }
+                const key = resolveDatasetChampionKey(
+                    p,
+                    currDataset.championData,
+                );
+                const role = mapRiotPositionToRole(p.position);
+                if (key && role !== undefined) {
+                    map.set(key, role);
+                }
+            }
+            return map;
+        },
+        undefined,
+        {
+            equals: (prev, next) => {
+                if (prev.size !== next.size) return false;
+                for (const [k, v] of prev.entries()) {
+                    if (next.get(k) !== v) return false;
+                }
+                return true;
+            },
+        },
+    );
+
     const allyPicks = createMemo<AllyBuildPick[]>(() => {
         const currDataset = dataset();
         const staticData = staticGameData();
@@ -104,8 +198,8 @@ export function BuildsView() {
 
         const localIdx = localSlotIndex();
         const snapSelfChamp = selfChampKeyFromSnapshot();
-        const snap = snapshot();
-        const isLive = snap.phase !== "not_in_game" && snap.players.length > 0;
+        const liveRoles = liveRoleByChampKey();
+        const isLive = phase() !== "not_in_game" && liveRoles.size > 0;
 
         const picks: AllyBuildPick[] = [];
         for (let i = 0; i < allyTeam.length; i++) {
@@ -114,25 +208,16 @@ export function BuildsView() {
             const champ = currDataset.championData[pick.championKey];
             if (!champ) continue;
             const staticChamp = staticData?.champions[pick.championKey];
-            const liveMatch = snap.players.find(
-                (p) =>
-                    (!snap.activePlayerTeam ||
-                        p.team === snap.activePlayerTeam) &&
-                    resolveDatasetChampionKey(p, currDataset.championData) ===
-                        pick.championKey,
-            );
 
             picks.push({
                 slotIndex: i,
                 champId: pick.championKey,
                 alias: staticChamp?.alias ?? champ.id,
-                displayName: championName(champ, config),
+                displayName: champ.name,
                 role:
                     pick.role ??
                     pick.lcuRole ??
-                    (liveMatch
-                        ? mapRiotPositionToRole(liveMatch.position)
-                        : null) ??
+                    liveRoles.get(pick.championKey) ??
                     null,
                 hovered: pick.hovered,
                 isSelf:
@@ -143,7 +228,6 @@ export function BuildsView() {
                         snapSelfChamp === undefined &&
                         autoSelfChampionKey() !== undefined &&
                         autoSelfChampionKey() === pick.championKey),
-                inventoryIds: isLive ? (liveMatch?.itemIds ?? []) : [],
             });
         }
 
@@ -159,7 +243,8 @@ export function BuildsView() {
         if (
             snap.phase !== "not_in_game" &&
             snap.players.some(
-                (p) => !snap.activePlayerTeam || p.team !== snap.activePlayerTeam,
+                (p) =>
+                    !snap.activePlayerTeam || p.team !== snap.activePlayerTeam,
             )
         ) {
             return true;
@@ -178,23 +263,6 @@ export function BuildsView() {
         return list.find((p) => p.isSelf) ?? list[0];
     });
 
-    const liveInventoryByChampId = createMemo(() => {
-        const map = new Map<string, number[]>();
-        const snap = snapshot();
-        const currDataset = dataset();
-        if (snap.phase !== "in_game" || !currDataset) return map;
-        for (const p of snap.players) {
-            if (snap.activePlayerTeam && p.team !== snap.activePlayerTeam) {
-                continue;
-            }
-            const key = resolveDatasetChampionKey(p, currDataset.championData);
-            if (key) {
-                map.set(key, p.itemIds);
-            }
-        }
-        return map;
-    });
-
     const allChampionsSorted = createMemo(() => {
         const currDataset = dataset();
         if (!currDataset) return [];
@@ -203,7 +271,7 @@ export function BuildsView() {
             .map((champ) => ({
                 champId: champ.key,
                 alias: staticData?.champions[champ.key]?.alias ?? champ.id,
-                displayName: championName(champ, config),
+                displayName: champ.name,
             }))
             .sort((a, b) => a.displayName.localeCompare(b.displayName));
     });
@@ -213,18 +281,18 @@ export function BuildsView() {
         const all = allChampionsSorted();
         if (!raw) return all;
         const currDataset = dataset();
-        const normQuery = raw.replaceAll(/[^a-zA-Z0-9\u4e00-\u9fff]/g, "").toLowerCase();
+        const normQuery = raw.replaceAll(/[^a-zA-Z0-9]/g, "").toLowerCase();
         return all.filter((c) => {
             const champData = currDataset?.championData[c.champId];
-            if (champData && championMatchesSearch(champData, raw, config)) {
+            if (champData && championMatchesSearch(champData, raw)) {
                 return true;
             }
             if (!normQuery) return true;
             const normAlias = c.alias
-                .replaceAll(/[^a-zA-Z0-9\u4e00-\u9fff]/g, "")
+                .replaceAll(/[^a-zA-Z0-9]/g, "")
                 .toLowerCase();
             const normName = c.displayName
-                .replaceAll(/[^a-zA-Z0-9\u4e00-\u9fff]/g, "")
+                .replaceAll(/[^a-zA-Z0-9]/g, "")
                 .toLowerCase();
             return (
                 normName.includes(normQuery) || normAlias.includes(normQuery)
@@ -232,6 +300,7 @@ export function BuildsView() {
         });
     });
 
+    // Pure identity target: NEVER depends on live inventoryIds or polling ticks.
     const displayedTarget = createMemo(() => {
         const lookupId = lookupChampId();
         const currDataset = dataset();
@@ -240,47 +309,113 @@ export function BuildsView() {
             const champ = currDataset.championData[lookupId]!;
             const staticChamp = staticData?.champions[lookupId];
             return {
-                overrideKey: `lookup:${lookupId}`,
                 champId: lookupId,
                 alias: staticChamp?.alias ?? champ.id,
-                displayName: championName(champ, config),
+                displayName: champ.name,
                 defaultRole: null as Role | null,
                 isSelf: false,
-                inventoryIds: liveInventoryByChampId().get(lookupId) ?? [],
+                isExternalLookup: true,
             };
         }
 
         const ally = activeAllyPick();
         if (ally) {
             return {
-                overrideKey: `slot:${ally.slotIndex}:${ally.champId}`,
                 champId: ally.champId,
                 alias: ally.alias,
                 displayName: ally.displayName,
                 defaultRole: ally.role,
                 isSelf: ally.isSelf,
-                inventoryIds: ally.inventoryIds,
+                isExternalLookup: false,
             };
         }
 
         return undefined;
     });
 
-    const requestedRole = createMemo<Role | null>(() => {
-        const target = displayedTarget();
-        if (!target) return null;
-        return buildRoleOverrides()[target.champId] ?? target.defaultRole;
+    const activeChampId = createMemo(() => displayedTarget()?.champId);
+
+    const activeInventoryIds = createMemo(() => {
+        const champId = activeChampId();
+        const snap = snapshot();
+        const currDataset = dataset();
+        if (!champId || snap.phase !== "in_game" || !currDataset) {
+            return [] as number[];
+        }
+        const player = snap.players.find(
+            (p) =>
+                (!snap.activePlayerTeam ||
+                    p.team === snap.activePlayerTeam) &&
+                resolveDatasetChampionKey(p, currDataset.championData) ===
+                    champId,
+        );
+        return player?.itemIds ?? ([] as number[]);
     });
 
+    onMount(() => {
+        if (!activeChampId()) {
+            queueMicrotask(() => emptySearchInputEl?.focus());
+        }
+    });
+
+    const requestedRole = createMemo<Role | null>(() => {
+        const champId = activeChampId();
+        if (!champId) return null;
+        return (
+            buildRoleOverrides()[champId] ??
+            displayedTarget()?.defaultRole ??
+            null
+        );
+    });
+
+    const resolvedBuild = createMemo(() => {
+        const champId = activeChampId();
+        const builds = itemBuilds()?.builds;
+        if (!champId || !builds) return null;
+        return resolveRoleBuild(builds, champId, requestedRole(), {
+            use30DayStabilize: true,
+        });
+    });
+
+    const availableRoles = createMemo(() => {
+        const champId = activeChampId();
+        const builds = itemBuilds()?.builds;
+        if (!champId || !builds) return [] as Role[];
+        return resolveAvailableBuildRoles(builds, champId);
+    });
+
+    const displayedRole = createMemo<Role | null>(() => {
+        const res = resolvedBuild();
+        if (res) {
+            const parsed = Number(res.role) as Role;
+            if (ROLES.includes(parsed)) return parsed;
+        }
+        const req = requestedRole();
+        if (req !== null) return req;
+        return availableRoles()[0] ?? null;
+    });
+
+    // Strictly reset rune page & summoner selection ONLY when primitive championKey or role changes.
+    createEffect(
+        on(
+            () => `${activeChampId() ?? "none"}:${displayedRole() ?? "none"}`,
+            () => {
+                setSelectedRunePageIdx(0);
+                setSelectedSummonerIdx(0);
+            },
+            { defer: true },
+        ),
+    );
+
     createEffect(() => {
-        const target = displayedTarget();
-        if (!target) {
+        const champId = activeChampId();
+        if (!champId) {
             setInspectedBuildTarget(undefined);
             return;
         }
         setInspectedBuildTarget({
-            championKey: target.champId,
-            role: requestedRole(),
+            championKey: champId,
+            role: displayedRole(),
         });
     });
 
@@ -289,9 +424,9 @@ export function BuildsView() {
     });
 
     const setTargetRoleOverride = (role: Role) => {
-        const target = displayedTarget();
-        if (!target) return;
-        setBuildRoleOverride(target.champId, role);
+        const champId = activeChampId();
+        if (!champId) return;
+        setBuildRoleOverride(champId, role);
     };
 
     const selectChampionLookup = (champId: string) => {
@@ -300,23 +435,73 @@ export function BuildsView() {
         setSearchOpen(false);
     };
 
+    const buildCardExportInput = () => {
+        const target = displayedTarget();
+        const res = resolvedBuild();
+        const currDataset = dataset();
+        const staticData = staticGameData();
+        if (!target || !res || !currDataset) return undefined;
+
+        const r = displayedRole();
+        const fallbackOrders = staticData?.skillOrders[target.champId];
+        const fallbackSkillOrder =
+            (r !== null ? fallbackOrders?.[String(r)] : undefined) ??
+            (fallbackOrders ? Object.values(fallbackOrders).find(Boolean) : undefined);
+
+        return {
+            champId: target.champId,
+            champAlias: target.alias,
+            champName: target.displayName,
+            role: r,
+            patch: currDataset.version,
+            ddragonVersion: ddragonVersion(),
+            resolvedBuild: res,
+            staticGameData: staticData,
+            selectedRunePageIdx: selectedRunePageIdx(),
+            selectedSummonerIdx: selectedSummonerIdx(),
+            fallbackSkillOrder,
+        };
+    };
+
+    const handleCopyBuildPng = async (): Promise<boolean> => {
+        const input = buildCardExportInput();
+        if (!input) return false;
+        setPngBusy(true);
+        try {
+            return await copyBuildCardPng(input, isDesktop);
+        } finally {
+            setPngBusy(false);
+        }
+    };
+
+    const handleSaveBuildPng = async () => {
+        const input = buildCardExportInput();
+        if (!input) return;
+        setPngBusy(true);
+        try {
+            await saveBuildCardPng(input, isDesktop);
+        } finally {
+            setPngBusy(false);
+        }
+    };
+
     const renderChampionLookupDropdown = () => (
         <div class="relative min-w-0">
-            <div class="flex items-center gap-1.5 rounded-md bg-neutral-900 border border-white/15 px-2.5 py-1 focus-within:border-blue-400/60">
+            <div class="flex items-center gap-1.5 h-8 rounded-lg bg-[#171A23] border border-white/[0.11] px-2.5 focus-within:border-blue-500/50 transition-colors">
                 <Icon
                     path={magnifyingGlass}
-                    class="w-4 h-4 text-neutral-400 shrink-0"
+                    class="w-3.5 h-3.5 text-zinc-400 shrink-0"
                 />
                 <input
                     type="text"
                     value={searchQuery()}
-                    placeholder="Look up champion..."
+                    placeholder="Look up champion…"
                     onFocus={() => setSearchOpen(true)}
                     onInput={(e) => {
                         setSearchQuery(e.currentTarget.value);
                         setSearchOpen(true);
                     }}
-                    class="bg-transparent text-xs font-body text-neutral-100 placeholder:text-neutral-500 focus:outline-none w-36 sm:w-44 min-w-0"
+                    class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none w-32 sm:w-40 min-w-0"
                 />
                 <Show when={searchQuery() || lookupChampId()}>
                     <button
@@ -327,7 +512,7 @@ export function BuildsView() {
                             clearBuildLookup();
                             setSearchOpen(false);
                         }}
-                        class="text-neutral-400 hover:text-neutral-200"
+                        class="text-zinc-400 hover:text-zinc-200"
                     >
                         <Icon path={xMark} class="w-3.5 h-3.5" />
                     </button>
@@ -335,7 +520,7 @@ export function BuildsView() {
             </div>
 
             <Show when={searchOpen() && filteredLookupChampions().length > 0}>
-                <div class="mt-1.5 absolute right-0 z-30 w-64 sm:w-72 max-h-72 overflow-y-auto rounded-lg bg-[#16171b] border border-white/15 shadow-2xl p-1.5 flex flex-col gap-0.5">
+                <div class="mt-1.5 absolute right-0 z-30 w-64 sm:w-72 max-h-72 overflow-y-auto rounded-xl bg-[#171A23] border border-white/[0.11] shadow-2xl p-1.5 flex flex-col gap-0.5">
                     <For each={filteredLookupChampions()}>
                         {(champ) => (
                             <button
@@ -343,17 +528,17 @@ export function BuildsView() {
                                 onClick={() =>
                                     selectChampionLookup(champ.champId)
                                 }
-                                class="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-neutral-800 text-left transition"
+                                class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#1F2430] text-left transition-colors"
                             >
                                 <Show when={ddragonVersion()}>
                                     <img
                                         src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${champ.alias}.png`}
                                         alt={champ.displayName}
                                         loading="lazy"
-                                        class="w-6 h-6 rounded border border-white/10 shrink-0"
+                                        class="w-6 h-6 rounded border border-white/[0.08] shrink-0"
                                     />
                                 </Show>
-                                <span class="text-xs font-body text-neutral-100 truncate">
+                                <span class="text-xs text-zinc-100 truncate">
                                     {champ.displayName}
                                 </span>
                             </button>
@@ -366,7 +551,7 @@ export function BuildsView() {
 
     return (
         <div
-            class="flex flex-col gap-3 max-w-6xl mx-auto pb-6 min-w-0"
+            class="max-w-[1260px] mx-auto w-full px-5 py-4 space-y-4 min-w-0"
             onClick={(e) => {
                 if (
                     !(e.target as HTMLElement).closest(
@@ -377,141 +562,299 @@ export function BuildsView() {
                 }
             }}
         >
-            <Show when={showMatchBrief()}>
-                <MatchBriefCard />
-            </Show>
+            {/* Unified Top Builds Control Bar (Ally Switcher + Compact Build Context + PNG + Lookup + Show Teams) */}
+            <Show
+                when={
+                    allyPicks().length > 0 ||
+                    displayedTarget() ||
+                    phase() === "in_game"
+                }
+            >
+                <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <Show
+                            when={allyPicks().length > 0}
+                            fallback={
+                                <Show when={displayedTarget()}>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSearchQuery("");
+                                            clearBuildLookup();
+                                        }}
+                                        class="h-8 px-2.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors shrink-0"
+                                    >
+                                        &larr; All ({allChampionsSorted().length})
+                                    </button>
+                                </Show>
+                            }
+                        >
+                            <For each={allyPicks()}>
+                                {(pick) => {
+                                    const isSelected = () =>
+                                        lookupChampId() === null &&
+                                        activeAllyPick()?.slotIndex ===
+                                            pick.slotIndex;
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                selectBuildAlly(pick.champId);
+                                            }}
+                                            class={cn(
+                                                "h-8 inline-flex items-center gap-2 pl-1.5 pr-2.5 rounded-lg border transition-colors",
+                                                isSelected()
+                                                    ? "bg-[#1F2430] border-blue-500/45 text-zinc-100"
+                                                    : "bg-[#171A23] border-white/[0.06] text-zinc-300 hover:bg-[#1F2430] hover:border-white/[0.12]",
+                                            )}
+                                        >
+                                            <Show when={ddragonVersion()}>
+                                                <img
+                                                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${pick.alias}.png`}
+                                                    alt={pick.displayName}
+                                                    loading="lazy"
+                                                    class="w-6 h-6 rounded object-cover scale-[1.08] shrink-0"
+                                                />
+                                            </Show>
+                                            <span class="text-xs font-medium whitespace-nowrap">
+                                                {pick.displayName}
+                                            </span>
+                                            <Show when={pick.isSelf}>
+                                                <span
+                                                    class="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0"
+                                                    title="You"
+                                                />
+                                            </Show>
+                                            <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#0C0E14] text-zinc-400 leading-none">
+                                                {pick.role !== null
+                                                    ? SHORT_ROLE_LABELS[
+                                                          pick.role
+                                                      ]
+                                                    : "Flex"}
+                                            </span>
+                                        </button>
+                                    );
+                                }}
+                            </For>
+                        </Show>
+                    </div>
 
-            {/* Top Ally Switcher + Universal Champion Lookup */}
-            <Show when={allyPicks().length > 0 || displayedTarget()}>
-                <div class="rounded-lg bg-[#131418] border border-white/10 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
-                    <Show
-                        when={allyPicks().length > 0}
-                        fallback={
+                    {/* Right-side Build Context (External Lookup chip, Role Switcher, Sample, 30D Data, PNG, Lookup Search, Show Teams) */}
+                    <div class="flex flex-wrap items-center gap-2 ml-auto shrink-0">
+                        <Show when={displayedTarget()}>
+                            {(target) => (
+                                <div class="flex items-center gap-2 min-w-0">
+                                    {/* Compact [24x24 Portrait] Name for external champion lookup */}
+                                    <Show when={target().isExternalLookup}>
+                                        <div class="h-8 inline-flex items-center gap-2 pl-1.5 pr-2.5 rounded-lg bg-[#1F2430] border border-blue-500/40 text-zinc-100 shrink-0">
+                                            <Show when={ddragonVersion()}>
+                                                <img
+                                                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${target().alias}.png`}
+                                                    alt={target().displayName}
+                                                    loading="lazy"
+                                                    class="w-6 h-6 rounded object-cover scale-[1.08] shrink-0"
+                                                />
+                                            </Show>
+                                            <span class="text-xs font-semibold whitespace-nowrap">
+                                                {target().displayName}
+                                            </span>
+                                        </div>
+                                    </Show>
+
+                                    {/* Compact Role Switcher */}
+                                    <Show
+                                        when={availableRoles().length > 1}
+                                        fallback={
+                                            <Show
+                                                when={displayedRole() !== null}
+                                            >
+                                                <span class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-[#171A23] border border-white/[0.08] text-xs font-medium text-blue-300 shrink-0">
+                                                    <RoleIcon
+                                                        role={displayedRole()!}
+                                                        class="w-3.5 h-3.5"
+                                                    />
+                                                    {
+                                                        SHORT_ROLE_LABELS[
+                                                            displayedRole()!
+                                                        ]
+                                                    }
+                                                </span>
+                                            </Show>
+                                        }
+                                    >
+                                        <select
+                                            aria-label="Select build role"
+                                            value={
+                                                displayedRole() !== null
+                                                    ? String(displayedRole())
+                                                    : ""
+                                            }
+                                            onChange={(e) => {
+                                                const val = Number(
+                                                    e.currentTarget.value,
+                                                ) as Role;
+                                                if (ROLES.includes(val)) {
+                                                    setTargetRoleOverride(val);
+                                                }
+                                            }}
+                                            class="h-8 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] px-2.5 text-xs font-medium text-blue-300 focus:outline-none cursor-pointer shrink-0"
+                                        >
+                                            <For each={availableRoles()}>
+                                                {(r) => (
+                                                    <option
+                                                        value={String(r)}
+                                                        selected={
+                                                            displayedRole() === r
+                                                        }
+                                                    >
+                                                        {SHORT_ROLE_LABELS[r]}
+                                                    </option>
+                                                )}
+                                            </For>
+                                        </select>
+                                    </Show>
+
+                                    <Show when={resolvedBuild()}>
+                                        {(res) => (
+                                            <div class="flex items-center gap-1.5 shrink-0">
+                                                <span
+                                                    class="text-xs text-zinc-400 tabular-nums px-1 cursor-default"
+                                                    // @ts-ignore
+                                                    use:tooltip={{
+                                                        content: () =>
+                                                            `${res().snapshot.games.toLocaleString()} matches analyzed`,
+                                                    }}
+                                                >
+                                                    {formatCompactGames(
+                                                        res().snapshot.games,
+                                                    )}{" "}
+                                                    games
+                                                </span>
+
+                                                <Show when={res().used30DayData}>
+                                                    <span
+                                                        data-tooltip-delay="100"
+                                                        class="px-2 py-1 rounded-md text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none cursor-default"
+                                                        // @ts-ignore
+                                                        use:tooltip={{
+                                                            placement: "top",
+                                                            content: () => (
+                                                                <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
+                                                                    30D Data
+                                                                    fallback
+                                                                    active
+                                                                    (current
+                                                                    patch &lt;{" "}
+                                                                    {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}{" "}
+                                                                    games).
+                                                                </span>
+                                                            ),
+                                                        }}
+                                                    >
+                                                        30D Data
+                                                    </span>
+                                                </Show>
+                                            </div>
+                                        )}
+                                    </Show>
+
+                                    <CopyPngButton
+                                        onCopy={() => handleCopyBuildPng()}
+                                        disabled={!resolvedBuild() || pngBusy()}
+                                    />
+                                    <SavePngButton
+                                        onSave={() => handleSaveBuildPng()}
+                                        disabled={!resolvedBuild() || pngBusy()}
+                                    />
+                                </div>
+                            )}
+                        </Show>
+
+                        <div data-champ-lookup-root class="shrink-0">
+                            {renderChampionLookupDropdown()}
+                        </div>
+
+                        <Show when={phase() === "in_game"}>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setSearchQuery("");
-                                    clearBuildLookup();
-                                }}
-                                class="px-2.5 py-1 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-white/15 text-xs font-semibold uppercase tracking-wide text-neutral-200 transition"
+                                onClick={handleToggleShowTeams}
+                                class={cn(
+                                    "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap",
+                                    isShowingTeamsInGame()
+                                        ? "bg-[#1F2430] border-white/[0.14] text-zinc-100"
+                                        : "bg-[#171A23] hover:bg-[#1F2430] border-white/[0.08] text-zinc-300",
+                                )}
                             >
-                                &larr; All Champions ({allChampionsSorted().length})
+                                {isShowingTeamsInGame()
+                                    ? "Hide Teams"
+                                    : "Show Teams"}
                             </button>
-                        }
-                    >
-                        <div class="flex items-center gap-2 flex-wrap min-w-0">
-                            <span class="text-xs font-semibold uppercase tracking-wider text-neutral-400 shrink-0">
-                                Ally Team
-                            </span>
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                                <For each={allyPicks()}>
-                                    {(pick) => {
-                                        const isSelected = () =>
-                                            lookupChampId() === null &&
-                                            activeAllyPick()?.slotIndex ===
-                                                pick.slotIndex;
-                                        return (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    selectBuildAlly(pick.champId);
-                                                }}
-                                                class={cn(
-                                                    "flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-md border transition bg-neutral-900/90",
-                                                    isSelected()
-                                                        ? "border-blue-400 ring-1 ring-blue-400/50 text-neutral-100"
-                                                        : pick.isSelf
-                                                          ? "border-blue-400/40 text-neutral-200 hover:border-blue-400/70"
-                                                          : "border-white/10 text-neutral-300 hover:border-white/25",
-                                                )}
-                                            >
-                                                <Show when={ddragonVersion()}>
-                                                    <img
-                                                        src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${pick.alias}.png`}
-                                                        alt={pick.displayName}
-                                                        loading="lazy"
-                                                        class="w-7 h-7 rounded object-cover scale-[1.08] shrink-0"
-                                                    />
-                                                </Show>
-                                                <div class="text-left leading-tight">
-                                                    <div class="flex items-center gap-1">
-                                                        <span class="text-xs font-semibold">
-                                                            {pick.displayName}
-                                                        </span>
-                                                        <Show when={pick.isSelf}>
-                                                            <span class="text-[9px] font-bold uppercase px-1 rounded bg-blue-500/20 text-blue-300">
-                                                                YOU
-                                                            </span>
-                                                        </Show>
-                                                    </div>
-                                                    <div class="text-[10px] font-body text-neutral-400">
-                                                        {pick.role !== null
-                                                            ? SHORT_ROLE_LABELS[
-                                                                  pick.role
-                                                              ]
-                                                            : "FLEX"}
-                                                        {pick.hovered
-                                                            ? " \u00B7 Hover"
-                                                            : ""}
-                                                    </div>
-                                                </div>
-                                            </button>
-                                        );
-                                    }}
-                                </For>
-                            </div>
-                        </div>
-                    </Show>
-
-                    <div data-champ-lookup-root class="shrink-0">
-                        {renderChampionLookupDropdown()}
+                        </Show>
                     </div>
                 </div>
             </Show>
 
-            <Show
-                when={displayedTarget()}
-                fallback={
-                    <div class="rounded-lg bg-[#131418] border border-white/10 p-5 sm:p-6 flex flex-col gap-4">
-                        <div class="text-center">
-                            <h2 class="text-xl font-semibold uppercase tracking-wide text-neutral-100">
-                                Champion Builds &amp; Runes
-                            </h2>
-                            <p class="mt-1 text-xs font-body text-neutral-400">
-                                Search or pick any champion below to inspect
-                                runes, summoner spells, starters, boots &amp; up
-                                to 5 core build paths.
-                            </p>
-                        </div>
+            {/* Collapsible 3-Segment Match Brief */}
+            <Show when={showMatchBrief()}>
+                <MatchBriefCard />
+            </Show>
 
-                        <div class="max-w-lg w-full mx-auto">
-                            <div class="flex items-center gap-2.5 rounded-lg bg-neutral-950 border border-white/25 hover:border-white/35 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-400/25 px-3.5 py-2.5 shadow-inner transition">
-                                <Icon
-                                    path={magnifyingGlass}
-                                    class="w-5 h-5 text-blue-300/85 shrink-0"
-                                />
-                                <input
-                                    type="text"
-                                    value={searchQuery()}
-                                    placeholder="Search any champion..."
-                                    onInput={(e) =>
-                                        setSearchQuery(e.currentTarget.value)
-                                    }
-                                    class="bg-transparent text-sm font-body text-neutral-100 placeholder:text-neutral-400 focus:outline-none flex-1 min-w-0"
-                                />
-                                <span class="text-[11px] font-body text-neutral-400 tabular-nums shrink-0">
-                                    {filteredLookupChampions().length}
-                                </span>
-                                <Show when={searchQuery().length > 0}>
-                                    <button
-                                        type="button"
-                                        aria-label="Clear champion search"
-                                        onClick={() => setSearchQuery("")}
-                                        class="p-0.5 rounded text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition shrink-0"
-                                    >
-                                        <Icon path={xMark} class="w-4 h-4" />
-                                    </button>
-                                </Show>
+            {/* Active Build View or Empty State Champion Grid */}
+            <Show
+                when={activeChampId()}
+                fallback={
+                    <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-5 sm:p-6 flex flex-col gap-5">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <h2 class="text-base font-semibold text-zinc-100">
+                                    Champion Builds &amp; Runes
+                                </h2>
+                                <p class="mt-0.5 text-xs text-zinc-400">
+                                    Search or select any champion to inspect
+                                    runes, spells, skill orders, and live item
+                                    paths.
+                                </p>
+                            </div>
+
+                            <div class="w-full sm:w-72 shrink-0">
+                                <div class="flex items-center gap-2 h-9 rounded-lg bg-[#171A23] border border-white/[0.11] hover:border-white/[0.18] focus-within:border-blue-500/50 px-3 transition-colors">
+                                    <Icon
+                                        path={magnifyingGlass}
+                                        class="w-4 h-4 text-zinc-400 shrink-0"
+                                    />
+                                    <input
+                                        ref={(el) => {
+                                            emptySearchInputEl = el;
+                                            queueMicrotask(() => el.focus());
+                                        }}
+                                        type="text"
+                                        autofocus
+                                        value={searchQuery()}
+                                        placeholder="Search champion…"
+                                        onInput={(e) =>
+                                            setSearchQuery(
+                                                e.currentTarget.value,
+                                            )
+                                        }
+                                        class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
+                                    />
+                                    <span class="text-[11px] text-zinc-500 tabular-nums shrink-0">
+                                        {filteredLookupChampions().length}
+                                    </span>
+                                    <Show when={searchQuery().length > 0}>
+                                        <button
+                                            type="button"
+                                            aria-label="Clear champion search"
+                                            onClick={() => setSearchQuery("")}
+                                            class="p-0.5 rounded text-zinc-400 hover:text-zinc-100 transition shrink-0"
+                                        >
+                                            <Icon
+                                                path={xMark}
+                                                class="w-3.5 h-3.5"
+                                            />
+                                        </button>
+                                    </Show>
+                                </div>
                             </div>
                         </div>
 
@@ -519,64 +862,62 @@ export function BuildsView() {
                             when={filteredLookupChampions().length > 0}
                             fallback={
                                 <div class="py-10 text-center flex flex-col items-center gap-2">
-                                    <p class="text-xs font-body text-neutral-400">
+                                    <p class="text-xs text-zinc-400">
                                         No champions found matching &ldquo;
                                         {searchQuery().trim()}&rdquo;.
                                     </p>
                                     <button
                                         type="button"
                                         onClick={() => setSearchQuery("")}
-                                        class="px-3 py-1 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/15 text-xs font-semibold uppercase text-neutral-200 transition"
+                                        class="px-3 py-1.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] text-xs font-medium text-zinc-200 transition-colors"
                                     >
                                         Clear Search
                                     </button>
                                 </div>
                             }
                         >
-                            <div class="max-h-[calc(100vh-290px)] min-h-[240px] overflow-y-auto overscroll-y-contain pr-1.5">
-                                <div class="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-9 gap-2">
-                                    <For each={filteredLookupChampions()}>
-                                        {(champ) => (
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    selectChampionLookup(
-                                                        champ.champId,
-                                                    )
-                                                }
-                                                class="flex flex-col items-center gap-1.5 p-2 rounded-md bg-neutral-900/90 border border-white/10 hover:border-blue-400/60 hover:bg-neutral-800/80 transition"
-                                            >
-                                                <Show when={ddragonVersion()}>
-                                                    <img
-                                                        src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${champ.alias}.png`}
-                                                        alt={champ.displayName}
-                                                        loading="lazy"
-                                                        class="w-10 h-10 rounded border border-white/15 object-cover scale-[1.08]"
-                                                    />
-                                                </Show>
-                                                <span class="text-[11px] font-body text-neutral-200 truncate w-full text-center">
-                                                    {champ.displayName}
-                                                </span>
-                                            </button>
-                                        )}
-                                    </For>
-                                </div>
+                            <div class="grid grid-cols-[repeat(auto-fill,minmax(82px,1fr))] gap-2.5">
+                                <For each={filteredLookupChampions()}>
+                                    {(champ) => (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                selectChampionLookup(
+                                                    champ.champId,
+                                                )
+                                            }
+                                            class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-[#0C0E14] border border-white/[0.06] hover:border-blue-500/45 hover:bg-[#171A23] transition-colors"
+                                        >
+                                            <Show when={ddragonVersion()}>
+                                                <img
+                                                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${champ.alias}.png`}
+                                                    alt={champ.displayName}
+                                                    loading="lazy"
+                                                    class="w-10 h-10 rounded-md border border-white/[0.08] object-cover scale-[1.08]"
+                                                />
+                                            </Show>
+                                            <span class="text-[11px] font-medium text-zinc-200 truncate w-full text-center">
+                                                {champ.displayName}
+                                            </span>
+                                        </button>
+                                    )}
+                                </For>
                             </div>
                         </Show>
                     </div>
                 }
             >
-                {(target) => (
+                {(champId) => (
                     <ChampionBuildsView
                         mode={phase() === "in_game" ? "in_game" : "champ_select"}
-                        champId={target().champId}
-                        champAlias={target().alias}
-                        champName={target().displayName}
-                        requestedRole={requestedRole()}
-                        onSelectRole={setTargetRoleOverride}
-                        isSelf={target().isSelf}
-                        inventoryIds={target().inventoryIds}
-                        resetKey={target().overrideKey}
+                        champId={champId()}
+                        displayedRole={displayedRole()}
+                        resolvedBuild={resolvedBuild()}
+                        selectedRunePageIdx={selectedRunePageIdx()}
+                        onSelectRunePage={setSelectedRunePageIdx}
+                        selectedSummonerIdx={selectedSummonerIdx()}
+                        onSelectSummoner={setSelectedSummonerIdx}
+                        inventoryIds={activeInventoryIds()}
                     />
                 )}
             </Show>

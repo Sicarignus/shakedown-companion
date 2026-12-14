@@ -5,71 +5,31 @@ import {
     formatSignedDelta,
 } from "@draftgap/core/src/draft/analysis-view";
 import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
+import { winrateToRating } from "@draftgap/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
-import { useUser } from "../../../contexts/UserContext";
 import { tooltip } from "../../../directives/tooltip";
-import { championName } from "../../../utils/i18n";
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
 import {
     type MatchCalloutTone,
     buildEnemyMatchCallouts,
 } from "../../../utils/matchCallouts";
-import { getDeltaClass, getRatingClass } from "../../../utils/rating";
+import { getRatingClass } from "../../../utils/rating";
 import { cn } from "../../../utils/style";
-import { winrateToRating } from "@draftgap/core/src/rating/ratings";
 import { ScalingChart } from "../analysis/ScalingChart";
 // eslint-disable-next-line
 tooltip;
 
-const CALLOUT_TONE_STYLES: Record<
-    MatchCalloutTone,
-    { card: string; badge: string; title: string; hint: string }
-> = {
-    amber: {
-        card: "bg-amber-500/15 border-amber-400/55 border-l-4 border-l-amber-400",
-        badge: "bg-amber-500/25 border-amber-300/60 text-amber-100",
-        title: "text-amber-100",
-        hint: "text-amber-200/90",
-    },
-    sky: {
-        card: "bg-sky-500/15 border-sky-400/55 border-l-4 border-l-sky-400",
-        badge: "bg-sky-500/25 border-sky-300/60 text-sky-100",
-        title: "text-sky-100",
-        hint: "text-sky-200/90",
-    },
-    emerald: {
-        card: "bg-emerald-500/15 border-emerald-400/55 border-l-4 border-l-emerald-400",
-        badge: "bg-emerald-500/25 border-emerald-300/60 text-emerald-100",
-        title: "text-emerald-100",
-        hint: "text-emerald-200/90",
-    },
-    orange: {
-        card: "bg-orange-500/15 border-orange-400/55 border-l-4 border-l-orange-400",
-        badge: "bg-orange-500/25 border-orange-300/60 text-orange-100",
-        title: "text-orange-100",
-        hint: "text-orange-200/90",
-    },
-    rose: {
-        card: "bg-rose-500/15 border-rose-400/55 border-l-4 border-l-rose-400",
-        badge: "bg-rose-500/25 border-rose-300/60 text-rose-100",
-        title: "text-rose-100",
-        hint: "text-rose-200/90",
-    },
-    purple: {
-        card: "bg-purple-500/15 border-purple-400/55 border-l-4 border-l-purple-400",
-        badge: "bg-purple-500/25 border-purple-300/60 text-purple-100",
-        title: "text-purple-100",
-        hint: "text-purple-200/90",
-    },
-    neutral: {
-        card: "bg-neutral-900/90 border-white/15 border-l-4 border-l-neutral-400",
-        badge: "bg-neutral-800 border-white/15 text-neutral-200",
-        title: "text-neutral-100",
-        hint: "text-neutral-300",
-    },
+const CALLOUT_DOT_STYLES: Record<MatchCalloutTone, string> = {
+    amber: "bg-amber-400",
+    sky: "bg-sky-400",
+    emerald: "bg-emerald-400",
+    orange: "bg-orange-400",
+    rose: "bg-rose-400",
+    purple: "bg-purple-400",
+    neutral: "bg-emerald-400",
 };
 
 const MATCH_BRIEF_COLLAPSED_STORAGE_KEY = "shakedown-match-brief-collapsed";
@@ -88,7 +48,6 @@ export function MatchBriefCard() {
     const { opponentTeam } = useDraft();
     const { allyTeamComp, opponentTeamComp, allyDraftAnalysis } =
         useDraftAnalysis();
-    const { config } = useUser();
     const [collapsed, setCollapsed] = createSignal(readCollapsedPreference());
 
     const toggleCollapsed = () => {
@@ -132,9 +91,7 @@ export function MatchBriefCard() {
                     championKey: key,
                     role: mapRiotPositionToRole(p.position) ?? null,
                     alias,
-                    displayName: champ
-                        ? championName(champ, config)
-                        : p.championName,
+                    displayName: champ ? champ.name : p.championName,
                 });
             }
         }
@@ -148,7 +105,7 @@ export function MatchBriefCard() {
                     championKey: slot.championKey,
                     role: slot.role ?? null,
                     alias: staticChamps?.[slot.championKey]?.alias ?? champ.id,
-                    displayName: championName(champ, config),
+                    displayName: champ.name,
                 });
             }
         }
@@ -195,294 +152,273 @@ export function MatchBriefCard() {
     const allyScore = () => allyDraftAnalysis()?.draftScore ?? 50;
     const netDelta = () => allyScore() - 50;
 
+    const primaryDiagnosis = () => matchCallouts()[0];
+    const secondaryTags = () => matchCallouts().slice(1, 3);
+
     return (
-        <section class="flex flex-col gap-2 min-w-0 bg-[#131418] border border-white/10 rounded-lg px-3 py-2.5 shrink-0">
-            <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                <div class="flex items-center gap-2 flex-wrap min-w-0">
-                    <span class="w-1 h-4 rounded-full bg-blue-400/85 shrink-0" />
-                    <h2 class="text-sm sm:text-base font-semibold tracking-wide uppercase text-neutral-100 truncate">
+        <section class="bg-[#101218] border border-white/[0.06] rounded-xl overflow-hidden min-w-0 shrink-0">
+            {/* Header */}
+            <div
+                class={cn(
+                    "px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0",
+                    !collapsed() && "border-b border-white/[0.06]",
+                )}
+            >
+                <div class="flex items-center gap-2.5 flex-wrap min-w-0">
+                    <h2 class="text-sm font-semibold text-zinc-100 truncate">
                         Match Brief
                     </h2>
                     <span
                         data-tooltip-delay="100"
-                        class="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-amber-500/15 border border-amber-400/45 text-amber-200 leading-none cursor-default"
+                        class="px-2 py-0.5 rounded text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none cursor-default"
                         // @ts-ignore
                         use:tooltip={{
                             placement: "top",
                             content: () => (
-                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
-                                    Automatic 30D Blend: Draft Verdict
-                                    applies sample-weighted 30-day
-                                    stabilization to damp small
+                                <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
+                                    Automatic 30D Blend applies sample-weighted
+                                    30-day stabilization for small
                                     current-patch samples (&lt; 1,000 games).
                                 </span>
                             ),
                         }}
                     >
-                        30D BLEND
+                        30D Blend
                     </span>
-                    <Show when={collapsed() && matchCallouts().length > 0}>
-                        <div class="flex items-center gap-1 flex-wrap min-w-0">
-                            <For each={matchCallouts().slice(0, 3)}>
-                                {(callout) => (
-                                    <span
-                                        class={cn(
-                                            "px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide leading-none whitespace-nowrap",
-                                            CALLOUT_TONE_STYLES[callout.tone].badge,
-                                        )}
-                                    >
-                                        {callout.badge}
-                                    </span>
-                                )}
-                            </For>
-                        </div>
-                    </Show>
                 </div>
 
-                <div class="flex items-center gap-2.5 ml-auto shrink-0">
+                <div class="flex items-center gap-2 ml-auto shrink-0">
                     <Show when={hasValid5v5Teams()}>
-                        <div class="flex items-center gap-2 text-xs font-body tabular-nums shrink-0">
-                            <span class="text-neutral-400 uppercase text-[11px] font-semibold hidden sm:inline">
+                        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#171A23] border border-white/[0.08] text-xs tabular-nums">
+                            <span class="text-zinc-400 hidden sm:inline">
                                 Draft Verdict
                             </span>
                             <span
                                 class={cn(
-                                    "font-bold text-xs sm:text-sm",
+                                    "font-semibold",
                                     getRatingClass(
                                         winrateToRating(allyScore() / 100),
                                     ),
                                 )}
                             >
-                                Ally {allyScore().toFixed(1)}%
+                                {allyScore().toFixed(1)}%
                             </span>
                             <span
                                 class={cn(
-                                    "px-2 py-0.5 rounded text-[10px] font-bold uppercase border leading-none",
-                                    Math.abs(netDelta()) < 0.05
-                                        ? "bg-neutral-800 border-white/15 text-neutral-300"
+                                    "text-[11px] font-medium",
+                                    Math.abs(netDelta()) < 0.15
+                                        ? "text-zinc-400"
                                         : netDelta() > 0
-                                          ? "bg-blue-500/20 border-blue-400/50 text-blue-200"
-                                          : "bg-red-500/20 border-red-400/50 text-red-200",
+                                          ? "text-blue-400"
+                                          : "text-red-400",
                                 )}
                             >
-                                {Math.abs(netDelta()) < 0.05
-                                    ? "EVEN"
-                                    : `${netDelta() > 0 ? "ALLY" : "ENEMY"} +${Math.abs(netDelta()).toFixed(1)}%`}
+                                {Math.abs(netDelta()) < 0.15
+                                    ? "Even"
+                                    : `${netDelta() > 0 ? "Ally" : "Opp"} +${Math.abs(netDelta()).toFixed(1)}%`}
                             </span>
                         </div>
                     </Show>
+
                     <button
                         type="button"
                         onClick={toggleCollapsed}
-                        class="text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/15 text-neutral-300 transition shrink-0"
+                        class="h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-300 transition-colors shrink-0"
                     >
-                        {collapsed() ? "Show \u25BE" : "Hide \u25B4"}
+                        {collapsed() ? "Show ▾" : "Hide ▴"}
                     </button>
                 </div>
             </div>
 
+            {/* 3-Segment Content */}
             <Show when={!collapsed()}>
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-w-0">
-                    <div
-                        class={cn(
-                            "flex flex-col gap-2 min-w-0",
-                            scalingCurve()
-                                ? "lg:col-span-7"
-                                : "lg:col-span-12",
-                        )}
-                    >
-                        {/* High-Contrast Tactical Buy / Teamcomp Callouts */}
-                        <Show when={matchCallouts().length > 0}>
-                            <div
-                                class={cn(
-                                    "grid gap-1.5 min-w-0",
-                                    matchCallouts().length > 1
-                                        ? "grid-cols-1 sm:grid-cols-2"
-                                        : "grid-cols-1",
-                                )}
-                            >
-                                <For each={matchCallouts()}>
-                                    {(callout) => {
-                                        const theme = () =>
-                                            CALLOUT_TONE_STYLES[callout.tone];
-                                        return (
-                                            <div
-                                                class={cn(
-                                                    "rounded-md border px-2.5 py-1.5 flex flex-col gap-0.5 min-w-0",
-                                                    theme().card,
+                <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.06]">
+                    {/* Segment 1: Calm Team Diagnosis */}
+                    <div class="px-4 py-3 flex flex-col justify-center gap-1.5 min-w-0">
+                        <span class="text-[11px] font-medium text-zinc-400">
+                            Opponent Composition
+                        </span>
+                        <Show
+                            when={primaryDiagnosis()}
+                            fallback={
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2 h-2 rounded-full bg-zinc-500 shrink-0" />
+                                    <span class="text-xs font-medium text-zinc-300">
+                                        Waiting for enemy picks
+                                    </span>
+                                </div>
+                            }
+                        >
+                            {(diag) => (
+                                <>
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <span
+                                            class={cn(
+                                                "w-2 h-2 rounded-full shrink-0",
+                                                CALLOUT_DOT_STYLES[diag().tone],
+                                            )}
+                                        />
+                                        <span class="text-[13px] font-semibold text-zinc-100 truncate">
+                                            {diag().title}
+                                        </span>
+                                        <span class="text-[11px] font-medium text-zinc-400 tabular-nums shrink-0">
+                                            · {diag().badge}
+                                        </span>
+                                    </div>
+                                    <p class="text-xs text-zinc-400 leading-snug truncate">
+                                        {diag().buyHint}
+                                        <Show when={diag().champions}>
+                                            <span class="text-zinc-500">
+                                                {" "}
+                                                · {diag().champions}
+                                            </span>
+                                        </Show>
+                                    </p>
+                                    <Show when={secondaryTags().length > 0}>
+                                        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                            <For each={secondaryTags()}>
+                                                {(tag) => (
+                                                    <span
+                                                        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#171A23] border border-white/[0.06] text-[11px] text-zinc-300"
+                                                        // @ts-ignore
+                                                        use:tooltip={{
+                                                            content: () =>
+                                                                `${tag.buyHint}${tag.champions ? ` (${tag.champions})` : ""}`,
+                                                        }}
+                                                    >
+                                                        <span
+                                                            class={cn(
+                                                                "w-1.5 h-1.5 rounded-full shrink-0",
+                                                                CALLOUT_DOT_STYLES[
+                                                                    tag.tone
+                                                                ],
+                                                            )}
+                                                        />
+                                                        {tag.title}
+                                                    </span>
                                                 )}
-                                            >
-                                                <div class="flex items-center justify-between gap-2 min-w-0">
-                                                    <span
-                                                        class={cn(
-                                                            "text-xs font-bold uppercase tracking-wide truncate",
-                                                            theme().title,
-                                                        )}
-                                                    >
-                                                        {callout.title}
-                                                    </span>
-                                                    <span
-                                                        class={cn(
-                                                            "px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide leading-none shrink-0 tabular-nums",
-                                                            theme().badge,
-                                                        )}
-                                                    >
-                                                        {callout.badge}
-                                                    </span>
-                                                </div>
-                                                <div
-                                                    class={cn(
-                                                        "text-[11px] font-body font-medium leading-snug truncate",
-                                                        theme().hint,
-                                                    )}
-                                                >
-                                                    {callout.buyHint}
-                                                    <Show
-                                                        when={callout.champions}
-                                                    >
-                                                        <span class="opacity-80">
-                                                            {" "}
-                                                            &middot;{" "}
-                                                            {callout.champions}
-                                                        </span>
-                                                    </Show>
-                                                </div>
-                                            </div>
-                                        );
-                                    }}
-                                </For>
-                            </div>
+                                            </For>
+                                        </div>
+                                    </Show>
+                                </>
+                            )}
                         </Show>
+                    </div>
 
-                        {/* Enemy Damage Profile Bar */}
+                    {/* Segment 2: Enemy Damage Profile */}
+                    <div class="px-4 py-3 flex flex-col justify-center gap-2 min-w-0">
                         <Show
                             when={
                                 enemyDamageSummary() &&
                                 enemyDamageSummary()!.validChampions > 0
                             }
+                            fallback={
+                                <div class="text-xs text-zinc-500">
+                                    Enemy damage split appears once champions
+                                    are picked.
+                                </div>
+                            }
                         >
-                            <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-1.5 flex flex-col gap-1 min-w-0">
-                                <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                                    <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-300">
-                                        Enemy Damage Profile
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="text-[11px] font-medium text-zinc-400">
+                                    Enemy Damage Profile
+                                </span>
+                                <div class="flex items-center gap-2.5 text-xs font-medium tabular-nums">
+                                    <span class="text-amber-300">
+                                        Phys {physPct()}%
                                     </span>
-                                    <div class="flex items-center gap-3 text-[11px] font-body font-bold tabular-nums shrink-0">
-                                        <span class="text-amber-300">
-                                            Phys {physPct()}%
-                                        </span>
-                                        <span class="text-sky-300">
-                                            Magic {magicPct()}%
-                                        </span>
-                                        <span class="text-neutral-200">
-                                            True {truePct()}%
-                                        </span>
-                                    </div>
+                                    <span class="text-indigo-300">
+                                        Magic {magicPct()}%
+                                    </span>
+                                    <span class="text-zinc-200">
+                                        True {truePct()}%
+                                    </span>
                                 </div>
-
-                                <div class="h-2.5 w-full rounded-full overflow-hidden bg-neutral-950 border border-white/15 flex">
-                                    <Show when={physPct() > 0}>
-                                        <div
-                                            class="h-full bg-amber-500 transition-all duration-300"
-                                            style={{ width: `${physPct()}%` }}
-                                        />
-                                    </Show>
-                                    <Show when={magicPct() > 0}>
-                                        <div
-                                            class="h-full bg-sky-400 transition-all duration-300"
-                                            style={{ width: `${magicPct()}%` }}
-                                        />
-                                    </Show>
-                                    <Show when={truePct() > 0}>
-                                        <div
-                                            class="h-full bg-neutral-200 transition-all duration-300"
-                                            style={{ width: `${truePct()}%` }}
-                                        />
-                                    </Show>
-                                </div>
+                            </div>
+                            <div class="h-1.5 w-full rounded-full overflow-hidden bg-[#171A23] flex">
+                                <Show when={physPct() > 0}>
+                                    <div
+                                        class="h-full bg-amber-400 transition-[width] duration-300"
+                                        style={{ width: `${physPct()}%` }}
+                                    />
+                                </Show>
+                                <Show when={magicPct() > 0}>
+                                    <div
+                                        class="h-full bg-indigo-400 transition-[width] duration-300"
+                                        style={{ width: `${magicPct()}%` }}
+                                    />
+                                </Show>
+                                <Show when={truePct() > 0}>
+                                    <div
+                                        class="h-full bg-zinc-200 transition-[width] duration-300"
+                                        style={{ width: `${truePct()}%` }}
+                                    />
+                                </Show>
                             </div>
                         </Show>
                     </div>
 
-                    {/* Compact Power Curve (3v3+ / 5v5 teams only) */}
-                    <Show when={scalingCurve()}>
-                        {(curve) => {
-                            const tempo = () => curve().tempoCallout;
-                            return (
-                                <div class="lg:col-span-5 rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-1.5 flex flex-col gap-1 min-w-0 justify-between">
-                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-body">
-                                        <span class="font-semibold text-neutral-300 uppercase tracking-wider">
-                                            Power Curve
-                                        </span>
-                                        <div class="flex items-center gap-2.5 tabular-nums">
-                                            <span>
-                                                <span class="text-neutral-400">
-                                                    Early{" "}
-                                                </span>
-                                                <span
-                                                    class={cn(
-                                                        "font-bold",
-                                                        getDeltaClass(
-                                                            tempo().earlyDeltaPct,
-                                                            0.35,
-                                                        ),
-                                                    )}
-                                                >
-                                                    {formatSignedDelta(
-                                                        tempo().earlyDeltaPct,
-                                                        1,
-                                                    )}
-                                                    %
-                                                </span>
-                                            </span>
-                                            <span>
-                                                <span class="text-neutral-400">
-                                                    Mid{" "}
-                                                </span>
-                                                <span
-                                                    class={cn(
-                                                        "font-bold",
-                                                        getDeltaClass(
-                                                            tempo().midDeltaPct,
-                                                            0.35,
-                                                        ),
-                                                    )}
-                                                >
-                                                    {formatSignedDelta(
-                                                        tempo().midDeltaPct,
-                                                        1,
-                                                    )}
-                                                    %
-                                                </span>
-                                            </span>
-                                            <span>
-                                                <span class="text-neutral-400">
-                                                    Late{" "}
-                                                </span>
-                                                <span
-                                                    class={cn(
-                                                        "font-bold",
-                                                        getDeltaClass(
-                                                            tempo().lateDeltaPct,
-                                                            0.35,
-                                                        ),
-                                                    )}
-                                                >
-                                                    {formatSignedDelta(
-                                                        tempo().lateDeltaPct,
-                                                        1,
-                                                    )}
-                                                    %
-                                                </span>
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div class="h-[88px] w-full min-w-0">
-                                        <ScalingChart curve={curve()} compact />
-                                    </div>
+                    {/* Segment 3: Mini Power Curve */}
+                    <div class="px-4 py-2.5 flex flex-col justify-center gap-1 min-w-0">
+                        <Show
+                            when={scalingCurve()}
+                            fallback={
+                                <div class="text-xs text-zinc-500">
+                                    Power curve requires at least 3 picks per
+                                    team.
                                 </div>
-                            );
-                        }}
-                    </Show>
+                            }
+                        >
+                            {(curve) => {
+                                const tempo = () => curve().tempoCallout;
+                                const deltaText = (v: number) =>
+                                    `${formatSignedDelta(v, 1)}%`;
+                                return (
+                                    <>
+                                        <div class="flex items-center justify-between gap-2 text-[11px]">
+                                            <span class="font-medium text-zinc-400">
+                                                Early &rarr; Late
+                                            </span>
+                                            <div class="flex items-center gap-2.5 tabular-nums text-zinc-400">
+                                                <span>
+                                                    E{" "}
+                                                    <span class="text-zinc-200 font-medium">
+                                                        {deltaText(
+                                                            tempo()
+                                                                .earlyDeltaPct,
+                                                        )}
+                                                    </span>
+                                                </span>
+                                                <span>
+                                                    M{" "}
+                                                    <span class="text-zinc-200 font-medium">
+                                                        {deltaText(
+                                                            tempo().midDeltaPct,
+                                                        )}
+                                                    </span>
+                                                </span>
+                                                <span>
+                                                    L{" "}
+                                                    <span class="text-zinc-200 font-medium">
+                                                        {deltaText(
+                                                            tempo()
+                                                                .lateDeltaPct,
+                                                        )}
+                                                    </span>
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div class="h-[68px] w-full min-w-0">
+                                            <ScalingChart
+                                                curve={curve()}
+                                                compact
+                                            />
+                                        </div>
+                                    </>
+                                );
+                            }}
+                        </Show>
+                    </div>
                 </div>
             </Show>
         </section>

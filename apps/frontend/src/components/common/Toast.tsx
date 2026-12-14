@@ -21,32 +21,32 @@ export const Toast: Component<Props> = (props) => {
         <div
             class={`${
                 props.t.visible ? "animate-enter" : "animate-leave"
-            } relative max-w-sm w-full bg-neutral-800 rounded-lg overflow-hidden ring-1 ring-white/20`}
+            } relative max-w-sm w-full bg-[#171A23] rounded-xl overflow-hidden border border-white/[0.11] shadow-2xl`}
         >
-            <div class="p-2">
+            <div class="p-3">
                 <div class="flex items-start">
-                    <div class="shrink-0 pt-[4px]">
-                        <Icon path={props.icon} class="w-6 text-neutral-400" />
+                    <div class="shrink-0 pt-0.5">
+                        <Icon path={props.icon} class="w-5 h-5 text-zinc-400" />
                     </div>
-                    <div class="ml-2 w-0 flex-1 pt-0.5">
-                        <p class="text-xl font-medium text-gray-50 uppercase">
+                    <div class="ml-2.5 w-0 flex-1">
+                        <p class="text-sm font-semibold text-gray-100">
                             {props.title}
                         </p>
-                        <p class="mt-1 text-gray-300 font-body">
+                        <p class="mt-0.5 text-xs text-zinc-300">
                             {props.content}
                         </p>
                         <Show when={props.dismissText && props.okText}>
-                            <div class="mt-1 flex justify-between">
+                            <div class="mt-2 flex justify-between">
                                 <button
                                     type="button"
-                                    class="uppercase text-lg font-medium text-neutral-400 hover:text-neutral-300 transition ease-out duration-150"
+                                    class="text-xs font-medium text-zinc-400 hover:text-zinc-200 transition ease-out duration-150"
                                     onClick={() => toast.dismiss(props.t.id)}
                                 >
                                     {props.dismissText}
                                 </button>
                                 <button
                                     type="button"
-                                    class="uppercase text-lg font-medium hover:text-neutral-300 transition ease-out duration-150"
+                                    class="text-xs font-medium text-blue-400 hover:text-blue-300 transition ease-out duration-150"
                                     onClick={() => {
                                         toast.dismiss(props.t.id);
                                         props.onSubmit?.();

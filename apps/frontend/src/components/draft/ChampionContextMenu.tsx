@@ -10,7 +10,6 @@ import { Team } from "@draftgap/core/src/models/Team";
 import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useUser } from "../../contexts/UserContext";
-import { championName } from "../../utils/i18n";
 import { ContextMenuContent } from "../common/ContextMenu";
 import {
     DropdownMenuGroup,
@@ -24,11 +23,12 @@ type Props = {
     championKey: string;
     role: Role;
     onAnalysis?: () => void;
+    onToggleBreakdown?: () => void;
 };
 
 export function ChampionContextMenuContent(props: Props) {
     const { dataset } = useDataset();
-    const { config, isFavourite, setFavourite } = useUser();
+    const { isFavourite, setFavourite } = useUser();
     const {
         pickChampion,
         addBan,
@@ -60,7 +60,7 @@ export function ChampionContextMenuContent(props: Props) {
         <ContextMenuContent>
             <Show when={champion()}>
                 <DropdownMenuLabel>
-                    {championName(champion()!, config)}
+                    {champion()!.name}
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
@@ -69,28 +69,28 @@ export function ChampionContextMenuContent(props: Props) {
                         onSelect={() => pickFor("ally")}
                     >
                         <DropdownMenuIcon path={userPlus} />
-                        <span>Pick for ally</span>
+                        <span>Pick for Ally</span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={!canPick("opponent") || isPicked()}
                         onSelect={() => pickFor("opponent")}
                     >
                         <DropdownMenuIcon path={userPlus} />
-                        <span>Pick for opponent</span>
+                        <span>Pick for Opponent</span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={!canBan("ally") || isBanned()}
                         onSelect={() => addBan("ally", props.championKey)}
                     >
                         <DropdownMenuIcon path={noSymbol} />
-                        <span>Ban for ally</span>
+                        <span>Ban for Ally</span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={!canBan("opponent") || isBanned()}
                         onSelect={() => addBan("opponent", props.championKey)}
                     >
                         <DropdownMenuIcon path={noSymbol} />
-                        <span>Ban for opponent</span>
+                        <span>Ban for Opponent</span>
                     </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
@@ -109,10 +109,20 @@ export function ChampionContextMenuContent(props: Props) {
                             {favourite() ? "Unfavourite" : "Favourite"}
                         </span>
                     </DropdownMenuItem>
-                    <Show when={props.onAnalysis}>
-                        <DropdownMenuItem onSelect={() => props.onAnalysis!()}>
+                    <Show when={props.onToggleBreakdown || props.onAnalysis}>
+                        <DropdownMenuItem
+                            onSelect={() =>
+                                props.onToggleBreakdown
+                                    ? props.onToggleBreakdown()
+                                    : props.onAnalysis?.()
+                            }
+                        >
                             <DropdownMenuIcon path={presentationChartLine} />
-                            <span>Preview</span>
+                            <span>
+                                {props.onToggleBreakdown
+                                    ? "Toggle Breakdown"
+                                    : "Preview"}
+                            </span>
                         </DropdownMenuItem>
                     </Show>
                 </DropdownMenuGroup>

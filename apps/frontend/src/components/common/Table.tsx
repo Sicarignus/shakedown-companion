@@ -19,7 +19,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
 
     const rowVirtualizer = createVirtualizer<Element, Element>({
         getScrollElement: () => tableEl!,
-        estimateSize: () => 57,
+        estimateSize: () => 52,
         get count() {
             return rows().length;
         },
@@ -41,17 +41,17 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
             ref={tableEl}
             {...props}
             class={cn(
-                "rounded-md overflow-auto max-h-full max-w-full",
+                "rounded-lg border border-white/[0.06] bg-[#101218] overflow-auto max-h-full max-w-full",
                 props.class,
             )}
         >
             <table
-                class="min-w-full text-lg md:text-xl lg:text-2xl"
+                class="min-w-full text-sm tabular-nums"
                 classList={{
-                    "divide-y divide-neutral-700": rows().length > 0,
+                    "divide-y divide-white/[0.06]": rows().length > 0,
                 }}
             >
-                <thead class="bg-neutral-900 sticky top-0 z-1">
+                <thead class="bg-[#101218] border-b border-white/[0.06] sticky top-0 z-1">
                     <For each={props.table.getHeaderGroups()}>
                         {(headerGroup) => (
                             <tr>
@@ -60,7 +60,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                         <th
                                             scope="col"
                                             class={cn(
-                                                "py-3 px-2 text-left font-normal uppercase w-full whitespace-nowrap transition-colors",
+                                                "py-2.5 px-2.5 text-left text-xs font-medium text-zinc-400 w-full whitespace-nowrap transition-colors",
                                                 {
                                                     "pl-4": i() === 0,
                                                     "pr-4":
@@ -68,7 +68,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                                         headerGroup.headers
                                                             .length -
                                                             1,
-                                                    "hover:bg-neutral-800 cursor-default":
+                                                    "hover:bg-[#171A23] hover:text-zinc-200 cursor-default":
                                                         header.column.getCanSort(),
                                                 },
                                                 (
@@ -92,7 +92,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                                         false
                                                     }
                                                 >
-                                                    <span class="text-base mr-">
+                                                    <span class="text-[10px]">
                                                         {
                                                             {
                                                                 asc: " ▲",
@@ -111,7 +111,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                         )}
                     </For>
                 </thead>
-                <tbody class="divide-y divide-neutral-800 bg-primary">
+                <tbody class="divide-y divide-white/[0.06] bg-[#101218]">
                     <Show when={paddingTop() > 0}>
                         <tr>
                             <td style={{ height: `${paddingTop()}px` }} />
@@ -128,9 +128,9 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                     as="tr"
                                     disabled={!props.rowContextMenu}
                                     class={cn(
-                                        "transition duration-200 ease-out group/row",
+                                        "transition-colors duration-150 ease-out group/row",
                                         Boolean(props.onClickRow) &&
-                                            "hover:bg-neutral-800",
+                                            "hover:bg-[#171A23]",
                                         props.rowClassName?.(row),
                                     )}
                                     onClick={(e) => props.onClickRow?.(row, e)}
@@ -145,7 +145,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                         {(cell, i) => (
                                             <td
                                                 class={cn(
-                                                    "whitespace-nowrap py-3 px-2 group/cell transition-colors",
+                                                    "whitespace-nowrap py-2 px-2.5 group/cell transition-colors",
                                                     {
                                                         "pl-4": i() === 0,
                                                         "pr-4":
@@ -153,7 +153,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                                             row.getVisibleCells()
                                                                 .length -
                                                                 1,
-                                                        "hover:bg-neutral-800 cursor-default":
+                                                        "hover:bg-[#1F2430] cursor-default":
                                                             Boolean(
                                                                 (
                                                                     cell.column
@@ -199,7 +199,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                     <Show when={rows().length === 0}>
                         <tr>
                             <td
-                                class="py-6 px-2 text-center uppercase text-lg text-neutral-500"
+                                class="py-8 px-2 text-center text-sm text-zinc-500"
                                 colspan="100%"
                             >
                                 No results
@@ -213,7 +213,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                         .flatMap((g) => g.headers)
                         .some((h) => h.column.columnDef.footer)}
                 >
-                    <tfoot class="bg-neutral-900">
+                    <tfoot class="bg-[#101218] border-t border-white/[0.06]">
                         <For each={props.table.getFooterGroups()}>
                             {(footerGroup) => (
                                 <tr>
@@ -222,7 +222,7 @@ export function Table<T>(props: Props<T> & JSX.HTMLAttributes<HTMLDivElement>) {
                                             <th
                                                 scope="col"
                                                 class={cn(
-                                                    "py-3 px-2 text-left font-normal uppercase w-full",
+                                                    "py-2.5 px-2.5 text-left text-xs font-medium text-zinc-400 w-full",
                                                     {
                                                         "pl-4": i() === 0,
                                                         "pr-4":

@@ -14,10 +14,7 @@ type Props = {
 export const RatingText: Component<Props> = (props) => {
     return (
         <span
-            class={`relative ${getRatingClass(props.rating)}`}
-            style={{
-                "font-variant-numeric": "tabular-nums",
-            }}
+            class={`relative tabular-nums ${getRatingClass(props.rating)}`}
         >
             {formatRating(props.rating)}
             <Show when={props.games !== undefined && props.games < 1000}>

@@ -1,23 +1,28 @@
-import { For, type JSXElement, Show, createMemo } from "solid-js";
+import {
+    For,
+    Show,
+    createEffect,
+    createMemo,
+    createSignal,
+    on,
+    untrack,
+} from "solid-js";
 import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import {
-    LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     type SkillAnomaly,
     analyzeSkillOrder,
-    filterSituationalItems,
     isItemOwned,
-    resolveRoleBuild,
 } from "@draftgap/core/src/builds";
 import type {
     CoreBuildEntry,
-    ItemBuildsDataset,
+    ResolvedRoleBuild,
     SkillMaxOrderEntry,
     StaticAbilityDetail,
     StaticItemMeta,
     StaticSpellData,
 } from "@draftgap/core/src/builds/types";
-import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
+import { Role } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
@@ -26,7 +31,6 @@ import {
     AbilityRichTooltipContent,
     ItemRichTooltipContent,
 } from "../../common/RichGameTooltips";
-import { RoleIcon } from "../../icons/roles/RoleIcon";
 import { RunesAndSummonersSection } from "./RunesAndSummonersSection";
 // eslint-disable-next-line
 tooltip;
@@ -43,20 +47,20 @@ type CoreBuildDisplayBadge = {
 };
 
 const HIGHEST_WR_BADGE_TOOLTIP =
-    "Highest sample-adjusted (Bayesian) winrate among builds with \u2265 1% pickrate or \u2265 300 games (and strictly higher raw WR than the most popular build).";
+    "Highest sample-adjusted (Bayesian) winrate among builds with ≥ 1% pickrate or ≥ 300 games (and strictly higher raw WR than the most popular build).";
 
 const SKILL_CHIP_STYLES: Record<"Q" | "W" | "E" | "R", string> = {
-    Q: "bg-sky-500/15 border-sky-400/50 text-sky-200",
-    W: "bg-emerald-500/15 border-emerald-400/50 text-emerald-200",
-    E: "bg-amber-500/15 border-amber-400/50 text-amber-200",
-    R: "bg-purple-500/20 border-purple-400/55 text-purple-200",
+    Q: "bg-sky-500/15 border-sky-400/45 text-sky-200",
+    W: "bg-emerald-500/15 border-emerald-400/45 text-emerald-200",
+    E: "bg-amber-500/15 border-amber-400/45 text-amber-200",
+    R: "bg-violet-500/20 border-violet-400/55 text-violet-200",
 };
 
 const SKILL_LETTER_TEXT_COLORS: Record<string, string> = {
     Q: "text-sky-300",
     W: "text-emerald-300",
     E: "text-amber-300",
-    R: "text-purple-300",
+    R: "text-violet-300",
 };
 
 const MIN_ALT_SKILL_MAX_PICKRATE = 0.05;
@@ -75,10 +79,14 @@ function formatPct(value: number) {
 }
 
 function getWinrateClass(winrate: number) {
-    if (winrate >= 0.54) return "text-emerald-300";
-    if (winrate >= 0.51) return "text-blue-300";
-    if (winrate < 0.48) return "text-red-300";
-    return "text-neutral-200";
+    if (winrate >= 0.53) return "text-emerald-400";
+    if (winrate >= 0.51) return "text-blue-400";
+    if (winrate < 0.48) return "text-rose-400";
+    return "text-zinc-200";
+}
+
+function formatAnomalyBadgeLabel(rawLabel: string) {
+    return rawLabel.replace(/\bMAX\b/g, "Max");
 }
 
 function groupStarterItemIds(itemIds: readonly string[]) {
@@ -125,30 +133,29 @@ function computeHonestCoreBadges(
         if (idx === 0) {
             if (row0IsBestWr) {
                 return {
-                    text: "POPULAR · BEST WR",
+                    text: "Popular · Best WR",
                     classes:
-                        "bg-emerald-500/15 border-emerald-400/40 text-emerald-300",
+                        "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
                 };
             }
             return {
-                text: "POPULAR",
-                classes: "bg-blue-500/15 border-blue-400/35 text-blue-300",
+                text: "Popular",
+                classes: "bg-blue-500/12 border-blue-500/25 text-blue-300",
             };
         }
 
         if (!row0IsBestWr && idx === bestAltWrIdx) {
             return {
-                text: "HIGHEST WR",
+                text: "Best WR",
                 classes:
-                    "bg-emerald-500/15 border-emerald-400/40 text-emerald-300",
+                    "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
                 tooltip: HIGHEST_WR_BADGE_TOOLTIP,
             };
         }
 
         return {
             text: `#${idx + 1}`,
-            classes:
-                "bg-neutral-800/90 border-white/10 text-neutral-400 tabular-nums",
+            classes: "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
         };
     });
 }
@@ -160,6 +167,7 @@ function BuildItemIcon(props: {
     ddragonVersion: string;
     sizeClass?: string;
     stackCount?: number;
+    isNextTarget?: boolean;
 }) {
     const owned = createMemo(() =>
         props.inventoryIds.length > 0
@@ -175,11 +183,13 @@ function BuildItemIcon(props: {
         <div
             data-tooltip-delay="100"
             class={cn(
-                "relative rounded overflow-hidden bg-neutral-950 border shrink-0 transition",
+                "relative rounded-lg overflow-hidden bg-[#090A0E] border shrink-0 transition",
                 props.sizeClass ?? "w-9 h-9",
                 owned()
-                    ? "border-emerald-400 ring-1 ring-emerald-400/75"
-                    : "border-white/15 hover:border-white/35",
+                    ? "border-emerald-400/70 ring-1 ring-emerald-400/70"
+                    : props.isNextTarget
+                      ? "border-blue-400/60 ring-1 ring-blue-400/60"
+                      : "border-white/[0.11] hover:border-white/30",
             )}
             // @ts-ignore
             use:tooltip={{
@@ -199,10 +209,13 @@ function BuildItemIcon(props: {
                 src={`https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/item/${iconFile()}`}
                 alt={itemName()}
                 loading="lazy"
-                class="w-full h-full object-cover"
+                class={cn(
+                    "w-full h-full object-cover transition-opacity",
+                    owned() && "opacity-65",
+                )}
             />
             <Show when={hasStackBadge()}>
-                <span class="absolute bottom-0 right-0 px-1 py-0 text-[10px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl tabular-nums">
+                <span class="absolute bottom-0 right-0 px-1 py-0 text-[10px] font-bold leading-tight bg-black/85 text-zinc-100 rounded-tl tabular-nums">
                     {props.stackCount}
                 </span>
             </Show>
@@ -222,30 +235,34 @@ function BuildItemIcon(props: {
     );
 }
 
-function resolveAvailableBuildRoles(
-    builds: ItemBuildsDataset["builds"],
-    champId: string,
-) {
-    const champRoles = builds[champId];
-    if (!champRoles) return [] as Role[];
-    return ROLES.filter((r) => Boolean(champRoles[String(r)]));
-}
-
 type Props = {
     mode: "champ_select" | "in_game";
     champId: string;
-    champAlias: string;
-    champName: string;
-    requestedRole: Role | null;
-    onSelectRole: (role: Role) => void;
-    isSelf?: boolean;
+    displayedRole: Role | null;
+    resolvedBuild: ResolvedRoleBuild | null;
+    selectedRunePageIdx: number;
+    onSelectRunePage: (idx: number) => void;
+    selectedSummonerIdx: number;
+    onSelectSummoner: (idx: number) => void;
     inventoryIds?: readonly number[];
-    headerRightSlot?: JSXElement;
-    resetKey?: string;
 };
 
 export function ChampionBuildsView(props: Props) {
     const { dataset, staticGameData, itemBuilds } = useDataset();
+
+    const [runesExpanded, setRunesExpanded] = createSignal(
+        untrack(() => props.mode === "champ_select"),
+    );
+
+    createEffect(
+        on(
+            () => props.mode,
+            (mode) => {
+                setRunesExpanded(mode === "champ_select");
+            },
+            { defer: true },
+        ),
+    );
 
     const ddragonVersion = () =>
         staticGameData()?.ddragonVersion ??
@@ -255,36 +272,12 @@ export function ChampionBuildsView(props: Props) {
 
     const itemMeta = () => staticGameData()?.itemMeta ?? {};
 
-    const resolvedBuild = createMemo(() => {
-        const builds = itemBuilds()?.builds;
-        if (!props.champId || !builds) return null;
-        return resolveRoleBuild(builds, props.champId, props.requestedRole, {
-            use30DayStabilize: true,
-        });
-    });
-
-    const availableRoles = createMemo(() => {
-        const builds = itemBuilds()?.builds;
-        if (!props.champId || !builds) return [] as Role[];
-        return resolveAvailableBuildRoles(builds, props.champId);
-    });
-
-    const displayedRole = createMemo<Role | null>(() => {
-        const res = resolvedBuild();
-        if (res) {
-            const parsed = Number(res.role) as Role;
-            if (ROLES.includes(parsed)) return parsed;
-        }
-        if (props.requestedRole !== null) return props.requestedRole;
-        return availableRoles()[0] ?? null;
-    });
-
     const skillOrder = createMemo(() => {
         const staticData = staticGameData();
         if (!props.champId || !staticData) return undefined;
         const orders = staticData.skillOrders[props.champId];
         if (!orders) return undefined;
-        const r = displayedRole();
+        const r = props.displayedRole;
         if (r !== null && orders[String(r)]) {
             return orders[String(r)];
         }
@@ -319,12 +312,10 @@ export function ChampionBuildsView(props: Props) {
     const effectiveInventoryIds = () =>
         props.mode === "in_game" ? (props.inventoryIds ?? []) : [];
 
-    const resetToken = () =>
-        `${props.resetKey ?? props.champId}:${displayedRole() ?? "none"}`;
-
     const renderSkillPriorityBlock = (
         earlySkillOrder: readonly ("Q" | "W" | "E" | "R")[] | undefined,
         skillMaxOrders: readonly SkillMaxOrderEntry[] | undefined,
+        isFullWidth: boolean,
     ) => {
         const primaryStat = () => skillMaxOrders?.[0];
         const primaryOrder = () =>
@@ -342,7 +333,8 @@ export function ChampionBuildsView(props: Props) {
                 .map((alt) => ({
                     entry: alt,
                     wrGain: alt.winrate - baseWr,
-                    isHigherWr: alt.winrate - baseWr >= SIGNIFICANT_ALT_SKILL_WR_GAIN,
+                    isHigherWr:
+                        alt.winrate - baseWr >= SIGNIFICANT_ALT_SKILL_WR_GAIN,
                 }));
         };
         const skillAnalysis = createMemo(() => analyzeSkillOrder(earlySkillOrder));
@@ -360,7 +352,7 @@ export function ChampionBuildsView(props: Props) {
 
         const progressionLabel = () => {
             const len = earlySkillOrder?.length ?? 0;
-            return len > 0 ? `Lv 1-${len}` : "Lv 1-11";
+            return len > 0 ? `Lv 1–${len}` : "Lv 1–11";
         };
 
         return (
@@ -370,307 +362,382 @@ export function ChampionBuildsView(props: Props) {
                     (earlySkillOrder && earlySkillOrder.length > 0)
                 }
             >
-                <div class="flex flex-col gap-2 rounded-md bg-neutral-900/90 border border-white/10 px-3 py-2 min-w-0">
-                    {/* Row 1: Primary Skill Max Icons + Anomaly Highlights */}
-                    <Show
-                        when={
-                            primaryOrder() ||
-                            skillAnalysis().anomalies.length > 0
-                        }
-                    >
-                        <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                            <Show when={primaryOrder()}>
-                                {(order) => (
-                                    <div class="flex flex-wrap items-center gap-2 min-w-0">
-                                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400 shrink-0">
-                                            Skill Max
-                                        </span>
-                                        <div class="flex items-center gap-1.5">
-                                            <For each={order()}>
-                                                {(slot, idx) => {
-                                                    const spell = () =>
-                                                        selectedChampSpellsBySlot().get(
-                                                            slot,
-                                                        );
-                                                    const ability = () =>
-                                                        selectedChampAbilityMetaBySlot().get(
-                                                            slot,
-                                                        );
-                                                    const typedSlot = () =>
-                                                        (slot === "Q" ||
-                                                        slot === "W" ||
-                                                        slot === "E" ||
-                                                        slot === "R"
-                                                            ? slot
-                                                            : "Q") as
-                                                            | "Q"
-                                                            | "W"
-                                                            | "E"
-                                                            | "R";
-                                                    return (
-                                                        <>
-                                                            <Show when={idx() > 0}>
-                                                                <span class="text-neutral-500 text-xs font-semibold select-none">
-                                                                    &rarr;
-                                                                </span>
-                                                            </Show>
-                                                            <Show
-                                                                when={spell()}
-                                                                fallback={
-                                                                    <span class="w-7 h-7 rounded border border-white/15 bg-neutral-800 flex items-center justify-center text-xs font-bold text-neutral-100">
-                                                                        {slot}
-                                                                    </span>
-                                                                }
-                                                            >
-                                                                {(s) => (
-                                                                    <div
-                                                                        data-tooltip-delay="100"
-                                                                        class="relative w-7 h-7 xl:w-8 xl:h-8 rounded overflow-hidden border border-white/15 bg-neutral-950 shrink-0"
-                                                                        // @ts-ignore
-                                                                        use:tooltip={{
-                                                                            variant:
-                                                                                "rich",
-                                                                            placement:
-                                                                                "top",
-                                                                            content:
-                                                                                () => (
-                                                                                    <AbilityRichTooltipContent
-                                                                                        slot={typedSlot()}
-                                                                                        name={
-                                                                                            ability()
-                                                                                                ?.name ??
-                                                                                            s()
-                                                                                                .name
-                                                                                        }
-                                                                                        icon={
-                                                                                            ability()
-                                                                                                ?.icon ??
-                                                                                            s()
-                                                                                                .icon
-                                                                                        }
-                                                                                        ddragonVersion={ddragonVersion()}
-                                                                                        cooldownBurn={
-                                                                                            ability()
-                                                                                                ?.cooldownBurn
-                                                                                        }
-                                                                                        costBurn={
-                                                                                            ability()
-                                                                                                ?.costBurn
-                                                                                        }
-                                                                                        rangeBurn={
-                                                                                            ability()
-                                                                                                ?.rangeBurn
-                                                                                        }
-                                                                                        description={
-                                                                                            ability()
-                                                                                                ?.description
-                                                                                        }
-                                                                                    />
-                                                                                ),
-                                                                        }}
+                <div
+                    class={cn(
+                        "rounded-xl bg-[#101218] border border-white/[0.06] p-4 flex flex-col justify-between min-w-0",
+                        isFullWidth && "h-full",
+                    )}
+                >
+                    <div class="flex flex-col gap-3 min-w-0">
+                        {/* Row 1: Primary Skill Max Icons + Prominent Split-Max Anomaly Callouts */}
+                        <Show
+                            when={
+                                primaryOrder() ||
+                                skillAnalysis().anomalies.length > 0
+                            }
+                        >
+                            <div class="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+                                <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+                                    <Show when={primaryOrder()}>
+                                        {(order) => (
+                                            <div class="flex flex-wrap items-center gap-2 min-w-0">
+                                                <span class="text-xs font-medium text-zinc-400 shrink-0">
+                                                    Skill Max
+                                                </span>
+                                                <div class="flex items-center gap-1.5">
+                                                    <For each={order()}>
+                                                        {(slot, idx) => {
+                                                            const spell = () =>
+                                                                selectedChampSpellsBySlot().get(
+                                                                    slot,
+                                                                );
+                                                            const ability = () =>
+                                                                selectedChampAbilityMetaBySlot().get(
+                                                                    slot,
+                                                                );
+                                                            const typedSlot =
+                                                                () =>
+                                                                    (slot ===
+                                                                        "Q" ||
+                                                                    slot ===
+                                                                        "W" ||
+                                                                    slot ===
+                                                                        "E" ||
+                                                                    slot === "R"
+                                                                        ? slot
+                                                                        : "Q") as
+                                                                        | "Q"
+                                                                        | "W"
+                                                                        | "E"
+                                                                        | "R";
+                                                            return (
+                                                                <>
+                                                                    <Show
+                                                                        when={
+                                                                            idx() >
+                                                                            0
+                                                                        }
                                                                     >
-                                                                        <img
-                                                                            src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
-                                                                            alt={
-                                                                                s()
-                                                                                    .name
-                                                                            }
-                                                                            loading="lazy"
-                                                                            class="w-full h-full object-cover"
-                                                                        />
-                                                                        <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-neutral-100 rounded-tl">
-                                                                            {
-                                                                                slot
-                                                                            }
+                                                                        <span class="text-zinc-500 text-xs select-none">
+                                                                            &rarr;
                                                                         </span>
-                                                                    </div>
+                                                                    </Show>
+                                                                    <Show
+                                                                        when={spell()}
+                                                                        fallback={
+                                                                            <span class="w-7 h-7 rounded-md border border-white/[0.11] bg-[#171A23] flex items-center justify-center text-xs font-semibold text-zinc-100">
+                                                                                {
+                                                                                    slot
+                                                                                }
+                                                                            </span>
+                                                                        }
+                                                                    >
+                                                                        {(s) => (
+                                                                            <div
+                                                                                data-tooltip-delay="100"
+                                                                                class="relative w-7 h-7 rounded-md overflow-hidden border border-white/[0.11] bg-[#090A0E] shrink-0"
+                                                                                // @ts-ignore
+                                                                                use:tooltip={{
+                                                                                    variant:
+                                                                                        "rich",
+                                                                                    placement:
+                                                                                        "top",
+                                                                                    content:
+                                                                                        () => (
+                                                                                            <AbilityRichTooltipContent
+                                                                                                slot={typedSlot()}
+                                                                                                name={
+                                                                                                    ability()
+                                                                                                        ?.name ??
+                                                                                                    s()
+                                                                                                        .name
+                                                                                                }
+                                                                                                icon={
+                                                                                                    ability()
+                                                                                                        ?.icon ??
+                                                                                                    s()
+                                                                                                        .icon
+                                                                                                }
+                                                                                                ddragonVersion={ddragonVersion()}
+                                                                                                cooldownBurn={
+                                                                                                    ability()
+                                                                                                        ?.cooldownBurn
+                                                                                                }
+                                                                                                costBurn={
+                                                                                                    ability()
+                                                                                                        ?.costBurn
+                                                                                                }
+                                                                                                rangeBurn={
+                                                                                                    ability()
+                                                                                                        ?.rangeBurn
+                                                                                                }
+                                                                                                description={
+                                                                                                    ability()
+                                                                                                        ?.description
+                                                                                                }
+                                                                                            />
+                                                                                        ),
+                                                                                }}
+                                                                            >
+                                                                                <img
+                                                                                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
+                                                                                    alt={
+                                                                                        s()
+                                                                                            .name
+                                                                                    }
+                                                                                    loading="lazy"
+                                                                                    class="w-full h-full object-cover"
+                                                                                />
+                                                                                <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-zinc-100 rounded-tl">
+                                                                                    {
+                                                                                        slot
+                                                                                    }
+                                                                                </span>
+                                                                            </div>
+                                                                        )}
+                                                                    </Show>
+                                                                </>
+                                                            );
+                                                        }}
+                                                    </For>
+                                                </div>
+                                                <Show when={primaryStat()}>
+                                                    {(stat) => (
+                                                        <span
+                                                            data-tooltip-delay="100"
+                                                            class="text-xs tabular-nums text-zinc-400 whitespace-nowrap cursor-default"
+                                                            // @ts-ignore
+                                                            use:tooltip={{
+                                                                placement:
+                                                                    "top",
+                                                                content: () => (
+                                                                    <span class="text-xs text-zinc-100">
+                                                                        Primary
+                                                                        Skill Max (
+                                                                        {stat().order.join(
+                                                                            " > ",
+                                                                        )}
+                                                                        ):{" "}
+                                                                        {formatPct(
+                                                                            stat()
+                                                                                .winrate,
+                                                                        )}{" "}
+                                                                        WR ·{" "}
+                                                                        {formatPct(
+                                                                            stat()
+                                                                                .pickrate,
+                                                                        )}{" "}
+                                                                        PR (
+                                                                        {stat().games.toLocaleString()}{" "}
+                                                                        games)
+                                                                    </span>
+                                                                ),
+                                                            }}
+                                                        >
+                                                            <span
+                                                                class={cn(
+                                                                    "font-semibold",
+                                                                    getWinrateClass(
+                                                                        stat()
+                                                                            .winrate,
+                                                                    ),
                                                                 )}
-                                                            </Show>
-                                                        </>
-                                                    );
-                                                }}
-                                            </For>
-                                        </div>
-                                        <Show when={primaryStat()}>
-                                            {(stat) => (
+                                                            >
+                                                                {formatPct(
+                                                                    stat()
+                                                                        .winrate,
+                                                                )}
+                                                            </span>{" "}
+                                                            ({formatPct(
+                                                                stat().pickrate,
+                                                            )}
+                                                            )
+                                                        </span>
+                                                    )}
+                                                </Show>
+                                            </div>
+                                        )}
+                                    </Show>
+                                </div>
+
+                                <Show when={skillAnalysis().anomalies.length > 0}>
+                                    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                                        <For each={skillAnalysis().anomalies}>
+                                            {(anomaly) => (
                                                 <span
                                                     data-tooltip-delay="100"
-                                                    class="text-[11px] font-body tabular-nums text-neutral-400 whitespace-nowrap cursor-default"
+                                                    class={cn(
+                                                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-semibold leading-tight cursor-help",
+                                                        anomaly.kind ===
+                                                            "early_split"
+                                                            ? "bg-amber-400/15 text-amber-200 border-amber-400/35"
+                                                            : "bg-sky-400/15 text-sky-200 border-sky-400/35",
+                                                    )}
                                                     // @ts-ignore
                                                     use:tooltip={{
                                                         placement: "top",
                                                         content: () => (
-                                                            <span class="text-xs font-body text-neutral-100">
-                                                                Primary Skill Max ({stat().order.join(" > ")}):{" "}
-                                                                {formatPct(stat().winrate)} WR &middot;{" "}
-                                                                {formatPct(stat().pickrate)} PR (
-                                                                {stat().games.toLocaleString()} games)
+                                                            <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
+                                                                {
+                                                                    anomaly.description
+                                                                }
                                                             </span>
                                                         ),
                                                     }}
                                                 >
-                                                    <span
-                                                        class={cn(
-                                                            "font-bold",
-                                                            getWinrateClass(
-                                                                stat().winrate,
-                                                            ),
-                                                        )}
-                                                    >
-                                                        {formatPct(
-                                                            stat().winrate,
-                                                        )}
-                                                    </span>{" "}
-                                                    ({formatPct(stat().pickrate)})
+                                                    {formatAnomalyBadgeLabel(
+                                                        anomaly.badgeLabel,
+                                                    )}
                                                 </span>
                                             )}
-                                        </Show>
+                                        </For>
                                     </div>
-                                )}
-                            </Show>
+                                </Show>
+                            </div>
+                        </Show>
 
-                            <Show when={skillAnalysis().anomalies.length > 0}>
-                                <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                                    <For each={skillAnalysis().anomalies}>
-                                        {(anomaly) => (
-                                            <span
-                                                data-tooltip-delay="100"
-                                                class={cn(
-                                                    "inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide leading-none cursor-help",
-                                                    anomaly.kind === "early_split"
-                                                        ? "bg-amber-500/20 border-amber-400/65 text-amber-200 shadow-xs"
-                                                        : "bg-sky-500/15 border-sky-400/45 text-sky-200",
-                                                )}
-                                                // @ts-ignore
-                                                use:tooltip={{
-                                                    placement: "top",
-                                                    content: () => (
-                                                        <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
-                                                            {anomaly.description}
+                        {/* Row 2: Scannable 28x28 Lv 1-11 Strip with Switch-Level Marker */}
+                        <Show
+                            when={earlySkillOrder && earlySkillOrder.length > 0}
+                        >
+                            <div class="flex flex-wrap items-center gap-2 min-w-0 pt-1">
+                                <span class="text-xs font-medium text-zinc-400 shrink-0">
+                                    {progressionLabel()}
+                                </span>
+                                <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    <For each={earlySkillOrder}>
+                                        {(slot, idx) => {
+                                            const level = () => idx() + 1;
+                                            const spell = () =>
+                                                selectedChampSpellsBySlot().get(
+                                                    slot,
+                                                );
+                                            const ability = () =>
+                                                selectedChampAbilityMetaBySlot().get(
+                                                    slot,
+                                                );
+                                            const pivotAnomaly = () =>
+                                                pivotInfoByLevel().get(level());
+                                            const isSplitPivot = () =>
+                                                pivotAnomaly()?.kind ===
+                                                "early_split";
+                                            const isDoublePivot = () =>
+                                                pivotAnomaly()?.kind ===
+                                                "early_double";
+                                            const isUltLevel = () =>
+                                                slot === "R" ||
+                                                level() === 6 ||
+                                                level() === 11;
+                                            const tooltipSubtitle = () => {
+                                                const anomaly = pivotAnomaly();
+                                                return anomaly
+                                                    ? `Learned at Lv ${level()} · Pivot (${formatAnomalyBadgeLabel(anomaly.badgeLabel)})`
+                                                    : `Learned at Lv ${level()}`;
+                                            };
+                                            return (
+                                                <div class="flex items-center gap-1.5">
+                                                    <Show when={pivotAnomaly()}>
+                                                        <div
+                                                            class={cn(
+                                                                "w-px h-7 shrink-0",
+                                                                isSplitPivot()
+                                                                    ? "bg-amber-400/60"
+                                                                    : "bg-sky-400/50",
+                                                            )}
+                                                            aria-hidden="true"
+                                                        />
+                                                    </Show>
+                                                    <div
+                                                        data-tooltip-delay="100"
+                                                        class={cn(
+                                                            "relative w-7 h-7 rounded-md border flex flex-col items-center justify-center leading-none shrink-0 tabular-nums transition",
+                                                            SKILL_CHIP_STYLES[
+                                                                slot
+                                                            ],
+                                                            isUltLevel() &&
+                                                                "border-violet-400/75 bg-violet-500/25",
+                                                            isSplitPivot() &&
+                                                                "ring-2 ring-amber-400/80 border-amber-300",
+                                                            isDoublePivot() &&
+                                                                "ring-2 ring-sky-400/80 border-sky-300",
+                                                        )}
+                                                        // @ts-ignore
+                                                        use:tooltip={{
+                                                            variant: "rich",
+                                                            placement: "top",
+                                                            content: () => (
+                                                                <AbilityRichTooltipContent
+                                                                    slot={slot}
+                                                                    name={
+                                                                        ability()
+                                                                            ?.name ??
+                                                                        spell()
+                                                                            ?.name ??
+                                                                        slot
+                                                                    }
+                                                                    icon={
+                                                                        ability()
+                                                                            ?.icon ??
+                                                                        spell()
+                                                                            ?.icon ??
+                                                                        ""
+                                                                    }
+                                                                    ddragonVersion={ddragonVersion()}
+                                                                    subtitle={tooltipSubtitle()}
+                                                                    cooldownBurn={
+                                                                        ability()
+                                                                            ?.cooldownBurn
+                                                                    }
+                                                                    costBurn={
+                                                                        ability()
+                                                                            ?.costBurn
+                                                                    }
+                                                                    rangeBurn={
+                                                                        ability()
+                                                                            ?.rangeBurn
+                                                                    }
+                                                                    description={
+                                                                        ability()
+                                                                            ?.description
+                                                                    }
+                                                                />
+                                                            ),
+                                                        }}
+                                                    >
+                                                        <Show
+                                                            when={pivotAnomaly()}
+                                                        >
+                                                            <span
+                                                                class={cn(
+                                                                    "absolute -top-1.5 left-1/2 -translate-x-1/2 text-[8px] font-bold leading-none select-none",
+                                                                    isSplitPivot()
+                                                                        ? "text-amber-300"
+                                                                        : "text-sky-300",
+                                                                )}
+                                                            >
+                                                                ▼
+                                                            </span>
+                                                        </Show>
+                                                        <span class="text-[8px] text-zinc-400 leading-none">
+                                                            {level()}
                                                         </span>
-                                                    ),
-                                                }}
-                                            >
-                                                {anomaly.badgeLabel}
-                                            </span>
-                                        )}
+                                                        <span class="text-[11px] font-bold leading-tight">
+                                                            {slot}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        }}
                                     </For>
                                 </div>
-                            </Show>
-                        </div>
-                    </Show>
-
-                    {/* Row 2: Scannable Lv 1-11 Leveling Strip (or Lv 1-6 fallback) */}
-                    <Show
-                        when={earlySkillOrder && earlySkillOrder.length > 0}
-                    >
-                        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400 mr-0.5 shrink-0">
-                                {progressionLabel()}
-                            </span>
-                            <div class="flex flex-wrap items-center gap-1 min-w-0">
-                                <For each={earlySkillOrder}>
-                                    {(slot, idx) => {
-                                        const level = () => idx() + 1;
-                                        const spell = () =>
-                                            selectedChampSpellsBySlot().get(
-                                                slot,
-                                            );
-                                        const ability = () =>
-                                            selectedChampAbilityMetaBySlot().get(
-                                                slot,
-                                            );
-                                        const pivotAnomaly = () =>
-                                            pivotInfoByLevel().get(level());
-                                        const isSplitPivot = () =>
-                                            pivotAnomaly()?.kind ===
-                                            "early_split";
-                                        const isDoublePivot = () =>
-                                            pivotAnomaly()?.kind ===
-                                            "early_double";
-                                        const tooltipSubtitle = () => {
-                                            const anomaly = pivotAnomaly();
-                                            return anomaly
-                                                ? `Learned at Lv ${level()} \u00B7 Pivot (${anomaly.badgeLabel})`
-                                                : `Learned at Lv ${level()}`;
-                                        };
-                                        return (
-                                            <div
-                                                data-tooltip-delay="100"
-                                                class={cn(
-                                                    "relative w-[22px] sm:w-6 h-7 rounded border flex flex-col items-center justify-center leading-none shrink-0 tabular-nums transition",
-                                                    SKILL_CHIP_STYLES[slot],
-                                                    isSplitPivot() &&
-                                                        "ring-1 ring-amber-400/95 border-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.28)]",
-                                                    isDoublePivot() &&
-                                                        "ring-1 ring-sky-400/85 border-sky-300 shadow-[0_0_6px_rgba(56,189,248,0.24)]",
-                                                )}
-                                                // @ts-ignore
-                                                use:tooltip={{
-                                                    variant: "rich",
-                                                    placement: "top",
-                                                    content: () => (
-                                                        <AbilityRichTooltipContent
-                                                            slot={slot}
-                                                            name={
-                                                                ability()?.name ??
-                                                                spell()?.name ??
-                                                                slot
-                                                            }
-                                                            icon={
-                                                                ability()?.icon ??
-                                                                spell()?.icon ??
-                                                                ""
-                                                            }
-                                                            ddragonVersion={ddragonVersion()}
-                                                            subtitle={tooltipSubtitle()}
-                                                            cooldownBurn={
-                                                                ability()
-                                                                    ?.cooldownBurn
-                                                            }
-                                                            costBurn={
-                                                                ability()?.costBurn
-                                                            }
-                                                            rangeBurn={
-                                                                ability()
-                                                                    ?.rangeBurn
-                                                            }
-                                                            description={
-                                                                ability()
-                                                                    ?.description
-                                                            }
-                                                        />
-                                                    ),
-                                                }}
-                                            >
-                                                <Show when={pivotAnomaly()}>
-                                                    <span
-                                                        class={cn(
-                                                            "absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full shadow",
-                                                            isSplitPivot()
-                                                                ? "bg-amber-300"
-                                                                : "bg-sky-300",
-                                                        )}
-                                                    />
-                                                </Show>
-                                                <span class="text-[8px] font-body text-neutral-400 leading-none">
-                                                    {level()}
-                                                </span>
-                                                <span class="text-[11px] font-bold leading-tight">
-                                                    {slot}
-                                                </span>
-                                            </div>
-                                        );
-                                    }}
-                                </For>
                             </div>
-                        </div>
-                    </Show>
+                        </Show>
+                    </div>
 
-                    {/* Row 3: Qualified Alternative Skill-Max Orders (>= 5% PR & >= 100 games) */}
+                    {/* Row 3: Qualified Alternative Skill-Max Orders */}
                     <Show when={qualifiedAlternatives().length > 0}>
-                        <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10 min-w-0">
-                            <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-400 mr-0.5 shrink-0">
+                        <div class="mt-3.5 pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2 min-w-0">
+                            <span class="text-xs font-medium text-zinc-400 mr-0.5 shrink-0">
                                 Alt Max
                             </span>
                             <For each={qualifiedAlternatives()}>
@@ -678,24 +745,27 @@ export function ChampionBuildsView(props: Props) {
                                     <div
                                         data-tooltip-delay="100"
                                         class={cn(
-                                            "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-body tabular-nums leading-tight cursor-help transition",
+                                            "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs tabular-nums leading-tight cursor-help transition",
                                             alt.isHigherWr
-                                                ? "bg-emerald-500/12 border-emerald-400/50"
-                                                : "bg-neutral-950/75 border-white/10",
+                                                ? "bg-emerald-500/10 border-emerald-500/25"
+                                                : "bg-[#171A23] border-white/[0.08]",
                                         )}
                                         // @ts-ignore
                                         use:tooltip={{
                                             placement: "top",
                                             content: () => (
-                                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
+                                                <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
                                                     Alternative skill max{" "}
                                                     <strong>
                                                         {alt.entry.order.join(
                                                             " > ",
                                                         )}
                                                     </strong>
-                                                    : {formatPct(alt.entry.winrate)}{" "}
-                                                    WR &middot;{" "}
+                                                    :{" "}
+                                                    {formatPct(
+                                                        alt.entry.winrate,
+                                                    )}{" "}
+                                                    WR ·{" "}
                                                     {formatPct(
                                                         alt.entry.pickrate,
                                                     )}{" "}
@@ -709,12 +779,12 @@ export function ChampionBuildsView(props: Props) {
                                             ),
                                         }}
                                     >
-                                        <span class="font-bold tracking-tight">
+                                        <span class="font-semibold tracking-tight">
                                             <For each={alt.entry.order}>
                                                 {(slot, idx) => (
                                                     <>
                                                         <Show when={idx() > 0}>
-                                                            <span class="text-neutral-500 mx-0.5 font-normal">
+                                                            <span class="text-zinc-500 mx-0.5 font-normal">
                                                                 &gt;
                                                             </span>
                                                         </Show>
@@ -723,7 +793,7 @@ export function ChampionBuildsView(props: Props) {
                                                                 SKILL_LETTER_TEXT_COLORS[
                                                                     slot
                                                                 ] ??
-                                                                "text-neutral-200"
+                                                                "text-zinc-200"
                                                             }
                                                         >
                                                             {slot}
@@ -734,7 +804,7 @@ export function ChampionBuildsView(props: Props) {
                                         </span>
                                         <span
                                             class={cn(
-                                                "font-bold",
+                                                "font-semibold",
                                                 getWinrateClass(
                                                     alt.entry.winrate,
                                                 ),
@@ -742,11 +812,11 @@ export function ChampionBuildsView(props: Props) {
                                         >
                                             {formatPct(alt.entry.winrate)}
                                         </span>
-                                        <span class="text-neutral-400">
+                                        <span class="text-zinc-400">
                                             {formatPct(alt.entry.pickrate)}
                                         </span>
                                         <Show when={alt.isHigherWr}>
-                                            <span class="px-1 py-0 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold leading-tight">
+                                            <span class="px-1 py-0 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold leading-tight">
                                                 +{(alt.wrGain * 100).toFixed(1)}%
                                             </span>
                                         </Show>
@@ -760,311 +830,378 @@ export function ChampionBuildsView(props: Props) {
         );
     };
 
-    const renderItemBuildSections = (res: NonNullable<ReturnType<typeof resolvedBuild>>) => {
+    const renderStarterCard = (res: ResolvedRoleBuild) => {
         const snap = () => res.snapshot;
-        const badges = createMemo(() => computeHonestCoreBadges(snap().coreBuilds));
-        const displayedSituational = createMemo(() =>
-            props.mode === "in_game"
-                ? filterSituationalItems(
-                      snap().situational,
-                      effectiveInventoryIds(),
-                      itemMeta(),
-                      6,
-                  )
-                : snap().situational.slice(0, 6),
-        );
-
         return (
-            <div class="@container flex flex-col gap-2.5 min-w-0">
-                <div class="grid grid-cols-1 @[520px]:grid-cols-2 gap-2.5">
-                    <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
-                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                            Starter Items
-                        </span>
-                        <Show
-                            when={snap().starters.length > 0}
-                            fallback={
-                                <span class="text-xs text-neutral-500">—</span>
-                            }
-                        >
-                            <div class="flex flex-col gap-1.5">
-                                <For each={snap().starters.slice(0, 3)}>
-                                    {(starter) => {
-                                        const grouped = () =>
-                                            groupStarterItemIds(starter.itemIds);
-                                        return (
-                                            <div class="flex items-center justify-between gap-2 min-w-0">
-                                                <div class="flex items-center gap-1 flex-wrap min-w-0">
-                                                    <For each={grouped()}>
-                                                        {(item) => (
-                                                            <BuildItemIcon
-                                                                itemId={
-                                                                    item.itemId
-                                                                }
-                                                                stackCount={
-                                                                    item.count
-                                                                }
-                                                                inventoryIds={effectiveInventoryIds()}
-                                                                itemMeta={itemMeta()}
-                                                                ddragonVersion={ddragonVersion()}
-                                                                sizeClass="w-8 h-8 xl:w-9 xl:h-9"
-                                                            />
-                                                        )}
-                                                    </For>
-                                                </div>
-                                                <div class="text-right tabular-nums leading-tight shrink-0">
-                                                    <div
-                                                        class={cn(
-                                                            "text-xs font-bold",
-                                                            getWinrateClass(
-                                                                starter.winrate,
-                                                            ),
-                                                        )}
-                                                    >
-                                                        {formatPct(
-                                                            starter.winrate,
-                                                        )}
-                                                    </div>
-                                                    <div class="text-[11px] font-body text-neutral-400">
-                                                        {formatPct(
-                                                            starter.pickrate,
-                                                        )}{" "}
-                                                        (
-                                                        {formatCompactGames(
-                                                            starter.games,
-                                                        )}
-                                                        )
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    }}
-                                </For>
-                            </div>
-                        </Show>
-                    </div>
-
-                    <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
-                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                            Boots
-                        </span>
-                        <Show
-                            when={snap().boots.length > 0}
-                            fallback={
-                                <span class="text-xs text-neutral-500">—</span>
-                            }
-                        >
-                            <div class="flex flex-col gap-1.5">
-                                <For each={snap().boots.slice(0, 3)}>
-                                    {(boot) => (
-                                        <div class="flex items-center justify-between gap-1.5 min-w-0">
-                                            <div class="flex items-center gap-2 min-w-0">
-                                                <BuildItemIcon
-                                                    itemId={boot.itemId}
-                                                    inventoryIds={effectiveInventoryIds()}
-                                                    itemMeta={itemMeta()}
-                                                    ddragonVersion={ddragonVersion()}
-                                                    sizeClass="w-8 h-8 @[620px]:w-9 @[620px]:h-9"
-                                                />
-                                                <span class="text-xs font-body text-neutral-200 truncate">
-                                                    {itemMeta()[boot.itemId]
-                                                        ?.name ??
-                                                        `Boots ${boot.itemId}`}
-                                                </span>
-                                            </div>
-                                            <div class="text-right tabular-nums leading-tight shrink-0">
-                                                <div
-                                                    class={cn(
-                                                        "text-xs font-bold",
-                                                        getWinrateClass(
-                                                            boot.winrate,
-                                                        ),
-                                                    )}
-                                                >
-                                                    {formatPct(boot.winrate)}
-                                                </div>
-                                                <div class="text-[11px] font-body text-neutral-400 whitespace-nowrap">
-                                                    {formatPct(boot.pickrate)} (
-                                                    {formatCompactGames(
-                                                        boot.games,
-                                                    )}
-                                                    )
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-                                </For>
-                            </div>
-                        </Show>
-                    </div>
-                </div>
-
-                <Show when={(snap().supportUpgrades?.length ?? 0) > 0}>
-                    <div class="rounded-md bg-neutral-900/90 border border-white/10 px-2.5 py-2 flex flex-col gap-1.5 min-w-0">
-                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                            Support Upgrade
-                        </span>
-                        <div class="grid grid-cols-1 @[520px]:grid-cols-3 gap-2">
-                            <For each={(snap().supportUpgrades ?? []).slice(0, 3)}>
-                                {(upgrade) => (
-                                    <div class="flex items-center justify-between gap-2 rounded bg-neutral-950/75 border border-white/10 px-2 py-1.5 min-w-0">
-                                        <div class="flex items-center gap-2 min-w-0">
-                                            <BuildItemIcon
-                                                itemId={upgrade.itemId}
-                                                inventoryIds={effectiveInventoryIds()}
-                                                itemMeta={itemMeta()}
-                                                ddragonVersion={ddragonVersion()}
-                                                sizeClass="w-8 h-8"
-                                            />
-                                            <span class="text-xs font-body text-neutral-200 truncate">
-                                                {itemMeta()[upgrade.itemId]
-                                                    ?.name ??
-                                                    `Upgrade ${upgrade.itemId}`}
-                                            </span>
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
+                <span class="text-xs font-semibold text-zinc-300">
+                    Starter Items
+                </span>
+                <Show
+                    when={snap().starters.length > 0}
+                    fallback={<span class="text-xs text-zinc-500">—</span>}
+                >
+                    <div class="flex flex-col gap-2">
+                        <For each={snap().starters.slice(0, 3)}>
+                            {(starter) => {
+                                const grouped = () =>
+                                    groupStarterItemIds(starter.itemIds);
+                                return (
+                                    <div class="flex items-center justify-between gap-2 min-w-0">
+                                        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                                            <For each={grouped()}>
+                                                {(item) => (
+                                                    <BuildItemIcon
+                                                        itemId={item.itemId}
+                                                        stackCount={item.count}
+                                                        inventoryIds={effectiveInventoryIds()}
+                                                        itemMeta={itemMeta()}
+                                                        ddragonVersion={ddragonVersion()}
+                                                        sizeClass="w-8 h-8"
+                                                    />
+                                                )}
+                                            </For>
                                         </div>
                                         <div class="text-right tabular-nums leading-tight shrink-0">
                                             <div
                                                 class={cn(
-                                                    "text-xs font-bold",
+                                                    "text-xs font-semibold",
                                                     getWinrateClass(
-                                                        upgrade.winrate,
+                                                        starter.winrate,
                                                     ),
                                                 )}
                                             >
-                                                {formatPct(upgrade.winrate)}
+                                                {formatPct(starter.winrate)}
                                             </div>
-                                            <div class="text-[11px] font-body text-neutral-400">
-                                                {formatPct(upgrade.pickrate)} (
+                                            <div class="text-[11px] text-zinc-400">
+                                                {formatPct(starter.pickrate)} (
                                                 {formatCompactGames(
-                                                    upgrade.games,
+                                                    starter.games,
                                                 )}
                                                 )
                                             </div>
                                         </div>
                                     </div>
-                                )}
-                            </For>
-                        </div>
+                                );
+                            }}
+                        </For>
                     </div>
                 </Show>
+            </div>
+        );
+    };
 
-                <div class="flex flex-col gap-1.5 min-w-0">
-                    <div class="flex items-center gap-1.5">
-                        <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                            Core Builds
-                        </span>
+    const renderBootsCard = (res: ResolvedRoleBuild) => {
+        const snap = () => res.snapshot;
+        return (
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
+                <span class="text-xs font-semibold text-zinc-300">Boots</span>
+                <Show
+                    when={snap().boots.length > 0}
+                    fallback={<span class="text-xs text-zinc-500">—</span>}
+                >
+                    <div class="flex flex-col gap-2">
+                        <For each={snap().boots.slice(0, 3)}>
+                            {(boot) => (
+                                <div class="flex items-center justify-between gap-2 min-w-0">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <BuildItemIcon
+                                            itemId={boot.itemId}
+                                            inventoryIds={effectiveInventoryIds()}
+                                            itemMeta={itemMeta()}
+                                            ddragonVersion={ddragonVersion()}
+                                            sizeClass="w-8 h-8"
+                                        />
+                                        <span class="text-xs text-zinc-200 leading-snug">
+                                            {itemMeta()[boot.itemId]?.name ??
+                                                `Boots ${boot.itemId}`}
+                                        </span>
+                                    </div>
+                                    <div class="text-right tabular-nums leading-tight shrink-0">
+                                        <div
+                                            class={cn(
+                                                "text-xs font-semibold",
+                                                getWinrateClass(boot.winrate),
+                                            )}
+                                        >
+                                            {formatPct(boot.winrate)}
+                                        </div>
+                                        <div class="text-[11px] text-zinc-400 whitespace-nowrap">
+                                            {formatPct(boot.pickrate)} (
+                                            {formatCompactGames(boot.games)})
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </For>
+                    </div>
+                </Show>
+            </div>
+        );
+    };
+
+    const renderSupportUpgradeCard = (res: ResolvedRoleBuild) => {
+        const snap = () => res.snapshot;
+        return (
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
+                <span class="text-xs font-semibold text-zinc-300">
+                    Support Upgrade
+                </span>
+                <div class="flex flex-col gap-2">
+                    <For each={(snap().supportUpgrades ?? []).slice(0, 3)}>
+                        {(upgrade) => (
+                            <div class="flex items-center justify-between gap-2 min-w-0">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <BuildItemIcon
+                                        itemId={upgrade.itemId}
+                                        inventoryIds={effectiveInventoryIds()}
+                                        itemMeta={itemMeta()}
+                                        ddragonVersion={ddragonVersion()}
+                                        sizeClass="w-8 h-8"
+                                    />
+                                    <span class="text-xs text-zinc-200 leading-snug">
+                                        {itemMeta()[upgrade.itemId]?.name ??
+                                            `Upgrade ${upgrade.itemId}`}
+                                    </span>
+                                </div>
+                                <div class="text-right tabular-nums leading-tight shrink-0">
+                                    <div
+                                        class={cn(
+                                            "text-xs font-semibold",
+                                            getWinrateClass(upgrade.winrate),
+                                        )}
+                                    >
+                                        {formatPct(upgrade.winrate)}
+                                    </div>
+                                    <div class="text-[11px] text-zinc-400 whitespace-nowrap">
+                                        {formatPct(upgrade.pickrate)} (
+                                        {formatCompactGames(upgrade.games)})
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </For>
+                </div>
+            </div>
+        );
+    };
+
+    const renderCoreBuildsSection = (
+        res: ResolvedRoleBuild,
+        isFullWidth: boolean,
+    ) => {
+        const snap = () => res.snapshot;
+        const badges = createMemo(() => computeHonestCoreBadges(snap().coreBuilds));
+
+        return (
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-4 flex flex-col gap-2.5 min-w-0">
+                <div class="flex items-center gap-1.5">
+                    <h3 class="text-xs font-semibold text-zinc-300">
+                        Core Build Paths
+                    </h3>
+                    <InfoTooltip
+                        placement="right"
+                        content={
+                            <div class="max-w-xs text-xs text-zinc-200 leading-snug">
+                                Empirical 3-Legendary purchase paths (Mejai&apos;s
+                                excluded). Popular is #1 pickrate; Best WR uses a
+                                Bayesian score (&ge;1% pickrate or &ge;300 games,
+                                strictly higher raw WR).
+                            </div>
+                        }
+                    />
+                </div>
+                <div class="flex flex-col divide-y divide-white/[0.05]">
+                    <For each={snap().coreBuilds.slice(0, 5)}>
+                        {(core, idx) => {
+                            const badge = () =>
+                                badges()[idx()] ?? {
+                                    text: `#${idx() + 1}`,
+                                    classes:
+                                        "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
+                                };
+                            const inv = effectiveInventoryIds();
+                            const firstUnboughtIdx = () =>
+                                inv.length > 0
+                                    ? core.itemIds.findIndex(
+                                          (id) =>
+                                              !isItemOwned(id, inv, itemMeta()),
+                                      )
+                                    : -1;
+
+                            return (
+                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2 py-2.5 first:pt-1 last:pb-0 min-w-0">
+                                    <div class="flex items-center gap-3 min-w-0">
+                                        <Show
+                                            when={badge().tooltip}
+                                            fallback={
+                                                <span
+                                                    class={cn(
+                                                        "w-28 text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap",
+                                                        badge().classes,
+                                                    )}
+                                                >
+                                                    {badge().text}
+                                                </span>
+                                            }
+                                        >
+                                            {(tip) => (
+                                                <span
+                                                    data-tooltip-delay="100"
+                                                    class={cn(
+                                                        "w-28 text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap cursor-help",
+                                                        badge().classes,
+                                                    )}
+                                                    // @ts-ignore
+                                                    use:tooltip={{
+                                                        placement: "top",
+                                                        content: () => (
+                                                            <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
+                                                                {tip()}
+                                                            </span>
+                                                        ),
+                                                    }}
+                                                >
+                                                    {badge().text}
+                                                </span>
+                                            )}
+                                        </Show>
+
+                                        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                            <For each={core.itemIds}>
+                                                {(itemId, itemIdx) => (
+                                                    <>
+                                                        <Show
+                                                            when={itemIdx() > 0}
+                                                        >
+                                                            <span class="text-zinc-500 text-xs select-none">
+                                                                &rarr;
+                                                            </span>
+                                                        </Show>
+                                                        <BuildItemIcon
+                                                            itemId={itemId}
+                                                            inventoryIds={inv}
+                                                            itemMeta={itemMeta()}
+                                                            ddragonVersion={ddragonVersion()}
+                                                            sizeClass={
+                                                                isFullWidth
+                                                                    ? "w-10 h-10"
+                                                                    : "w-9 h-9"
+                                                            }
+                                                            isNextTarget={
+                                                                itemIdx() ===
+                                                                firstUnboughtIdx()
+                                                            }
+                                                        />
+                                                    </>
+                                                )}
+                                            </For>
+                                        </div>
+                                    </div>
+
+                                    <div class="flex items-center gap-4 shrink-0 ml-auto tabular-nums">
+                                        <div class="text-right leading-tight">
+                                            <div class="text-xs text-zinc-300 whitespace-nowrap">
+                                                {formatPct(core.pickrate)} PR
+                                            </div>
+                                            <div class="text-[11px] text-zinc-500 whitespace-nowrap">
+                                                {formatCompactGames(core.games)}{" "}
+                                                games
+                                            </div>
+                                        </div>
+                                        <div
+                                            class={cn(
+                                                "text-sm font-semibold min-w-[50px] text-right whitespace-nowrap",
+                                                getWinrateClass(core.winrate),
+                                            )}
+                                        >
+                                            {formatPct(core.winrate)}
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        }}
+                    </For>
+                </div>
+            </div>
+        );
+    };
+
+    const renderSituationalSection = (
+        res: ResolvedRoleBuild,
+        isFullWidth: boolean,
+    ) => {
+        const snap = () => res.snapshot;
+        // Keep bought situational items visible so live inventory badges check them off cleanly.
+        const displayedSituational = createMemo(() =>
+            snap().situational.slice(0, 6),
+        );
+
+        return (
+            <Show when={displayedSituational().length > 0}>
+                <div class="flex flex-col gap-2 min-w-0">
+                    <div class="flex items-center gap-1.5 px-0.5">
+                        <h3 class="text-xs font-semibold text-zinc-300">
+                            Situational (4th / 5th)
+                        </h3>
                         <InfoTooltip
                             placement="right"
                             content={
-                                <div class="max-w-xs text-xs font-body text-neutral-200 leading-snug">
-                                    Empirical 3-Legendary purchase paths from
-                                    Lolalytics (Mejai&apos;s excluded).{" "}
-                                    <strong>POPULAR</strong> is #1 pickrate;{" "}
-                                    <strong>HIGHEST WR</strong> uses a Bayesian
-                                    score (&ge;1% pickrate or &ge;300 games,
-                                    strictly higher raw WR); #3&ndash;#5 sort by
-                                    games descending.
+                                <div class="max-w-xs text-xs text-zinc-200 leading-snug">
+                                    Flexible 4th/5th Legendary options. Owned
+                                    items stay visible with an emerald checkmark
+                                    badge in live games.
                                 </div>
                             }
                         />
                     </div>
-                    <div class="flex flex-col gap-1.5">
-                        <For each={snap().coreBuilds.slice(0, 5)}>
-                            {(core, idx) => {
-                                const badge = () =>
-                                    badges()[idx()] ?? {
-                                        text: `#${idx() + 1}`,
-                                        classes:
-                                            "bg-neutral-800/90 border-white/10 text-neutral-400 tabular-nums",
-                                    };
 
+                    <div
+                        class={cn(
+                            "grid gap-2",
+                            isFullWidth
+                                ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
+                                : "grid-cols-2 lg:grid-cols-3",
+                        )}
+                    >
+                        <For each={displayedSituational()}>
+                            {(item) => {
+                                const name = () =>
+                                    itemMeta()[item.itemId]?.name ??
+                                    `Item ${item.itemId}`;
                                 return (
-                                    <div class="flex flex-wrap @[430px]:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 px-2.5 py-1.5 rounded-md bg-neutral-900/90 border border-white/10 min-w-0">
-                                        <div class="flex items-center gap-2 min-w-0 shrink-0">
-                                            <Show
-                                                when={badge().tooltip}
-                                                fallback={
-                                                    <span
-                                                        class={cn(
-                                                            "w-[110px] @[480px]:w-[118px] text-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-normal border shrink-0 whitespace-nowrap",
-                                                            badge().classes,
-                                                        )}
-                                                    >
-                                                        {badge().text}
-                                                    </span>
-                                                }
-                                            >
-                                                {(tip) => (
-                                                    <span
-                                                        data-tooltip-delay="100"
-                                                        class={cn(
-                                                            "w-[110px] @[480px]:w-[118px] text-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-normal border shrink-0 whitespace-nowrap cursor-help",
-                                                            badge().classes,
-                                                        )}
-                                                        // @ts-ignore
-                                                        use:tooltip={{
-                                                            placement: "top",
-                                                            content: () => (
-                                                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
-                                                                    {tip()}
-                                                                </span>
-                                                            ),
-                                                        }}
-                                                    >
-                                                        {badge().text}
-                                                    </span>
-                                                )}
-                                            </Show>
-
-                                            <div class="flex items-center gap-1 @[480px]:gap-1.5 shrink-0">
-                                                <For each={core.itemIds}>
-                                                    {(itemId, itemIdx) => (
-                                                        <>
-                                                            <Show
-                                                                when={
-                                                                    itemIdx() >
-                                                                    0
-                                                                }
-                                                            >
-                                                                <span class="text-neutral-500 text-xs font-semibold select-none">
-                                                                    &rarr;
-                                                                </span>
-                                                            </Show>
-                                                            <BuildItemIcon
-                                                                itemId={itemId}
-                                                                inventoryIds={effectiveInventoryIds()}
-                                                                itemMeta={itemMeta()}
-                                                                ddragonVersion={ddragonVersion()}
-                                                                sizeClass="w-7 h-7 @[480px]:w-8 @[480px]:h-8 @[620px]:w-9 @[620px]:h-9"
-                                                            />
-                                                        </>
+                                    <div
+                                        title={name()}
+                                        class="bg-[#101218] border border-white/[0.06] rounded-lg px-2.5 py-2 flex items-center gap-2.5 min-w-0"
+                                    >
+                                        <BuildItemIcon
+                                            itemId={item.itemId}
+                                            inventoryIds={effectiveInventoryIds()}
+                                            itemMeta={itemMeta()}
+                                            ddragonVersion={ddragonVersion()}
+                                            sizeClass="w-8 h-8 rounded-md"
+                                        />
+                                        <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+                                            <span class="text-[12.5px] font-medium text-zinc-100 leading-tight truncate">
+                                                {name()}
+                                            </span>
+                                            <div class="text-[11.5px] leading-tight tabular-nums flex items-center gap-1 whitespace-nowrap">
+                                                <span
+                                                    class={cn(
+                                                        "font-medium",
+                                                        getWinrateClass(
+                                                            item.winrate,
+                                                        ),
                                                     )}
-                                                </For>
-                                            </div>
-                                        </div>
-
-                                        <div class="flex items-center gap-2.5 shrink-0 ml-auto tabular-nums">
-                                            <div class="text-right leading-tight">
-                                                <div class="text-xs font-body text-neutral-300 whitespace-nowrap">
-                                                    {formatPct(core.pickrate)}
-                                                </div>
-                                                <div class="text-[11px] font-body text-neutral-500 whitespace-nowrap">
-                                                    (
-                                                    {formatCompactGames(
-                                                        core.games,
-                                                    )}
-                                                    )
-                                                </div>
-                                            </div>
-                                            <div
-                                                class={cn(
-                                                    "text-sm font-bold min-w-[46px] text-right whitespace-nowrap",
-                                                    getWinrateClass(
-                                                        core.winrate,
-                                                    ),
-                                                )}
-                                            >
-                                                {formatPct(core.winrate)}
+                                                >
+                                                    {formatPct(item.winrate)}
+                                                </span>
+                                                <span class="text-zinc-500">
+                                                    ·
+                                                </span>
+                                                <span class="text-zinc-400">
+                                                    {formatPct(item.pickrate)}
+                                                </span>
                                             </div>
                                         </div>
                                     </div>
@@ -1073,222 +1210,163 @@ export function ChampionBuildsView(props: Props) {
                         </For>
                     </div>
                 </div>
-
-                <Show when={displayedSituational().length > 0}>
-                    <div class="flex flex-col gap-1.5 min-w-0">
-                        <div class="flex items-center gap-1.5">
-                            <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                                Situational (4th / 5th)
-                            </span>
-                            <InfoTooltip
-                                placement="right"
-                                content={
-                                    <div class="max-w-xs text-xs font-body text-neutral-200 leading-snug">
-                                        Flexible 4th/5th Legendary options.
-                                        In-game automatically hides owned
-                                        items and Riot shop mutually exclusive
-                                        items.
-                                    </div>
-                                }
-                            />
-                        </div>
-                        <div class="grid grid-cols-3 @[480px]:grid-cols-6 gap-2">
-                            <For each={displayedSituational()}>
-                                {(item) => (
-                                    <div class="flex flex-col items-center p-1.5 rounded-md bg-neutral-900/80 border border-white/10 min-w-0">
-                                        <BuildItemIcon
-                                            itemId={item.itemId}
-                                            inventoryIds={effectiveInventoryIds()}
-                                            itemMeta={itemMeta()}
-                                            ddragonVersion={ddragonVersion()}
-                                            sizeClass="w-[clamp(32px,2.6vw,38px)] h-[clamp(32px,2.6vw,38px)]"
-                                        />
-                                        <div class="text-[11px] leading-tight text-center tabular-nums mt-1 w-full truncate">
-                                            <div
-                                                class={cn(
-                                                    "font-bold",
-                                                    getWinrateClass(
-                                                        item.winrate,
-                                                    ),
-                                                )}
-                                            >
-                                                {formatPct(item.winrate)}
-                                            </div>
-                                            <div class="text-neutral-400 truncate">
-                                                {formatPct(item.pickrate)} (
-                                                {formatCompactGames(item.games)}
-                                                )
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </For>
-                        </div>
-                    </div>
-                </Show>
-            </div>
+            </Show>
         );
     };
 
     return (
-        <section class="@container flex flex-col min-w-0 min-h-0 bg-[#131418] border border-white/10 rounded-lg p-3 sm:p-3.5">
-            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/10 shrink-0 min-w-0">
-                <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                    <span class="w-1 h-5 rounded-full bg-blue-400/85 shrink-0" />
-                    <Show when={props.champAlias && ddragonVersion()}>
-                        <div class="w-8 h-8 rounded overflow-hidden border border-blue-400/40 bg-neutral-950 shrink-0">
-                            <img
-                                src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${props.champAlias}.png`}
-                                alt={props.champName}
-                                loading="lazy"
-                                class="w-full h-full object-cover scale-[1.11]"
-                            />
-                        </div>
-                    </Show>
-                    <h2 class="text-base sm:text-lg font-semibold uppercase tracking-wide text-neutral-100 truncate">
-                        {props.champName}
-                    </h2>
-
-                    <Show
-                        when={availableRoles().length > 1}
-                        fallback={
-                            <Show when={displayedRole() !== null}>
-                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-neutral-800 border border-white/10 text-[11px] font-semibold uppercase text-blue-300 shrink-0">
-                                    <RoleIcon
-                                        role={displayedRole()!}
-                                        class="w-3.5 h-3.5"
-                                    />
-                                    {SHORT_ROLE_LABELS[displayedRole()!]}
-                                </span>
-                            </Show>
-                        }
-                    >
-                        <select
-                            aria-label="Select build role"
-                            value={
-                                displayedRole() !== null
-                                    ? String(displayedRole())
-                                    : ""
-                            }
-                            onChange={(e) => {
-                                const val = Number(
-                                    e.currentTarget.value,
-                                ) as Role;
-                                if (ROLES.includes(val)) {
-                                    props.onSelectRole(val);
-                                }
-                            }}
-                            class="rounded bg-neutral-800 hover:bg-neutral-700 border border-white/15 px-2 py-0.5 text-[11px] font-semibold uppercase text-blue-300 focus:outline-none cursor-pointer shrink-0"
-                        >
-                            <For each={availableRoles()}>
-                                {(r) => (
-                                    <option
-                                        value={String(r)}
-                                        selected={displayedRole() === r}
-                                    >
-                                        {SHORT_ROLE_LABELS[r]}
-                                    </option>
-                                )}
-                            </For>
-                        </select>
-                    </Show>
-
-                    <Show when={props.isSelf}>
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-blue-500/15 border border-blue-400/35 text-blue-300 shrink-0">
-                            YOU
-                        </span>
-                    </Show>
-
-                    <Show when={resolvedBuild()}>
-                        {(res) => (
-                            <div class="flex items-center gap-1.5 shrink-0">
-                                <Show
-                                    when={res().used30DayData}
-                                    fallback={
-                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-neutral-800 border border-white/15 text-neutral-300 leading-none">
-                                            PATCH
-                                        </span>
-                                    }
-                                >
-                                    <span
-                                        data-tooltip-delay="100"
-                                        class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-amber-500/20 border border-amber-400/55 text-amber-200 leading-none cursor-default"
-                                        // @ts-ignore
-                                        use:tooltip={{
-                                            placement: "top",
-                                            content: () => (
-                                                <span class="block max-w-xs text-xs font-body text-neutral-100 leading-snug">
-                                                    Fallback to 30-day build
-                                                    data (current patch &lt;{" "}
-                                                    {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}{" "}
-                                                    games or missing build data)
-                                                </span>
-                                            ),
-                                        }}
-                                    >
-                                        30D DATA
-                                    </span>
-                                </Show>
-                                <span class="text-xs font-body text-neutral-400 tabular-nums">
-                                    {formatCompactGames(res().snapshot.games)}{" "}
-                                    games
-                                </span>
-                            </div>
-                        )}
-                    </Show>
-                </div>
-
-                <Show when={props.headerRightSlot}>{props.headerRightSlot}</Show>
-            </div>
-
+        <section class="flex flex-col gap-4 min-w-0">
             <Show
                 when={itemBuilds()}
                 fallback={
-                    <div class="flex-1 flex items-center justify-center p-4">
-                        <div class="max-w-sm text-center rounded-md bg-[#16171b] border border-white/10 p-4">
-                            <p class="text-sm font-semibold uppercase text-neutral-200">
-                                Item Builds Unavailable
-                            </p>
-                            <p class="mt-1 text-xs font-body text-neutral-400">
-                                Could not load item build statistics right now.
-                            </p>
-                        </div>
+                    <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center">
+                        <p class="text-sm font-semibold text-zinc-200">
+                            Item Builds Unavailable
+                        </p>
+                        <p class="mt-1 text-xs text-zinc-400">
+                            Could not load item build statistics right now.
+                        </p>
                     </div>
                 }
             >
                 <Show
-                    when={resolvedBuild()}
+                    when={props.resolvedBuild}
                     fallback={
-                        <div class="flex-1 flex items-center justify-center p-6">
-                            <div class="max-w-md text-center rounded-md bg-[#16171b] border border-white/10 px-4 py-4">
-                                <p class="text-xs font-body text-neutral-400">
-                                    No build statistics available for this
-                                    champion.
-                                </p>
-                            </div>
+                        <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center">
+                            <p class="text-xs text-zinc-400">
+                                No build statistics available for this
+                                champion.
+                            </p>
                         </div>
                     }
                 >
                     {(res) => (
-                        <div class="grid grid-cols-1 @[920px]:grid-cols-[44fr_56fr] gap-3 min-w-0">
-                            <div class="flex flex-col gap-2.5 min-w-0">
-                                <RunesAndSummonersSection
-                                    mode={props.mode}
-                                    runePages={res().snapshot.runePages}
-                                    summoners={res().snapshot.summoners}
-                                    staticGameData={staticGameData()}
-                                    resetKey={resetToken()}
-                                    used30DayData={res().used30DayData}
-                                />
-                                {renderSkillPriorityBlock(
-                                    res().snapshot.earlySkillOrder,
-                                    res().snapshot.skillMaxOrders,
-                                )}
+                        <Show
+                            when={runesExpanded()}
+                            fallback={
+                                /* Zustand B: Full-Width Reflow (Runes collapsed / Live In-Game) */
+                                <div class="flex flex-col gap-4 min-w-0">
+                                    {/* Top Row: Collapsed Runes & Spells Chip (4 cols) + Skill Order (8 cols) */}
+                                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-w-0">
+                                        <div class="lg:col-span-4 min-w-0">
+                                            <RunesAndSummonersSection
+                                                expanded={false}
+                                                onExpandedChange={
+                                                    setRunesExpanded
+                                                }
+                                                runePages={
+                                                    res().snapshot.runePages
+                                                }
+                                                summoners={
+                                                    res().snapshot.summoners
+                                                }
+                                                selectedPageIdx={
+                                                    props.selectedRunePageIdx
+                                                }
+                                                onSelectPage={
+                                                    props.onSelectRunePage
+                                                }
+                                                selectedSummonerIdx={
+                                                    props.selectedSummonerIdx
+                                                }
+                                                onSelectSummoner={
+                                                    props.onSelectSummoner
+                                                }
+                                                staticGameData={staticGameData()}
+                                                used30DayData={
+                                                    res().used30DayData
+                                                }
+                                                isInGame={
+                                                    props.mode === "in_game"
+                                                }
+                                            />
+                                        </div>
+                                        <div class="lg:col-span-8 min-w-0">
+                                            {renderSkillPriorityBlock(
+                                                res().snapshot.earlySkillOrder,
+                                                res().snapshot.skillMaxOrders,
+                                                true,
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Shop Row 1: Starter Items | Boots | Support Upgrade */}
+                                    <div
+                                        class={cn(
+                                            "grid gap-4 min-w-0",
+                                            (res().snapshot.supportUpgrades
+                                                ?.length ?? 0) > 0
+                                                ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+                                                : "grid-cols-1 md:grid-cols-2",
+                                        )}
+                                    >
+                                        {renderStarterCard(res())}
+                                        {renderBootsCard(res())}
+                                        <Show
+                                            when={
+                                                (res().snapshot.supportUpgrades
+                                                    ?.length ?? 0) > 0
+                                            }
+                                        >
+                                            {renderSupportUpgradeCard(res())}
+                                        </Show>
+                                    </div>
+
+                                    {/* Shop Row 2: Core Build Paths */}
+                                    {renderCoreBuildsSection(res(), true)}
+
+                                    {/* Shop Row 3: Situational (4th / 5th) Slim Tiles */}
+                                    {renderSituationalSection(res(), true)}
+                                </div>
+                            }
+                        >
+                            {/* Zustand A: Pre-Game / Champ Select (Runes expanded -> 2-column grid) */}
+                            <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 min-w-0">
+                                <div class="xl:col-span-5 flex flex-col gap-4 min-w-0">
+                                    <RunesAndSummonersSection
+                                        expanded={true}
+                                        onExpandedChange={setRunesExpanded}
+                                        runePages={res().snapshot.runePages}
+                                        summoners={res().snapshot.summoners}
+                                        selectedPageIdx={
+                                            props.selectedRunePageIdx
+                                        }
+                                        onSelectPage={props.onSelectRunePage}
+                                        selectedSummonerIdx={
+                                            props.selectedSummonerIdx
+                                        }
+                                        onSelectSummoner={
+                                            props.onSelectSummoner
+                                        }
+                                        staticGameData={staticGameData()}
+                                        used30DayData={res().used30DayData}
+                                        isInGame={props.mode === "in_game"}
+                                    />
+                                    {renderSkillPriorityBlock(
+                                        res().snapshot.earlySkillOrder,
+                                        res().snapshot.skillMaxOrders,
+                                        false,
+                                    )}
+                                </div>
+
+                                <div class="xl:col-span-7 flex flex-col gap-4 min-w-0">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
+                                        {renderStarterCard(res())}
+                                        {renderBootsCard(res())}
+                                    </div>
+                                    <Show
+                                        when={
+                                            (res().snapshot.supportUpgrades
+                                                ?.length ?? 0) > 0
+                                        }
+                                    >
+                                        {renderSupportUpgradeCard(res())}
+                                    </Show>
+                                    {renderCoreBuildsSection(res(), false)}
+                                    {renderSituationalSection(res(), false)}
+                                </div>
                             </div>
-                            <div class="flex flex-col gap-2.5 min-w-0">
-                                {renderItemBuildSections(res())}
-                            </div>
-                        </div>
+                        </Show>
                     )}
                 </Show>
             </Show>

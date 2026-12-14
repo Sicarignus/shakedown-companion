@@ -8,8 +8,7 @@ import { DuoResultTable } from "../views/analysis/DuoResultTable";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { DialogContent, DialogTitle } from "../common/Dialog";
-import { useUser } from "../../contexts/UserContext";
-import { championName } from "../../utils/i18n";
+import { capitalize } from "../../utils/strings";
 // eslint-disable-next-line
 tooltip;
 
@@ -28,7 +27,6 @@ export function ChampionDraftAnalysisDialog(props: Props) {
         allyTeamComp,
         opponentTeamComp,
     } = useDraftAnalysis();
-    const { config } = useUser();
 
     const draftResult = () =>
         props.team === "ally" ? allyDraftResult() : opponentDraftResult();
@@ -36,7 +34,7 @@ export function ChampionDraftAnalysisDialog(props: Props) {
         props.team === "ally" ? allyTeamComp() : opponentTeamComp();
 
     const champion = () => dataset()!.championData[props.championKey];
-    const name = () => championName(champion(), config);
+    const name = () => champion().name;
     const role = () =>
         [...teamComp()].find(
             ([, championKey]) => championKey === props.championKey,
@@ -44,9 +42,9 @@ export function ChampionDraftAnalysisDialog(props: Props) {
 
     return (
         <DialogContent class="max-w-3xl">
-            <div class="h-24 bg-[#101010] -m-6 mb-0" />
+            <div class="h-24 bg-[#101218] border-b border-white/[0.06] -m-6 mb-0" />
             <div class="flex gap-4 -mt-[78px] items-center">
-                <div class="rounded-full border-primary border-8">
+                <div class="rounded-full border-[#171A23] border-8">
                     <ChampionIcon
                         championKey={props.championKey}
                         size={120 / 1.1}
@@ -54,9 +52,10 @@ export function ChampionDraftAnalysisDialog(props: Props) {
                     />
                 </div>
                 <div class="flex flex-col justify-center">
-                    <DialogTitle>{name()}</DialogTitle>
-                    <span class="text-xl text-neutral-300 uppercase mb-[16px]">
-                        {props.team} {displayNameByRole[role()!]}
+                    <DialogTitle class="text-2xl">{name()}</DialogTitle>
+                    <span class="text-sm font-medium text-zinc-400 mb-[16px]">
+                        {capitalize(props.team)}{" "}
+                        {role() !== undefined ? displayNameByRole[role()!] : ""}
                     </span>
                 </div>
             </div>
@@ -70,7 +69,7 @@ export function ChampionDraftAnalysisDialog(props: Props) {
                 class="overflow-x-hidden -m-1 p-1"
             >
                 <h3
-                    class="text-3xl uppercase ml-4"
+                    class="text-base font-semibold text-gray-100 ml-2"
                     // @ts-ignore
                     use:tooltip={{
                         content: (
@@ -81,7 +80,7 @@ export function ChampionDraftAnalysisDialog(props: Props) {
                     Matchups
                 </h3>
                 <p
-                    class="text-neutral-500 uppercase mb-1 ml-4"
+                    class="text-xs text-zinc-400 mb-2 ml-2"
                     // @ts-ignore
                     use:tooltip={{
                         content: (
@@ -128,7 +127,7 @@ export function ChampionDraftAnalysisDialog(props: Props) {
 
             <div id="duo-champion-result" class="overflow-x-hidden -m-1 p-1">
                 <h3
-                    class="text-3xl uppercase mb-1 ml-4"
+                    class="text-base font-semibold text-gray-100 mb-2 ml-2"
                     // @ts-ignore
                     use:tooltip={{
                         content: (

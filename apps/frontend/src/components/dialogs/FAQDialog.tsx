@@ -1,7 +1,8 @@
-import { For, type JSXElement } from "solid-js";
+import { For, type JSXElement, Show, createSignal } from "solid-js";
 import { useMedia } from "../../hooks/useMedia";
 import { openExternalUrl } from "../../utils/sites";
 import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "../../utils/stabilize";
+import { cn } from "../../utils/style";
 import { DialogContent, DialogHeader, DialogTitle } from "../common/Dialog";
 
 type FaqItem = {
@@ -17,7 +18,7 @@ function ExternalLink(props: {
     return (
         <a
             href={props.href}
-            class="underline text-blue-300 hover:text-blue-200 transition-colors"
+            class="underline text-blue-400 hover:text-blue-300 transition-colors"
             onClick={(e) => {
                 e.preventDefault();
                 openExternalUrl(props.href, props.isDesktop);
@@ -31,6 +32,7 @@ function ExternalLink(props: {
 export function FAQDialog() {
     const { isDesktop } = useMedia();
     const thresholdLabel = LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString();
+    const [openIndex, setOpenIndex] = createSignal<number | null>(0);
 
     const faqItems: FaqItem[] = [
         {
@@ -38,15 +40,13 @@ export function FAQDialog() {
             answer: () => (
                 <p>
                     Draft Score estimates each team&apos;s calibrated win
-                    probability around a <strong>50.0%</strong> zero-sum
-                    baseline using a single out-of-sample model validated on
-                    51,000+ ranked Emerald+ matches. It combines Empirical-Bayes
-                    stabilized champion strength (with gentle outlier protection
-                    below 0.25% pickrate so viable off-meta picks stay ranked
-                    honestly), zero-sum calibrated 5v5 matchups &amp; duo
-                    synergies, blind-pick CVaR safety while lane opponents remain
-                    unknown, and a bucket-calibrated early/mid/late Game-Length
-                    scaling curve.
+                    probability around a <strong class="text-zinc-100">50.0%</strong>{" "}
+                    zero-sum baseline using a single out-of-sample model
+                    validated on 51,000+ ranked Emerald+ matches. It combines
+                    Empirical-Bayes stabilized champion strength, zero-sum
+                    calibrated 5v5 matchups &amp; duo synergies, blind-pick CVaR
+                    safety while lane opponents remain unknown, and an
+                    early/mid/late game-length scaling curve.
                 </p>
             ),
         },
@@ -54,42 +54,41 @@ export function FAQDialog() {
             question: `How does automatic 30D Stabilization (< ${thresholdLabel} games) work?`,
             answer: () => (
                 <p>
-                    Right after a League patch, low-pick champions or flex roles
-                    often lack enough current-patch games. Automatic{" "}
-                    <strong>30D Stabilization</strong> is always active: draft
-                    winrates smoothly blend in 30-day data by sample size, and
-                    champion builds/runes fall back to 30-day snapshots
-                    whenever current-patch sample size is{" "}
-                    <strong>&lt; {thresholdLabel} games</strong> (marked clearly
-                    with passive <strong>30D</strong>, <strong>30D DATA</strong>
-                    , and <strong>30D BLEND</strong> badges).
+                    Right after a patch, low-pick champions or flex roles often
+                    lack enough current-patch games. Automatic{" "}
+                    <strong class="text-zinc-100">30D Stabilization</strong>{" "}
+                    blends 30-day baseline stability into draft winrates by
+                    sample size, and switches champion builds and runes to
+                    30-day snapshots whenever current-patch sample size is{" "}
+                    <strong class="text-zinc-100">
+                        &lt; {thresholdLabel} games
+                    </strong>{" "}
+                    (marked with subtle <strong class="text-zinc-100">30D</strong>,{" "}
+                    <strong class="text-zinc-100">30D Data</strong>, and{" "}
+                    <strong class="text-zinc-100">30D Blend</strong> badges).
                 </p>
             ),
         },
         {
-            question: "How are Builds, Runes, Lv 1–11 Skills & Anomalies selected?",
+            question:
+                "How are Builds, Runes, Lv 1–11 Skills & Anomalies selected?",
             answer: () => (
                 <p>
-                    All build paths come empirically from Lolalytics{" "}
-                    <code>build-itemset</code> ranked Emerald+ matches
-                    (preserving exact purchase order, excluding Mejai&apos;s and
-                    mutual shop conflicts): <strong>POPULAR</strong> is #1
-                    pickrate, <strong>HIGHEST WR</strong> uses a Bayesian-weighted
-                    score (requires &ge;1% pickrate or &ge;300 games, with
-                    strictly higher raw WR than Popular), and rows{" "}
-                    <strong>#3&ndash;#5</strong> sort by games descending. You
-                    also get interactive rune pages, summoner pairs, starter
-                    sets, boots, Support Quest upgrades, a{" "}
-                    <strong>Lv 1&ndash;11</strong> skill progression strip
-                    with automatic <strong>Skill Anomaly</strong> highlights
-                    (such as <code>3&times; Q &rarr; W MAX</code> split pauses
-                    and <code>2&times; @ LV3</code> spikes with marked pivot
-                    levels), qualified{" "}
-                    <strong>Alternative Skill-Max Orders</strong> (&ge;5%
-                    pickrate and &ge;100 games, highlighting &ge;+1.0% WR
-                    options), and up to 12 situational 4th/5th items. In-game
-                    Situational slots automatically hide items you already own
-                    or cannot co-purchase.
+                    Build paths come empirically from ranked Emerald+ matches
+                    (preserving exact purchase order and excluding Mejai&apos;s):{" "}
+                    <strong class="text-zinc-100">Popular</strong> is #1
+                    pickrate, <strong class="text-zinc-100">Best WR</strong> uses
+                    a Bayesian-weighted score (&ge; 1% pickrate or &ge; 300
+                    games, strictly higher raw WR than Popular), and rows #3–#5
+                    sort by games descending. Skill strips track{" "}
+                    <strong class="text-zinc-100">Lv 1–11</strong> with
+                    automatic split-max callouts (such as{" "}
+                    <code class="text-amber-300">3× Q → W Max</code>) and exact
+                    pivot level markers, alongside qualified{" "}
+                    <strong class="text-zinc-100">Alt Max</strong> alternatives.
+                    During live games, owned Core, Boot, Starter, Support, and
+                    Situational items remain visible and receive an emerald
+                    checkmark badge.
                 </p>
             ),
         },
@@ -98,33 +97,38 @@ export function FAQDialog() {
             answer: () => (
                 <>
                     <p>
-                        Shakedown streamlines live play into{" "}
-                        <strong>Draft</strong>, <strong>Draft Analysis</strong>,{" "}
-                        <strong>Builds</strong>, and{" "}
-                        <strong>Draft History</strong> (with no external OP.GG
-                        links or Riot API key needed):
+                        Shakedown streamlines live play across{" "}
+                        <strong class="text-zinc-100">Draft</strong>,{" "}
+                        <strong class="text-zinc-100">Analysis</strong>,{" "}
+                        <strong class="text-zinc-100">Builds</strong>, and{" "}
+                        <strong class="text-zinc-100">History</strong> without
+                        requiring any Riot API key:
                     </p>
-                    <ul class="list-disc pl-5 mt-1.5 space-y-1 text-neutral-300">
+                    <ul class="list-disc pl-5 mt-2 space-y-1 text-zinc-300">
                         <li>
-                            <strong>Champ Select:</strong> Automatically switches
-                            to <strong>Builds</strong> once when your champion
-                            locks in (and again once all allies lock), defaulting
-                            to your champion while preserving manual teammate or
-                            lookup selections.
+                            <strong class="text-zinc-100">Champ Select:</strong>{" "}
+                            Hovered ally picks are included automatically, and
+                            the app switches to{" "}
+                            <strong class="text-zinc-100">Builds</strong> once
+                            your champion locks in (and again once all allies
+                            lock).
                         </li>
                         <li>
-                            <strong>Loading Screen:</strong> Opens{" "}
-                            <strong>Draft Analysis</strong> and syncs official
-                            Riot lane assignments for flex picks automatically.
+                            <strong class="text-zinc-100">
+                                Loading Screen:
+                            </strong>{" "}
+                            Opens{" "}
+                            <strong class="text-zinc-100">Analysis</strong> and
+                            syncs official Riot lane assignments for flex picks.
                         </li>
                         <li>
-                            <strong>Live Game (Late-Join Ready):</strong>{" "}
-                            Transitions directly to <strong>Builds</strong> with
-                            the collapsible <strong>Match Brief</strong>{" "}
-                            (tactical comp callouts, enemy damage split &amp;
-                            Power Curve) and live inventory item/recipe tracking
-                            via the local Riot Live Client Data API (even if
-                            opened mid-game).
+                            <strong class="text-zinc-100">Live Game:</strong>{" "}
+                            Transitions directly to{" "}
+                            <strong class="text-zinc-100">Builds</strong> with
+                            collapsed Runes &amp; Spells for full-width shop
+                            scanning, live inventory tracking, and an optional{" "}
+                            <strong class="text-zinc-100">Show Teams</strong>{" "}
+                            toggle.
                         </li>
                     </ul>
                 </>
@@ -142,9 +146,8 @@ export function FAQDialog() {
                         isDesktop={isDesktop}
                     />{" "}
                     (Ranked Emerald+), enriched with Riot Data Dragon &amp;
-                    CommunityDragon spell/charge/item metadata, and updated every 6
-                    hours via automated GitHub Actions. Shakedown builds on the
-                    open-source{" "}
+                    CommunityDragon metadata, and updated every 6 hours via
+                    automated workflows. Shakedown builds on the open-source{" "}
                     <ExternalLink
                         href="https://github.com/vigovlugt/draftgap"
                         label="DraftGap"
@@ -157,23 +160,54 @@ export function FAQDialog() {
     ];
 
     return (
-        <DialogContent class="max-w-3xl">
+        <DialogContent class="max-w-[580px]">
             <DialogHeader>
                 <DialogTitle>FAQ &amp; Methodology</DialogTitle>
             </DialogHeader>
 
-            <div class="flex flex-col gap-3 max-h-[70vh] overflow-y-auto pr-1">
+            <div class="flex flex-col divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-[#101218] max-h-[68vh] overflow-y-auto">
                 <For each={faqItems}>
-                    {(item) => (
-                        <section class="rounded-lg border border-white/10 bg-neutral-900/75 p-3.5">
-                            <h3 class="text-lg uppercase tracking-wide text-neutral-100 leading-snug">
-                                {item.question}
-                            </h3>
-                            <div class="mt-1.5 text-sm font-body text-neutral-300 leading-relaxed space-y-1.5">
-                                {item.answer()}
+                    {(item, idx) => {
+                        const isOpen = () => openIndex() === idx();
+                        return (
+                            <div>
+                                <button
+                                    type="button"
+                                    aria-expanded={isOpen()}
+                                    onClick={() =>
+                                        setOpenIndex((curr) =>
+                                            curr === idx() ? null : idx(),
+                                        )
+                                    }
+                                    class="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors"
+                                >
+                                    <span class="text-[14px] font-medium text-zinc-100 leading-snug">
+                                        {item.question}
+                                    </span>
+                                    <svg
+                                        viewBox="0 0 20 20"
+                                        fill="currentColor"
+                                        class={cn(
+                                            "w-4 h-4 text-zinc-400 shrink-0 transition-transform duration-150",
+                                            isOpen() && "rotate-90 text-zinc-200",
+                                        )}
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            fill-rule="evenodd"
+                                            d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                                            clip-rule="evenodd"
+                                        />
+                                    </svg>
+                                </button>
+                                <Show when={isOpen()}>
+                                    <div class="px-4 pb-4 text-[13px] text-zinc-300 leading-relaxed space-y-1.5">
+                                        {item.answer()}
+                                    </div>
+                                </Show>
                             </div>
-                        </section>
-                    )}
+                        );
+                    }}
                 </For>
             </div>
         </DialogContent>

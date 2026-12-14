@@ -51,18 +51,18 @@ render(
         >
             <ErrorBoundary
                 fallback={(err, reset) => (
-                    <div class="h-screen bg-[#101010] text-neutral-100 flex flex-col items-center justify-center p-6 gap-4 text-center">
-                        <h1 class="text-3xl uppercase font-semibold text-red-400">
+                    <div class="h-screen bg-[#090A0E] text-gray-100 flex flex-col items-center justify-center p-6 gap-4 text-center">
+                        <h1 class="text-xl font-semibold text-rose-400">
                             Shakedown UI Error
                         </h1>
-                        <p class="font-body text-sm text-neutral-300 max-w-lg break-words bg-neutral-900 border border-white/10 rounded p-3">
+                        <p class="text-sm text-zinc-300 max-w-lg break-words bg-[#101218] border border-white/[0.11] rounded-lg p-3">
                             {err instanceof Error
                                 ? `${err.name}: ${err.message}`
                                 : String(err)}
                         </p>
                         <button
                             type="button"
-                            class="px-4 py-2 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/15 uppercase text-sm font-semibold"
+                            class="px-4 py-2 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] text-sm font-medium text-gray-100 transition"
                             onClick={reset}
                         >
                             Recover UI

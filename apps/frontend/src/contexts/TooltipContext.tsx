@@ -139,8 +139,8 @@ function TooltipBubble(props: {
                     <div
                         class={
                             isRich()
-                                ? "rounded-lg bg-[#16171c] shadow-2xl px-3.5 py-2.5 font-body text-xs ring-1 ring-white/20 max-h-[calc(100vh-20px)] overflow-hidden"
-                                : "rounded-md bg-neutral-800 shadow-lg px-4 py-2 font-body text-sm ring-1 ring-white/20"
+                                ? "rounded-xl bg-[#171A23] shadow-2xl px-3.5 py-2.5 text-xs border border-white/[0.11] max-h-[calc(100vh-20px)] overflow-hidden"
+                                : "rounded-lg bg-[#171A23] shadow-xl px-3 py-1.5 text-xs text-gray-200 border border-white/[0.11]"
                         }
                     >
                         {content()}

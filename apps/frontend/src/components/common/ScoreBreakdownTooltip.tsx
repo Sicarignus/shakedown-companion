@@ -17,9 +17,9 @@ function formatDelta(value: number) {
 }
 
 function deltaClass(value: number) {
-    if (value >= 0.05) return "text-blue-400";
-    if (value <= -0.05) return "text-red-400";
-    return "text-neutral-300";
+    if (value >= 0.05) return "text-emerald-400";
+    if (value <= -0.05) return "text-rose-400";
+    return "text-gray-400";
 }
 
 export function getSlotScoreBreakdown(

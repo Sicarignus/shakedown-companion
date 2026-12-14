@@ -6,7 +6,6 @@ import {
     createMemo,
     createSignal,
     on,
-    untrack,
 } from "solid-js";
 import type {
     RunePageEntry,
@@ -83,10 +82,10 @@ function formatPct(value: number) {
 }
 
 function getWinrateClass(winrate: number) {
-    if (winrate >= 0.54) return "text-emerald-300";
-    if (winrate >= 0.51) return "text-blue-300";
-    if (winrate < 0.48) return "text-red-300";
-    return "text-neutral-200";
+    if (winrate >= 0.53) return "text-emerald-400";
+    if (winrate >= 0.51) return "text-blue-400";
+    if (winrate < 0.48) return "text-rose-400";
+    return "text-zinc-200";
 }
 
 function DdragonAssetIcon(props: {
@@ -126,7 +125,7 @@ function DdragonAssetIcon(props: {
                     props.richContent ? (
                         props.richContent()
                     ) : (
-                        <span class="text-xs font-body font-medium text-neutral-100">
+                        <span class="text-xs font-medium text-zinc-100">
                             {props.tooltipText}
                         </span>
                     ),
@@ -135,7 +134,7 @@ function DdragonAssetIcon(props: {
             <Show
                 when={!failed() && props.src}
                 fallback={
-                    <span class="text-[10px] font-bold uppercase text-neutral-300 leading-none select-none">
+                    <span class="text-[10px] font-semibold uppercase text-zinc-300 leading-none select-none">
                         {props.fallbackLabel}
                     </span>
                 }
@@ -167,42 +166,26 @@ function findRuneMeta(
 }
 
 type Props = {
-    mode: "champ_select" | "in_game";
+    expanded: boolean;
+    onExpandedChange: (expanded: boolean) => void;
     runePages: readonly RunePageEntry[];
     summoners: readonly SummonerPairEntry[];
+    selectedPageIdx: number;
+    onSelectPage: (idx: number) => void;
+    selectedSummonerIdx: number;
+    onSelectSummoner: (idx: number) => void;
     staticGameData: StaticGameData | undefined;
-    resetKey: string;
     used30DayData?: boolean;
+    isInGame?: boolean;
 };
 
 export function RunesAndSummonersSection(props: Props) {
-    const [selectedPageIdx, setSelectedPageIdx] = createSignal(0);
-    const [expanded, setExpanded] = createSignal(
-        untrack(() => props.mode === "champ_select"),
-    );
-
-    createEffect(
-        on(
-            () => props.resetKey,
-            () => {
-                setSelectedPageIdx(0);
-            },
-        ),
-    );
-
-    createEffect(
-        on(
-            () => props.mode,
-            (mode) => {
-                setExpanded(mode === "champ_select");
-            },
-        ),
-    );
-
     const visiblePages = createMemo(() => props.runePages.slice(0, 4));
     const visibleSummoners = createMemo(() => props.summoners.slice(0, 3));
     const selectedPage = () =>
-        visiblePages()[selectedPageIdx()] ?? visiblePages()[0];
+        visiblePages()[props.selectedPageIdx] ?? visiblePages()[0];
+    const selectedSummoner = () =>
+        visibleSummoners()[props.selectedSummonerIdx] ?? visibleSummoners()[0];
 
     const ddragonVersion = () => props.staticGameData?.ddragonVersion ?? "";
 
@@ -239,204 +222,140 @@ export function RunesAndSummonersSection(props: Props) {
     const hasContent = () =>
         visiblePages().length > 0 || visibleSummoners().length > 0;
 
-    const topPage = () => visiblePages()[0];
-    const topKeystone = () =>
-        findRuneMeta(props.staticGameData, topPage()?.primaryPerks[0]);
-    const topSubTree = () => {
-        const subId = topPage()?.subStyleId;
+    const selectedKeystone = () =>
+        findRuneMeta(props.staticGameData, selectedPage()?.primaryPerks[0]);
+    const selectedSubTree = () => {
+        const subId = selectedPage()?.subStyleId;
         return subId !== undefined
             ? props.staticGameData?.runeTrees?.[String(subId)]
             : undefined;
     };
-    const topSummoner = () => visibleSummoners()[0];
 
     return (
         <Show when={hasContent()}>
-            <div class="rounded-md bg-neutral-900/90 border border-white/10 min-w-0">
+            <div
+                class={cn(
+                    "rounded-xl bg-[#101218] border border-white/[0.06] min-w-0",
+                    !props.expanded && "h-full flex items-center",
+                )}
+            >
                 <Show
-                    when={expanded()}
+                    when={props.expanded}
                     fallback={
-                        <div class="px-2.5 py-2 flex items-center justify-between gap-2 flex-wrap min-w-0">
-                            <div class="flex items-center gap-3 flex-wrap min-w-0">
-                                <Show when={topPage()}>
-                                    {(page) => (
-                                        <div class="flex items-center gap-1.5 min-w-0">
-                                            <DdragonAssetIcon
-                                                src={
-                                                    topKeystone()?.icon
-                                                        ? `https://ddragon.leagueoflegends.com/cdn/img/${topKeystone()!.icon}`
-                                                        : ""
-                                                }
-                                                alt={
-                                                    topKeystone()?.name ??
-                                                    "Keystone"
-                                                }
-                                                richContent={() =>
-                                                    renderRuneRichTooltip(
-                                                        topKeystone()?.id,
-                                                        topKeystone()?.name ??
-                                                            "Primary Keystone",
-                                                        topKeystone()?.icon ?? "",
-                                                        undefined,
-                                                        undefined,
-                                                        "K",
-                                                    )
-                                                }
-                                                fallbackLabel="R"
-                                                sizeClass="w-7 h-7 rounded-full border border-amber-400/50 bg-neutral-950"
-                                            />
-                                            <Show when={topSubTree()}>
-                                                {(tree) => (
+                        /* Collapsed In-Game Summary Chip synced to user selection */
+                        <div class="w-full px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap min-w-0">
+                            <div class="flex flex-col gap-1.5 min-w-0">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-xs font-medium text-zinc-400">
+                                        Runes &amp; Spells
+                                    </span>
+                                    <Show when={props.isInGame}>
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#171A23] border border-white/[0.06] text-zinc-400 leading-none">
+                                            Recommended
+                                        </span>
+                                    </Show>
+                                </div>
+                                <div class="flex items-center gap-3 flex-wrap min-w-0">
+                                    <Show when={selectedPage()}>
+                                        {(page) => (
+                                            <div class="flex items-center gap-2 min-w-0">
+                                                <div class="relative flex items-center shrink-0">
                                                     <DdragonAssetIcon
-                                                        src={`https://ddragon.leagueoflegends.com/cdn/img/${tree().icon}`}
-                                                        alt={tree().name}
-                                                        richContent={() => (
-                                                            <RuneRichTooltipContent
-                                                                icon={
-                                                                    tree().icon
-                                                                }
-                                                                name={`${tree().name} Secondary`}
-                                                                treeName="Secondary Rune Path"
+                                                        src={
+                                                            selectedKeystone()
+                                                                ?.icon
+                                                                ? `https://ddragon.leagueoflegends.com/cdn/img/${selectedKeystone()!.icon}`
+                                                                : ""
+                                                        }
+                                                        alt={
+                                                            selectedKeystone()
+                                                                ?.name ??
+                                                            "Keystone"
+                                                        }
+                                                        richContent={() =>
+                                                            renderRuneRichTooltip(
+                                                                selectedKeystone()
+                                                                    ?.id,
+                                                                selectedKeystone()
+                                                                    ?.name ??
+                                                                    "Primary Keystone",
+                                                                selectedKeystone()
+                                                                    ?.icon ??
+                                                                    "",
+                                                                undefined,
+                                                                undefined,
+                                                                "K",
+                                                            )
+                                                        }
+                                                        fallbackLabel="K"
+                                                        sizeClass="w-8 h-8 rounded-full border border-amber-400/50 bg-[#090A0E]"
+                                                    />
+                                                    <Show
+                                                        when={selectedSubTree()}
+                                                    >
+                                                        {(tree) => (
+                                                            <DdragonAssetIcon
+                                                                src={`https://ddragon.leagueoflegends.com/cdn/img/${tree().icon}`}
+                                                                alt={tree().name}
+                                                                richContent={() => (
+                                                                    <RuneRichTooltipContent
+                                                                        icon={
+                                                                            tree()
+                                                                                .icon
+                                                                        }
+                                                                        name={`${tree().name} Secondary`}
+                                                                        treeName="Secondary Rune Path"
+                                                                        fallbackLabel={tree().name.slice(
+                                                                            0,
+                                                                            1,
+                                                                        )}
+                                                                    />
+                                                                )}
                                                                 fallbackLabel={tree().name.slice(
                                                                     0,
                                                                     1,
                                                                 )}
+                                                                sizeClass="w-4 h-4 rounded-full border border-white/20 bg-[#090A0E] -ml-1.5 mt-4 p-0.5"
                                                             />
                                                         )}
-                                                        fallbackLabel={tree().name.slice(
-                                                            0,
-                                                            1,
+                                                    </Show>
+                                                </div>
+                                                <div class="text-xs leading-tight tabular-nums">
+                                                    <div
+                                                        class={cn(
+                                                            "font-semibold",
+                                                            getWinrateClass(
+                                                                page().winrate,
+                                                            ),
                                                         )}
-                                                        sizeClass="w-5 h-5 rounded-full border border-white/15 bg-neutral-950 p-0.5"
-                                                    />
-                                                )}
-                                            </Show>
-                                            <div class="text-xs leading-tight tabular-nums ml-0.5">
-                                                <span
-                                                    class={cn(
-                                                        "font-bold",
-                                                        getWinrateClass(
+                                                    >
+                                                        {formatPct(
                                                             page().winrate,
-                                                        ),
-                                                    )}
-                                                >
-                                                    {formatPct(page().winrate)}
-                                                </span>
-                                                <span class="text-neutral-400 ml-1">
-                                                    {formatPct(page().pickrate)}
-                                                </span>
+                                                        )}
+                                                    </div>
+                                                    <div class="text-[11px] text-zinc-400">
+                                                        {formatPct(
+                                                            page().pickrate,
+                                                        )}
+                                                    </div>
+                                                </div>
                                             </div>
-                                        </div>
-                                    )}
-                                </Show>
+                                        )}
+                                    </Show>
 
-                                <Show when={topPage() && topSummoner()}>
-                                    <span class="w-px h-5 bg-white/10 shrink-0" />
-                                </Show>
+                                    <Show
+                                        when={
+                                            selectedPage() && selectedSummoner()
+                                        }
+                                    >
+                                        <span class="w-px h-6 bg-white/[0.08] shrink-0" />
+                                    </Show>
 
-                                <Show when={topSummoner()}>
-                                    {(sum) => (
-                                        <div class="flex items-center gap-1.5 min-w-0">
-                                            <div class="flex items-center gap-1">
-                                                <For each={sum().spellIds}>
-                                                    {(spellId) => {
-                                                        const meta = () =>
-                                                            spellMetaById(
-                                                                spellId,
-                                                            );
-                                                        return (
-                                                            <DdragonAssetIcon
-                                                                src={
-                                                                    meta()?.icon
-                                                                        ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
-                                                                        : ""
-                                                                }
-                                                                alt={
-                                                                    meta()?.name ??
-                                                                    spellId
-                                                                }
-                                                                tooltipText={
-                                                                    meta()?.name ??
-                                                                    `Spell ${spellId}`
-                                                                }
-                                                                fallbackLabel="S"
-                                                                sizeClass="w-6 h-6 rounded border border-white/15 bg-neutral-950"
-                                                            />
-                                                        );
-                                                    }}
-                                                </For>
-                                            </div>
-                                            <div class="text-xs leading-tight tabular-nums">
-                                                <span
-                                                    class={cn(
-                                                        "font-bold",
-                                                        getWinrateClass(
-                                                            sum().winrate,
-                                                        ),
-                                                    )}
-                                                >
-                                                    {formatPct(sum().winrate)}
-                                                </span>
-                                                <span class="text-neutral-400 ml-1">
-                                                    {formatPct(sum().pickrate)}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    )}
-                                </Show>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={() => setExpanded(true)}
-                                class="text-xs font-semibold uppercase tracking-wide px-2.5 py-1 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/15 text-neutral-200 transition shrink-0"
-                            >
-                                Runes &amp; Spells &#9662;
-                            </button>
-                        </div>
-                    }
-                >
-                    <div class="p-3 flex flex-col gap-3 min-w-0">
-                        <div class="flex items-center justify-between gap-2 min-w-0">
-                            <div class="flex items-center gap-2 min-w-0">
-                                <span class="text-xs uppercase tracking-wider font-semibold text-neutral-400">
-                                    Runes &amp; Summoner Spells
-                                </span>
-                                <Show when={props.used30DayData}>
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-amber-500/20 border border-amber-400/50 text-amber-200 leading-none">
-                                        30D
-                                    </span>
-                                </Show>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setExpanded(false)}
-                                class="text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 border border-white/15 text-neutral-300 transition shrink-0"
-                            >
-                                Hide &#9652;
-                            </button>
-                        </div>
-
-                        <Show when={visibleSummoners().length > 0}>
-                            <div class="flex flex-col gap-1.5 min-w-0">
-                                <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-500">
-                                    Summoner Spells
-                                </span>
-                                <div
-                                    class={cn(
-                                        "grid gap-1.5 sm:gap-2 min-w-0",
-                                        visibleSummoners().length === 1
-                                            ? "grid-cols-1 max-w-[220px]"
-                                            : visibleSummoners().length === 2
-                                              ? "grid-cols-2"
-                                              : "grid-cols-3",
-                                    )}
-                                >
-                                    <For each={visibleSummoners()}>
-                                        {(pair) => (
-                                            <div class="flex items-center gap-1.5 sm:gap-2 rounded bg-neutral-950/85 border border-white/10 px-1.5 sm:px-2 py-1.5 min-w-0">
-                                                <div class="flex items-center gap-1 shrink-0">
-                                                    <For each={pair.spellIds}>
+                                    <Show when={selectedSummoner()}>
+                                        {(sum) => (
+                                            <div class="flex items-center gap-2 min-w-0">
+                                                <div class="flex items-center gap-1">
+                                                    <For each={sum().spellIds}>
                                                         {(spellId) => {
                                                             const meta = () =>
                                                                 spellMetaById(
@@ -445,60 +364,182 @@ export function RunesAndSummonersSection(props: Props) {
                                                             return (
                                                                 <DdragonAssetIcon
                                                                     src={
-                                                                        meta()?.icon
+                                                                        meta()
+                                                                            ?.icon
                                                                             ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
                                                                             : ""
                                                                     }
                                                                     alt={
-                                                                        meta()?.name ??
+                                                                        meta()
+                                                                            ?.name ??
                                                                         spellId
                                                                     }
                                                                     tooltipText={
-                                                                        meta()?.name ??
+                                                                        meta()
+                                                                            ?.name ??
                                                                         `Spell ${spellId}`
                                                                     }
                                                                     fallbackLabel="S"
-                                                                    sizeClass="w-6 h-6 sm:w-7 sm:h-7 rounded border border-white/15 bg-neutral-900"
+                                                                    sizeClass="w-7 h-7 rounded-md border border-white/[0.11] bg-[#090A0E]"
                                                                 />
                                                             );
                                                         }}
                                                     </For>
                                                 </div>
-                                                <div class="leading-tight tabular-nums min-w-0">
+                                                <div class="text-xs leading-tight tabular-nums">
                                                     <div
                                                         class={cn(
-                                                            "text-[11px] sm:text-xs font-bold whitespace-nowrap",
+                                                            "font-semibold",
                                                             getWinrateClass(
-                                                                pair.winrate,
+                                                                sum().winrate,
                                                             ),
                                                         )}
                                                     >
                                                         {formatPct(
-                                                            pair.winrate,
-                                                        )}{" "}
-                                                        WR
-                                                    </div>
-                                                    <div class="text-[10px] sm:text-[11px] font-body text-neutral-400 whitespace-nowrap truncate">
-                                                        {formatPct(
-                                                            pair.pickrate,
-                                                        )}{" "}
-                                                        (
-                                                        {formatCompactGames(
-                                                            pair.games,
+                                                            sum().winrate,
                                                         )}
-                                                        )
+                                                    </div>
+                                                    <div class="text-[11px] text-zinc-400">
+                                                        {formatPct(
+                                                            sum().pickrate,
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
                                         )}
+                                    </Show>
+                                </div>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => props.onExpandedChange(true)}
+                                class="h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors shrink-0 ml-auto"
+                            >
+                                Expand &#9662;
+                            </button>
+                        </div>
+                    }
+                >
+                    <div class="p-4 flex flex-col gap-4 min-w-0">
+                        <div class="flex items-center justify-between gap-2 min-w-0">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <h3 class="text-xs font-semibold text-zinc-300">
+                                    Runes &amp; Summoner Spells
+                                </h3>
+                                <Show when={props.used30DayData}>
+                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-400/10 border border-amber-400/20 text-amber-300/85 leading-none">
+                                        30D
+                                    </span>
+                                </Show>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => props.onExpandedChange(false)}
+                                class="h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-300 transition-colors shrink-0"
+                            >
+                                Collapse &#9652;
+                            </button>
+                        </div>
+
+                        {/* Summoner Spells (selectable) */}
+                        <Show when={visibleSummoners().length > 0}>
+                            <div class="flex flex-col gap-1.5 min-w-0">
+                                <span class="text-xs font-medium text-zinc-400">
+                                    Summoner Spells
+                                </span>
+                                <div class="flex flex-wrap gap-2 min-w-0">
+                                    <For each={visibleSummoners()}>
+                                        {(pair, idx) => {
+                                            const isSelected = () =>
+                                                props.selectedSummonerIdx ===
+                                                idx();
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        props.onSelectSummoner(
+                                                            idx(),
+                                                        )
+                                                    }
+                                                    class={cn(
+                                                        "flex items-center gap-2 rounded-lg border px-2.5 py-1.5 min-w-0 text-left transition-colors",
+                                                        isSelected()
+                                                            ? "bg-[#1F2430] border-blue-500/45 ring-1 ring-blue-500/25"
+                                                            : "bg-[#0C0E14] border-white/[0.06] hover:border-white/[0.14]",
+                                                    )}
+                                                >
+                                                    <div class="flex items-center gap-1 shrink-0">
+                                                        <For
+                                                            each={pair.spellIds}
+                                                        >
+                                                            {(spellId) => {
+                                                                const meta =
+                                                                    () =>
+                                                                        spellMetaById(
+                                                                            spellId,
+                                                                        );
+                                                                return (
+                                                                    <DdragonAssetIcon
+                                                                        src={
+                                                                            meta()
+                                                                                ?.icon
+                                                                                ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
+                                                                                : ""
+                                                                        }
+                                                                        alt={
+                                                                            meta()
+                                                                                ?.name ??
+                                                                            spellId
+                                                                        }
+                                                                        tooltipText={
+                                                                            meta()
+                                                                                ?.name ??
+                                                                            `Spell ${spellId}`
+                                                                        }
+                                                                        fallbackLabel="S"
+                                                                        sizeClass="w-7 h-7 rounded-md border border-white/[0.11] bg-[#090A0E]"
+                                                                    />
+                                                                );
+                                                            }}
+                                                        </For>
+                                                    </div>
+                                                    <div class="leading-tight tabular-nums">
+                                                        <div
+                                                            class={cn(
+                                                                "text-xs font-semibold",
+                                                                getWinrateClass(
+                                                                    pair.winrate,
+                                                                ),
+                                                            )}
+                                                        >
+                                                            {formatPct(
+                                                                pair.winrate,
+                                                            )}
+                                                        </div>
+                                                        <div class="text-[11px] text-zinc-400">
+                                                            {formatPct(
+                                                                pair.pickrate,
+                                                            )}{" "}
+                                                            (
+                                                            {formatCompactGames(
+                                                                pair.games,
+                                                            )}
+                                                            )
+                                                        </div>
+                                                    </div>
+                                                </button>
+                                            );
+                                        }}
                                     </For>
                                 </div>
                             </div>
                         </Show>
 
+                        {/* Rune Pages */}
                         <Show when={visiblePages().length > 0}>
-                            <div class="flex flex-col gap-2 min-w-0">
-                                <span class="text-[11px] uppercase tracking-wider font-semibold text-neutral-500">
+                            <div class="flex flex-col gap-2.5 min-w-0">
+                                <span class="text-xs font-medium text-zinc-400">
                                     Rune Pages
                                 </span>
 
@@ -515,21 +556,21 @@ export function RunesAndSummonersSection(props: Props) {
                                                     String(page.subStyleId)
                                                 ];
                                             const isSelected = () =>
-                                                selectedPageIdx() === idx();
+                                                props.selectedPageIdx === idx();
 
                                             return (
                                                 <button
                                                     type="button"
                                                     onClick={() =>
-                                                        setSelectedPageIdx(
+                                                        props.onSelectPage(
                                                             idx(),
                                                         )
                                                     }
                                                     class={cn(
-                                                        "flex items-center gap-2 rounded px-2 py-1.5 border transition text-left",
+                                                        "flex items-center gap-2 rounded-lg px-2.5 py-1.5 border transition-colors text-left",
                                                         isSelected()
-                                                            ? "bg-blue-500/12 border-blue-400/60 ring-1 ring-blue-400/30"
-                                                            : "bg-neutral-950/85 border-white/10 hover:border-white/25",
+                                                            ? "bg-[#1F2430] border-blue-500/45 ring-1 ring-blue-500/25"
+                                                            : "bg-[#0C0E14] border-white/[0.06] hover:border-white/[0.14]",
                                                     )}
                                                 >
                                                     <div class="relative flex items-center shrink-0">
@@ -556,7 +597,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                                 )
                                                             }
                                                             fallbackLabel="K"
-                                                            sizeClass="w-7 h-7 rounded-full border border-amber-400/45 bg-neutral-900"
+                                                            sizeClass="w-7 h-7 rounded-full border border-amber-400/45 bg-[#090A0E]"
                                                         />
                                                         <Show when={subTree()}>
                                                             {(tree) => (
@@ -584,7 +625,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         0,
                                                                         1,
                                                                     )}
-                                                                    sizeClass="w-4 h-4 rounded-full border border-white/25 bg-neutral-950 -ml-1.5 mt-3 p-0.5"
+                                                                    sizeClass="w-4 h-4 rounded-full border border-white/25 bg-[#090A0E] -ml-1.5 mt-3 p-0.5"
                                                                 />
                                                             )}
                                                         </Show>
@@ -592,7 +633,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                     <div class="leading-tight tabular-nums">
                                                         <div
                                                             class={cn(
-                                                                "text-xs font-bold",
+                                                                "text-xs font-semibold",
                                                                 getWinrateClass(
                                                                     page.winrate,
                                                                 ),
@@ -602,15 +643,10 @@ export function RunesAndSummonersSection(props: Props) {
                                                                 page.winrate,
                                                             )}
                                                         </div>
-                                                        <div class="text-[10px] font-body text-neutral-400">
+                                                        <div class="text-[11px] text-zinc-400">
                                                             {formatPct(
                                                                 page.pickrate,
-                                                            )}{" "}
-                                                            (
-                                                            {formatCompactGames(
-                                                                page.games,
                                                             )}
-                                                            )
                                                         </div>
                                                     </div>
                                                 </button>
@@ -633,16 +669,17 @@ export function RunesAndSummonersSection(props: Props) {
                                             () => new Set(page().primaryPerks),
                                         );
                                         const activeSecSet = createMemo(
-                                            () => new Set(page().secondaryPerks),
+                                            () =>
+                                                new Set(page().secondaryPerks),
                                         );
 
                                         return (
-                                            <div class="grid grid-cols-1 sm:grid-cols-[1.2fr_1fr_0.9fr] gap-2.5 rounded bg-neutral-950/75 border border-white/10 p-2.5 min-w-0">
+                                            <div class="grid grid-cols-1 sm:grid-cols-[1.2fr_1fr_0.9fr] gap-3 rounded-lg bg-[#0C0E14] border border-white/[0.06] p-3 min-w-0">
                                                 {/* Primary Tree */}
                                                 <Show when={primaryTree()}>
                                                     {(tree) => (
                                                         <div class="flex flex-col items-center gap-2 min-w-0">
-                                                            <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-300">
+                                                            <div class="flex items-center gap-1.5 text-xs font-medium text-amber-300">
                                                                 <DdragonAssetIcon
                                                                     src={`https://ddragon.leagueoflegends.com/cdn/img/${tree().icon}`}
                                                                     alt={
@@ -733,10 +770,10 @@ export function RunesAndSummonersSection(props: Props) {
                                                                                                 : "w-7 h-7"
                                                                                         }
                                                                                         class={cn(
-                                                                                            "rounded-full bg-neutral-900 transition",
+                                                                                            "rounded-full bg-[#101218] transition",
                                                                                             isActive()
-                                                                                                ? "opacity-100 ring-2 ring-amber-400/85 border border-amber-300/80 shadow-[0_0_8px_rgba(251,191,36,0.25)]"
-                                                                                                : "opacity-30 grayscale border border-white/10",
+                                                                                                ? "opacity-100 ring-2 ring-amber-400/85 border border-amber-300/75"
+                                                                                                : "opacity-20 grayscale-[40%] border border-white/[0.06]",
                                                                                         )}
                                                                                     />
                                                                                 );
@@ -752,8 +789,8 @@ export function RunesAndSummonersSection(props: Props) {
                                                 {/* Secondary Tree */}
                                                 <Show when={secondaryTree()}>
                                                     {(tree) => (
-                                                        <div class="flex flex-col items-center gap-2 min-w-0 sm:border-l sm:border-white/10 sm:pl-2">
-                                                            <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-sky-300">
+                                                        <div class="flex flex-col items-center gap-2 min-w-0 sm:border-l sm:border-white/[0.06] sm:pl-2">
+                                                            <div class="flex items-center gap-1.5 text-xs font-medium text-sky-300">
                                                                 <DdragonAssetIcon
                                                                     src={`https://ddragon.leagueoflegends.com/cdn/img/${tree().icon}`}
                                                                     alt={
@@ -833,10 +870,10 @@ export function RunesAndSummonersSection(props: Props) {
                                                                                         )}
                                                                                         sizeClass="w-7 h-7"
                                                                                         class={cn(
-                                                                                            "rounded-full bg-neutral-900 transition",
+                                                                                            "rounded-full bg-[#101218] transition",
                                                                                             isActive()
-                                                                                                ? "opacity-100 ring-2 ring-sky-400/85 border border-sky-300/80 shadow-[0_0_8px_rgba(56,189,248,0.22)]"
-                                                                                                : "opacity-30 grayscale border border-white/10",
+                                                                                                ? "opacity-100 ring-2 ring-sky-400/85 border border-sky-300/75"
+                                                                                                : "opacity-20 grayscale-[40%] border border-white/[0.06]",
                                                                                         )}
                                                                                     />
                                                                                 );
@@ -850,8 +887,8 @@ export function RunesAndSummonersSection(props: Props) {
                                                 </Show>
 
                                                 {/* Stat Shards */}
-                                                <div class="flex flex-col items-center gap-2 min-w-0 sm:border-l sm:border-white/10 sm:pl-2">
-                                                    <span class="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                                                <div class="flex flex-col items-center gap-2 min-w-0 sm:border-l sm:border-white/[0.06] sm:pl-2">
+                                                    <span class="text-xs font-medium text-zinc-400">
                                                         Shards
                                                     </span>
                                                     <For each={SHARD_ROWS}>
@@ -912,10 +949,10 @@ export function RunesAndSummonersSection(props: Props) {
                                                                                 fallbackLabel="+"
                                                                                 sizeClass="w-6 h-6"
                                                                                 class={cn(
-                                                                                    "rounded-full bg-neutral-900 p-0.5 transition",
+                                                                                    "rounded-full bg-[#101218] p-0.5 transition",
                                                                                     isActive()
                                                                                         ? "opacity-100 ring-2 ring-amber-300/85 border border-amber-300/75"
-                                                                                        : "opacity-30 grayscale border border-white/10",
+                                                                                        : "opacity-20 grayscale-[40%] border border-white/[0.06]",
                                                                                 )}
                                                                             />
                                                                         );

@@ -18,7 +18,7 @@ export function HoverBadge(props: Props) {
     return (
         <span
             class={cn(
-                "shrink-0 rounded border font-body font-bold uppercase tracking-wider leading-none border-amber-400/75 bg-amber-500/20 text-amber-200",
+                "shrink-0 rounded border font-medium leading-none text-amber-300/85 bg-amber-400/10 border-amber-400/20",
                 props.compact
                     ? "px-1 py-0.5 text-[9px]"
                     : "px-1.5 py-0.5 text-[10px]",

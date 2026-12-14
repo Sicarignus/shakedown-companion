@@ -33,7 +33,26 @@ export function Search() {
         const el = inputEl as HTMLInputElement;
 
         const onControlF = (e: KeyboardEvent) => {
-            if (e.ctrlKey && (e.key === "f" || e.key == "k")) {
+            if (e.ctrlKey && (e.key === "f" || e.key === "k")) {
+                e.preventDefault();
+                el.focus();
+                return;
+            }
+            if (
+                e.key === "/" &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey
+            ) {
+                const target = e.target as HTMLElement | null;
+                if (
+                    target &&
+                    (target.tagName === "INPUT" ||
+                        target.tagName === "TEXTAREA" ||
+                        target.isContentEditable)
+                ) {
+                    return;
+                }
                 e.preventDefault();
                 el.focus();
             }
@@ -43,7 +62,9 @@ export function Search() {
         const onTabOrEnter = (e: KeyboardEvent) => {
             if (e.key === "Tab" || e.key === "Enter") {
                 e.preventDefault();
-                const firstTableRow = document.querySelector("table tbody tr");
+                const firstTableRow = document.querySelector(
+                    "table tbody tr, [data-draft-row]",
+                );
                 if (firstTableRow) {
                     (firstTableRow as HTMLElement).focus();
                 }
@@ -58,31 +79,38 @@ export function Search() {
     });
 
     return (
-        <div class="flex rounded-md flex-1">
-            <div class="relative flex grow items-stretch">
-                <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-                    <Icon
-                        path={magnifyingGlass}
-                        class="h-5 w-5 text-gray-400"
-                        aria-hidden="true"
-                    />
-                </div>
+        <div class="flex rounded-lg flex-1 min-w-0">
+            <div class="relative flex grow items-center h-9 rounded-lg border border-white/[0.11] focus-within:border-white/25 bg-[#171A23] px-2.5 gap-2 transition-colors">
+                <Icon
+                    path={magnifyingGlass}
+                    class="h-4 w-4 text-zinc-400 shrink-0 pointer-events-none"
+                    aria-hidden="true"
+                />
                 <input
                     ref={inputEl}
                     id="draftTableSearch"
-                    class="text-lg py-1 block w-full rounded-md rounded-l-md border-gray-301 pl-10 bg-neutral-800 placeholder:text-neutral-500 text-neutral-100"
-                    placeholder="SEARCH"
+                    class="text-sm bg-transparent placeholder:text-zinc-500 text-gray-100 focus:outline-none flex-1 min-w-0"
+                    placeholder="Search champion…"
                     value={search()}
                     onInput={onInput}
                 />
-                <Show when={search().length}>
+                <Show
+                    when={search().length > 0}
+                    fallback={
+                        <kbd class="hidden sm:inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded bg-[#1F2430] border border-white/[0.08] text-[11px] font-medium text-zinc-400 leading-none select-none pointer-events-none shrink-0">
+                            /
+                        </kbd>
+                    }
+                >
                     <button
-                        class="absolute inset-y-0 right-0 flex items-center pr-3"
+                        type="button"
+                        aria-label="Clear search"
+                        class="flex items-center justify-center text-zinc-400 hover:text-zinc-200 shrink-0"
                         onClick={() => setSearch("")}
                     >
                         <Icon
                             path={xMark}
-                            class="h-5 w-5 text-gray-400"
+                            class="h-4 w-4"
                             aria-hidden="true"
                         />
                     </button>

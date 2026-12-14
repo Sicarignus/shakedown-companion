@@ -10,7 +10,7 @@ export function createTableKeyboardNavigation(
             const table = document.getElementById(tableId);
             if (!table) return;
 
-            const activeElement = document.activeElement;
+            const activeElement = document.activeElement as HTMLElement | null;
             if (
                 activeElement?.tagName === "INPUT" &&
                 e.key !== "ArrowUp" &&
@@ -19,11 +19,23 @@ export function createTableKeyboardNavigation(
                 return;
             }
 
+            const getNavRows = () =>
+                Array.from(
+                    table.querySelectorAll<HTMLElement>(
+                        "tbody tr, [data-draft-row]",
+                    ),
+                );
+
             const selectFirstRow = () => {
-                (
-                    table.querySelector("tbody tr") as HTMLTableRowElement
-                )?.focus();
+                getNavRows()[0]?.focus();
             };
+
+            const isRowElement = (el: HTMLElement | null) =>
+                Boolean(
+                    el &&
+                        (el.tagName === "TR" ||
+                            el.hasAttribute("data-draft-row")),
+                );
 
             if (e.key === "ArrowLeft" || e.key === "h") {
                 e.preventDefault();
@@ -33,25 +45,25 @@ export function createTableKeyboardNavigation(
                 selectTeam("opponent");
             } else if (e.key === "ArrowUp" || e.key === "k") {
                 e.preventDefault();
-                if (!activeElement || activeElement.tagName !== "TR") {
+                if (!isRowElement(activeElement)) {
                     selectFirstRow();
                     return;
                 }
-                const previous =
-                    activeElement.previousSibling as HTMLTableRowElement | null;
-                if (previous?.tagName === "TR") {
-                    previous.focus();
+                const rows = getNavRows();
+                const idx = rows.indexOf(activeElement!);
+                if (idx > 0) {
+                    rows[idx - 1]?.focus();
                 }
             } else if (e.key === "ArrowDown" || e.key === "j") {
                 e.preventDefault();
-                if (!activeElement || activeElement.tagName !== "TR") {
+                if (!isRowElement(activeElement)) {
                     selectFirstRow();
                     return;
                 }
-                const next =
-                    activeElement.nextSibling as HTMLTableRowElement | null;
-                if (next?.tagName === "TR") {
-                    next.focus();
+                const rows = getNavRows();
+                const idx = rows.indexOf(activeElement!);
+                if (idx !== -1 && idx + 1 < rows.length) {
+                    rows[idx + 1]?.focus();
                 }
             }
         };

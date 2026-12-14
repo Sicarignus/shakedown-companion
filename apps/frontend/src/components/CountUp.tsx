@@ -72,7 +72,10 @@ export const CountUp: Component<Props> = (props) => {
     onCleanup(cancelPendingFrame);
 
     return (
-        <span {...other}>
+        <span
+            {...other}
+            class={other.class ? `tabular-nums ${other.class}` : "tabular-nums"}
+        >
             {props.formatFn?.(currentValue()) ?? currentValue().toString()}
         </span>
     );

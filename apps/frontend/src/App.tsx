@@ -41,16 +41,13 @@ import { useDraft } from "./contexts/DraftContext";
 import { useLiveGame } from "./contexts/LiveGameContext";
 import { useDraftHistory } from "./contexts/DraftHistoryContext";
 import { ChampionDraftAnalysisDialog } from "./components/dialogs/ChampionDraftAnalysisDialog";
-import { AnalyzeHoverToggle } from "./components/draft/AnalyzeHoverToggle";
 import { useMedia } from "./hooks/useMedia";
-import { buttonVariants } from "./components/common/Button";
 import { cn } from "./utils/style";
 import { formatPatch } from "./utils/strings";
 import {
     buildLivePositionSignature,
     computeLoadingRoleSyncPlan,
 } from "./utils/loadingRoleSync";
-import { LanguageDropdownMenu } from "./components/LanguageMenu";
 import { tooltip } from "./directives/tooltip";
 import { useTooltip } from "./contexts/TooltipContext";
 // eslint-disable-next-line
@@ -58,7 +55,13 @@ tooltip;
 
 const App: Component = () => {
     const { config } = useUser();
-    const { currentDraftView, setCurrentDraftView } = useDraftView();
+    const {
+        currentDraftView,
+        setCurrentDraftView,
+        showTeamsInGame,
+        setShowTeamsInGame,
+        toggleShowTeamsInGame,
+    } = useDraftView();
     const { dataset, dataset30Days, isLoaded, isError } = useDataset();
     const { analysisPick, setAnalysisPick, showAnalysisPick } =
         useDraftAnalysis();
@@ -70,7 +73,7 @@ const App: Component = () => {
         startLolClientIntegration,
         stopLolClientIntegration,
     } = useLolClient();
-    const { isDesktop, isMobileLayout } = useMedia();
+    const { isMobileLayout, isPhoneLayout } = useMedia();
     const {
         selection,
         allyTeam,
@@ -83,8 +86,15 @@ const App: Component = () => {
     const { snapshot, phase } = useLiveGame();
     const { clearLoadedEntry } = useDraftHistory();
     const { hidePopover } = useTooltip();
+
     const isBanning = () => selection.type === "ban";
     const isDraftTab = () => currentDraftView().type === "draft";
+    const isBuildsTab = () => currentDraftView().type === "builds";
+    const isHistoryTab = () => currentDraftView().type === "history";
+    const isInGame = () => phase() === "in_game";
+    const shouldCollapseTeams = () =>
+        isBuildsTab() && isInGame() && !showTeamsInGame();
+
     const hasDraftEntries = () =>
         allyTeam.some((p) => p.championKey !== undefined) ||
         opponentTeam.some((p) => p.championKey !== undefined) ||
@@ -120,6 +130,7 @@ const App: Component = () => {
             autoBuildsLobbySeq += 1;
             autoSwitchedBuildsSeq = undefined;
             autoSwitchedAllAlliesBuildsSeq = undefined;
+            setShowTeamsInGame(false);
         }
 
         prevAutoBuildsClientState = csState;
@@ -229,6 +240,7 @@ const App: Component = () => {
                 autoSwitchedAnalysisMatchSeq = undefined;
                 autoSwitchedInGameBuildsMatchSeq = undefined;
                 matchEnteredInGameSeq = undefined;
+                setShowTeamsInGame(false);
             }
             return;
         }
@@ -238,6 +250,7 @@ const App: Component = () => {
             autoSwitchedAnalysisMatchSeq = matchSeq;
             if (autoSwitchedInGameBuildsMatchSeq !== matchSeq) {
                 autoSwitchedInGameBuildsMatchSeq = matchSeq;
+                setShowTeamsInGame(false);
                 setCurrentDraftView({ type: "builds" });
             }
             return;
@@ -275,166 +288,69 @@ const App: Component = () => {
               })
             : "";
 
-    const MainView = () => {
-        return (
-            <div
-                class="bg-[#101010] flex-1 overflow-auto overflow-x-hidden h-full flex flex-col"
-                style={{
-                    "scroll-behavior": "smooth",
-                }}
-            >
-                <Switch>
-                    <Match when={isError()}>
-                        <div class="flex justify-center items-center h-full text-2xl text-red-500">
-                            An unexpected error occurred. Please try again
-                            later.
-                        </div>
-                    </Match>
-                    <Match when={!isLoaded()}>
-                        <div class="flex justify-center items-center h-full text-2xl">
-                            <LoadingIcon class="animate-spin h-10 w-10" />
-                        </div>
-                    </Match>
-                    <Match when={isLoaded()}>
-                        <Dialog
-                            open={showAnalysisPick()}
-                            onOpenChange={(open) => {
-                                if (!open) setAnalysisPick(undefined);
-                            }}
-                        >
-                            <ChampionDraftAnalysisDialog
-                                championKey={analysisPick()!.championKey}
-                                team={analysisPick()!.team}
-                                openChampionDraftAnalysisModal={(
-                                    team,
-                                    championKey,
-                                ) => setAnalysisPick({ team, championKey })}
-                            />
-                        </Dialog>
-                        <div
-                            class={cn(
-                                "flex flex-col flex-1",
-                                isDraftTab()
-                                    ? "h-full min-h-0 overflow-hidden"
-                                    : "min-h-full",
-                            )}
-                        >
-                            <ViewTabs
-                                tabs={viewTabs()}
-                                selected={currentDraftView().type}
-                                onChange={(type) =>
-                                    setCurrentDraftView({ type })
-                                }
-                                class="hidden lg:block xl:px-8"
-                            />
-                            <Switch>
-                                <Match
-                                    when={currentDraftView().type == "draft"}
-                                >
-                                    <div class="py-3 lg:py-5 px-4 xl:px-8 flex-1 min-h-0 overflow-y-hidden flex flex-col">
-                                        <MobileTeamStrip />
-                                        <div class="mb-4 flex gap-4">
-                                            <Search />
-                                            <div class="hidden lg:flex">
-                                                <TeamSelector />
-                                            </div>
-                                            <RoleFilter class="hidden lg:inline-flex" />
-                                            <div class="hidden lg:inline-flex gap-3">
-                                                <FilterMenu />
-                                                <Show when={isDesktop}>
-                                                    <AnalyzeHoverToggle />
-                                                </Show>
-                                            </div>
-                                        </div>
-                                        <div class="flex justify-end mb-4 gap-4 lg:hidden">
-                                            <RoleFilter class="w-full" />
-                                            <FilterMenu />
-                                            <AnalyzeHoverToggle />
-                                        </div>
-                                        <Show
-                                            when={isBanning()}
-                                            fallback={<DraftTable />}
-                                        >
-                                            <BanTable />
-                                        </Show>
-                                    </div>
-                                </Match>
-                                <Match
-                                    when={
-                                        currentDraftView().type === "analysis"
-                                    }
-                                >
-                                    <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
-                                        <AnalysisView />
-                                    </div>
-                                </Match>
-                                <Match
-                                    when={
-                                        currentDraftView().type === "history"
-                                    }
-                                >
-                                    <div class="py-5 px-4 xl:px-8 h-full overflow-y-auto">
-                                        <DraftHistoryView />
-                                    </div>
-                                </Match>
-                                <Match
-                                    when={currentDraftView().type === "builds"}
-                                >
-                                    <div class="py-4 px-4 xl:px-6 h-full overflow-y-auto overflow-x-hidden">
-                                        <BuildsView />
-                                    </div>
-                                </Match>
-                            </Switch>
-                        </div>
-                    </Match>
-                </Switch>
-            </div>
-        );
-    };
-
     const viewTabs = () =>
         [
             { label: "Draft", value: "draft" },
-            { label: "Draft Analysis", value: "analysis" },
             { label: "Builds", value: "builds" },
-            { label: "Draft History", value: "history" },
+            { label: "Analysis", value: "analysis" },
+            { label: "History", value: "history" },
         ] as const;
 
     return (
         <div
-            class="h-screen flex flex-col"
+            class="h-screen flex flex-col bg-[#090A0E]"
             style={{
                 height: "calc(var(--vh, 1vh) * 100)",
             }}
         >
-            <UpdateBanner />
             <Dialog open={showFAQ()} onOpenChange={setShowFAQ}>
                 <FAQDialog />
             </Dialog>
-            <header class="bg-primary px-1 py-0 border-b border-neutral-700 flex justify-between">
-                <div class="flex items-center gap-2 ml-1 my-1">
+            <Dialog open={showSettings()} onOpenChange={setShowSettings}>
+                <SettingsDialog />
+            </Dialog>
+
+            {/* Single-line 48px Raycast Header */}
+            <header class="h-12 shrink-0 bg-[#090A0E] border-b border-white/[0.06] px-3 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-2 select-none">
+                <div class="flex items-center gap-2 min-w-0 justify-self-start">
                     <img
                         src={shakedownLogo}
                         alt="Shakedown"
-                        class="h-9 sm:h-11 w-auto select-none"
+                        class="h-6 w-6 rounded-sm object-contain shrink-0"
                     />
-                    <h1 class="text-4xl sm:text-5xl mr-2 font-semibold tracking-wide leading-none">
+                    <h1 class="font-brand text-[22px] font-semibold tracking-wider leading-none text-gray-100 whitespace-nowrap">
                         SHAKEDOWN
                     </h1>
                 </div>
-                <div class="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
-                    <div class="text-xs text-neutral-400 hidden md:flex flex-col text-right uppercase">
-                        <span>Patch {formatPatch(dataset()?.version)}</span>
-                        <span>Last updated {timeAgo()}</span>
-                    </div>
+
+                <div class="hidden md:flex justify-self-center">
+                    <ViewTabs
+                        tabs={viewTabs()}
+                        selected={currentDraftView().type}
+                        onChange={(type) => setCurrentDraftView({ type })}
+                    />
+                </div>
+
+                <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 justify-self-end">
+                    <Show when={dataset()}>
+                        <span
+                            class="hidden lg:inline-flex items-center text-xs text-zinc-400 tabular-nums whitespace-nowrap px-1 cursor-default"
+                            // @ts-ignore
+                            use:tooltip={{
+                                content: () => `Last updated ${timeAgo()}`,
+                                placement: "bottom",
+                            }}
+                        >
+                            Patch {formatPatch(dataset()?.version)}
+                        </span>
+                    </Show>
+
                     <LolClientStatusBadge />
+
                     <button
                         type="button"
                         disabled={!hasDraftEntries()}
-                        class={cn(
-                            buttonVariants({ variant: "secondary" }),
-                            "px-2.5 py-1.5 text-sm uppercase tracking-wide inline-flex items-center gap-1.5 my-1.5 disabled:opacity-40 disabled:pointer-events-none",
-                        )}
+                        class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] hover:border-white/[0.14] text-xs font-medium text-zinc-200 transition-colors disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
                         onClick={() => {
                             hidePopover();
                             clearLoadedEntry();
@@ -442,98 +358,200 @@ const App: Component = () => {
                         }}
                         // @ts-ignore
                         use:tooltip={{
-                            content: (
+                            content: () => (
                                 <>Reset all picks, bans, and filters</>
                             ),
+                            placement: "bottom",
                         }}
                     >
-                        <Icon path={arrowPath} class="w-4 h-4" />
-                        <span class="hidden sm:inline">Reset Draft</span>
+                        <Icon path={arrowPath} class="w-3.5 h-3.5 text-zinc-400" />
+                        <span class="hidden sm:inline">Reset</span>
                     </button>
-                    <div class="flex gap-1 items-center">
-                        <LanguageDropdownMenu />
+
+                    <div class="flex items-center gap-0.5">
                         <button
                             type="button"
                             aria-label="FAQ"
-                            class={cn(
-                                buttonVariants({
-                                    variant: "transparent",
-                                }),
-                                "px-1 py-2",
-                            )}
+                            class="w-7 h-7 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[#171A23] border border-transparent hover:border-white/[0.08] transition-colors"
                             onClick={() => setShowFAQ(true)}
                             // @ts-ignore
                             use:tooltip={{
-                                content: <>FAQ &amp; Methodology</>,
+                                content: () => <>FAQ &amp; Methodology</>,
+                                placement: "bottom",
                             }}
                         >
-                            <Icon path={questionMarkCircle} class="w-7" />
+                            <Icon
+                                path={questionMarkCircle}
+                                class="w-[18px] h-[18px]"
+                            />
                         </button>
-                        <Dialog
-                            open={showSettings()}
-                            onOpenChange={setShowSettings}
-                        >
-                            <SettingsDialog />
-                        </Dialog>
                         <button
                             type="button"
                             aria-label="Settings"
-                            class={cn(
-                                buttonVariants({
-                                    variant: "transparent",
-                                }),
-                                "px-1 py-2",
-                            )}
+                            class="w-7 h-7 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-[#171A23] border border-transparent hover:border-white/[0.08] transition-colors"
                             onClick={() => setShowSettings(true)}
                             // @ts-ignore
                             use:tooltip={{
-                                content: <>Settings</>,
+                                content: () => <>Settings</>,
+                                placement: "bottom",
                             }}
                         >
-                            <Icon path={cog_6Tooth} class="w-7" />
+                            <Icon path={cog_6Tooth} class="w-[18px] h-[18px]" />
                         </button>
                     </div>
                 </div>
             </header>
-            <Show
-                when={isMobileLayout()}
-                fallback={
-                    <main
-                        class="h-full grid overflow-hidden"
-                        style={{
-                            "grid-template-columns": "1fr 4fr 1fr",
-                            "grid-template-rows": "100%",
-                        }}
-                    >
-                        <TeamSidebar team="ally" />
 
-                        <MainView />
+            <UpdateBanner />
 
-                        <TeamSidebar team="opponent" />
-                    </main>
-                }
-            >
-                <main class="h-full overflow-hidden flex flex-col">
-                    <MainView />
-                </main>
-                <nav class="bg-primary border-t border-neutral-700 flex">
+            {/* Portrait & narrow window (< 1180px) compact horizontal team strip */}
+            <Show when={isMobileLayout() && !isHistoryTab()}>
+                <MobileTeamStrip collapsed={shouldCollapseTeams()} />
+            </Show>
+
+            <main class="flex-1 min-h-0 flex overflow-hidden">
+                <Show when={!isMobileLayout() && !isHistoryTab()}>
+                    <TeamSidebar
+                        team="ally"
+                        collapsed={shouldCollapseTeams()}
+                    />
+                </Show>
+
+                <div
+                    class="bg-[#090A0E] flex-1 min-w-0 h-full overflow-auto overflow-x-hidden flex flex-col"
+                    style={{
+                        "scroll-behavior": "smooth",
+                    }}
+                >
+                    <Switch>
+                        <Match when={isError()}>
+                            <div class="flex justify-center items-center h-full text-base font-medium text-rose-400">
+                                An unexpected error occurred. Please try again
+                                later.
+                            </div>
+                        </Match>
+                        <Match when={!isLoaded()}>
+                            <div class="flex justify-center items-center h-full">
+                                <LoadingIcon class="animate-spin h-9 w-9 text-zinc-400" />
+                            </div>
+                        </Match>
+                        <Match when={isLoaded()}>
+                            <Dialog
+                                open={showAnalysisPick()}
+                                onOpenChange={(open) => {
+                                    if (!open) setAnalysisPick(undefined);
+                                }}
+                            >
+                                <ChampionDraftAnalysisDialog
+                                    championKey={analysisPick()!.championKey}
+                                    team={analysisPick()!.team}
+                                    openChampionDraftAnalysisModal={(
+                                        team,
+                                        championKey,
+                                    ) => setAnalysisPick({ team, championKey })}
+                                />
+                            </Dialog>
+                            <div
+                                class={cn(
+                                    "flex flex-col flex-1",
+                                    isDraftTab()
+                                        ? "h-full min-h-0 overflow-hidden"
+                                        : "min-h-full",
+                                )}
+                            >
+                                <Switch>
+                                    <Match
+                                        when={
+                                            currentDraftView().type === "draft"
+                                        }
+                                    >
+                                        <div class="py-3 lg:py-4 px-4 xl:px-6 flex-1 min-h-0 overflow-y-hidden flex flex-col">
+                                            <div class="max-w-[1060px] mx-auto w-full flex-1 min-h-0 flex flex-col">
+                                                <div class="mb-3 min-h-[44px] flex flex-wrap items-center justify-between gap-2">
+                                                    <div class="flex-1 min-w-[200px]">
+                                                        <Search />
+                                                    </div>
+                                                    <RoleFilter />
+                                                    <div class="flex flex-wrap items-center gap-2">
+                                                        <TeamSelector />
+                                                        <FilterMenu />
+                                                    </div>
+                                                </div>
+                                                <Show
+                                                    when={isBanning()}
+                                                    fallback={<DraftTable />}
+                                                >
+                                                    <BanTable />
+                                                </Show>
+                                            </div>
+                                        </div>
+                                    </Match>
+                                    <Match
+                                        when={
+                                            currentDraftView().type ===
+                                            "analysis"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto">
+                                            <AnalysisView />
+                                        </div>
+                                    </Match>
+                                    <Match
+                                        when={
+                                            currentDraftView().type ===
+                                            "history"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto">
+                                            <DraftHistoryView />
+                                        </div>
+                                    </Match>
+                                    <Match
+                                        when={
+                                            currentDraftView().type === "builds"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto overflow-x-hidden">
+                                            <BuildsView
+                                                showTeamsInGame={
+                                                    showTeamsInGame
+                                                }
+                                                onToggleShowTeams={
+                                                    toggleShowTeamsInGame
+                                                }
+                                            />
+                                        </div>
+                                    </Match>
+                                </Switch>
+                            </div>
+                        </Match>
+                    </Switch>
+                </div>
+
+                <Show when={!isMobileLayout() && !isHistoryTab()}>
+                    <TeamSidebar
+                        team="opponent"
+                        collapsed={shouldCollapseTeams()}
+                    />
+                </Show>
+            </main>
+
+            <Show when={isPhoneLayout()}>
+                <nav class="bg-[#101218] border-t border-white/[0.06] flex shrink-0">
                     <For each={viewTabs()}>
                         {(tab) => (
                             <button
-                                class="flex-1 py-3 uppercase font-semibold text-neutral-500"
+                                type="button"
+                                class="flex-1 py-2.5 text-xs font-medium text-zinc-500 transition-colors"
                                 classList={{
-                                    "text-neutral-50!":
+                                    "text-gray-100! bg-[#1F2430]":
                                         currentDraftView().type === tab.value,
                                 }}
                                 onClick={() =>
                                     setCurrentDraftView({ type: tab.value })
                                 }
                             >
-                                {tab.value === "analysis"
-                                    ? "Analysis"
-                                    : tab.value === "history"
-                                      ? "History"
-                                      : tab.label}
+                                {tab.label}
                             </button>
                         )}
                     </For>

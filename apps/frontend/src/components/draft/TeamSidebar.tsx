@@ -14,97 +14,124 @@ import { cn } from "../../utils/style";
 // eslint-disable-next-line
 tooltip;
 
-interface IProps {
+type Props = {
     team: "ally" | "opponent";
-}
+    collapsed?: boolean;
+};
 
-export function TeamSidebar(props: IProps) {
+export function TeamSidebar(props: Props) {
     const {
         allyDraftAnalysis: allyDraftResult,
         opponentDraftAnalysis: opponentDraftResult,
-        allyDamageDistribution,
-        opponentDamageDistribution,
     } = useDraftAnalysis();
-
-    const hasDamageDistribution = () => {
-        const distribution =
-            props.team === "ally"
-                ? allyDamageDistribution()
-                : opponentDamageDistribution();
-        return (
-            !!distribution &&
-            distribution.magic + distribution.physical + distribution.true > 0
-        );
-    };
 
     const rating = () =>
         props.team === "ally"
             ? allyDraftResult()?.totalRating
             : opponentDraftResult()?.totalRating;
 
+    const isAlly = () => props.team === "ally";
+
     return (
-        <div
-            class="bg-primary flex flex-col h-full relative border-neutral-700"
-            classList={{
-                "border-r": props.team === "ally",
-                "border-l": props.team === "opponent",
-            }}
+        <aside
+            aria-hidden={props.collapsed ? true : undefined}
+            class={cn(
+                "bg-[#101218] h-full relative shrink-0 overflow-hidden transition-[width,opacity,transform] duration-300 ease-out",
+                props.collapsed
+                    ? cn(
+                          "w-0 opacity-0 pointer-events-none border-transparent",
+                          isAlly() ? "-translate-x-4" : "translate-x-4",
+                      )
+                    : cn(
+                          "w-[168px] min-[1440px]:w-[196px] opacity-100 translate-x-0 border-white/[0.06]",
+                          isAlly() ? "border-r" : "border-l",
+                      ),
+            )}
         >
-            <DamageDistributionBar team={props.team} />
-            <ContextMenu>
-                <ContextMenuTrigger
-                    as="div"
-                    class="peer/header flex-1 flex justify-center items-center bg-[#141414]"
-                >
-                    <span
-                        class="text-[2.5rem] text-center leading-tight"
-                        // @ts-ignore
-                        use:tooltip={{
-                            content: (
-                                <>
-                                    {capitalize(props.team)} Draft Score (50.00
-                                    = neutral, combining pickrate-adjusted
-                                    champion strength, lane-weighted matchups,
-                                    and synergies)
-                                </>
-                            ),
-                        }}
+            <div class="w-[168px] min-[1440px]:w-[196px] h-full flex flex-col shrink-0 relative">
+                {/* Subtle Team Top Accent Line */}
+                <div
+                    class={cn(
+                        "h-[2px] w-full shrink-0",
+                        isAlly() ? "bg-blue-500" : "bg-red-500",
+                    )}
+                />
+
+                {/* Team Header + Hero Draft Score */}
+                <ContextMenu>
+                    <ContextMenuTrigger
+                        as="div"
+                        class="peer/header relative shrink-0 px-3 py-3 border-b border-white/[0.06] flex flex-col items-center justify-center text-center"
                     >
-                        {props.team.toUpperCase()}
-                        <br />
-                        <CountUp
-                            value={rating() ? ratingToWinrate(rating()!) : 0.5}
-                            formatFn={(value) => (value * 100).toFixed(2)}
-                            class={`${getRatingClass(
-                                rating() ?? 0,
-                            )} transition-colors duration-500`}
-                            style={{
-                                "font-variant-numeric": "tabular-nums",
+                        <div
+                            class="flex flex-col items-center cursor-default"
+                            // @ts-ignore
+                            use:tooltip={{
+                                content: () => (
+                                    <>
+                                        {capitalize(props.team)} Draft Score
+                                        (50.00 = neutral, combining
+                                        pickrate-adjusted champion strength,
+                                        lane-weighted matchups, and synergies)
+                                    </>
+                                ),
                             }}
-                        />
-                        <span class="block text-xs leading-none tracking-widest text-neutral-400 uppercase mt-1">
-                            Draft Score
+                        >
+                            <span
+                                class={cn(
+                                    "text-xs font-medium leading-none",
+                                    isAlly()
+                                        ? "text-blue-400"
+                                        : "text-red-400",
+                                )}
+                            >
+                                {isAlly() ? "Ally" : "Opponent"}
+                            </span>
+                            <CountUp
+                                value={
+                                    rating() ? ratingToWinrate(rating()!) : 0.5
+                                }
+                                formatFn={(value) => (value * 100).toFixed(2)}
+                                class={cn(
+                                    "text-[26px] font-semibold tabular-nums leading-tight mt-0.5 transition-colors duration-500",
+                                    getRatingClass(rating() ?? 0),
+                                )}
+                            />
+                            <span class="text-[11px] text-zinc-400 leading-none mt-0.5">
+                                Draft Score
+                            </span>
+                        </div>
+                        <DamageDistributionBar team={props.team} />
+                    </ContextMenuTrigger>
+                    <TeamOptionsContextMenuContent team={props.team} />
+                </ContextMenu>
+
+                {/* 5 Pick Slots + Compact Bans Strip grouped closely */}
+                <div class="flex-1 min-h-0 overflow-y-auto px-2 py-2 flex flex-col">
+                    <div class="flex flex-col gap-1.5">
+                        <For each={[0, 1, 2, 3, 4]}>
+                            {(index) => (
+                                <Pick team={props.team} index={index} />
+                            )}
+                        </For>
+                    </div>
+
+                    <div class="mt-3 pt-3 border-t border-white/[0.06] px-0.5 pb-1 flex flex-col items-center gap-1.5 shrink-0">
+                        <span class="text-[11px] font-medium text-zinc-400 leading-none">
+                            Bans
                         </span>
-                    </span>
-                </ContextMenuTrigger>
-                <TeamOptionsContextMenuContent team={props.team} />
-            </ContextMenu>
-            <For each={[0, 1, 2, 3, 4]}>
-                {(index) => <Pick team={props.team} index={index} />}
-            </For>
-            <div class="shrink-0 flex items-center justify-center gap-2 px-2 py-2 border-t border-neutral-700">
-                <span class="uppercase text-lg leading-none text-neutral-400">
-                    Bans
-                </span>
-                <BanRow team={props.team} class="min-w-0" />
+                        <BanRow
+                            team={props.team}
+                            class="justify-center gap-[3px] min-[1440px]:gap-1"
+                        />
+                    </div>
+                </div>
+
+                <TeamOptions
+                    team={props.team}
+                    class="transition-opacity [@media(hover:hover)]:opacity-0 peer-hover/header:opacity-100 hover:opacity-100 has-focus-visible:opacity-100 has-data-expanded:opacity-100"
+                />
             </div>
-            <TeamOptions
-                team={props.team}
-                class={cn(
-                    "transition-opacity [@media(hover:hover)]:opacity-0 peer-hover/header:opacity-100 hover:opacity-100 has-focus-visible:opacity-100 has-data-expanded:opacity-100",
-                    hasDamageDistribution() && "top-1",
-                )}
-            />
-        </div>
+        </aside>
     );
 }

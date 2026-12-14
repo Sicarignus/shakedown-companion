@@ -2,8 +2,6 @@ import { Show } from "solid-js";
 import { overflowEllipsis } from "../../utils/strings";
 import { ChampionIcon } from "../icons/ChampionIcon";
 import { useDataset } from "../../contexts/DatasetContext";
-import { useUser } from "../../contexts/UserContext";
-import { championName } from "../../utils/i18n";
 
 interface Props {
     championKey: string;
@@ -13,16 +11,15 @@ interface Props {
 
 export default function ChampionCell(props: Props) {
     const { dataset } = useDataset();
-    const { config } = useUser();
 
     const championData = () => dataset()!.championData[props.championKey];
-    const name = () => championName(championData(), config);
+    const name = () => championData().name;
 
     return (
-        <div class="flex gap-2">
-            <ChampionIcon championKey={props.championKey} size={36} />
+        <div class="flex items-center gap-2.5">
+            <ChampionIcon championKey={props.championKey} size={34} />
             <Show when={!props.hideName}>
-                <span class="uppercase truncate">
+                <span class="text-sm font-medium text-gray-100 truncate">
                     {props.nameMaxLength
                         ? overflowEllipsis(name(), props.nameMaxLength)
                         : name()}

@@ -1,5 +1,16 @@
-import type { ScoreBreakdown } from "@draftgap/core/src/draft/analysis";
-import { formatSignedDelta } from "@draftgap/core/src/draft/analysis-view";
+import {
+    analyzeDraft,
+    type ScoreBreakdown,
+} from "@draftgap/core/src/draft/analysis";
+import {
+    type LaneBoardRow,
+    type SmoothedScalingCurve,
+    buildLaneBoardRows,
+    computeSmoothedScalingCurve,
+    computeTeamDamageForDatasets,
+    extractDraftInsights,
+    formatSignedDelta,
+} from "@draftgap/core/src/draft/analysis-view";
 import type {
     DraftHistoryEntry,
     DraftHistoryResult,
@@ -12,11 +23,17 @@ import {
     alignTeamToCanonicalSlots,
 } from "@draftgap/core/src/models/Role";
 import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import type { DraftGapConfig } from "@draftgap/core/src/models/user/Config";
-import { copyPngToClipboard, savePngFile } from "../api/lcu-api";
-import { championName } from "./i18n";
+import {
+    copyRenderedCanvasPng,
+    drawBitmapTile,
+    drawRoundedRectPath,
+    drawTruncatedText,
+    encodeCanvasPngBlob,
+    fillStrokeRoundedRect,
+    loadRemoteBitmap,
+    saveRenderedCanvasPng,
+} from "./pngExport";
 import { formatPatch } from "./strings";
-import { createErrorToast, createSuccessToast } from "./toast";
 
 export type DraftCardRenderInput = {
     createdAt: string;
@@ -28,179 +45,191 @@ export type DraftCardRenderInput = {
     draftScore: number;
     breakdown: ScoreBreakdown;
     result: DraftHistoryResult;
+    damageBadgeLabel?: string;
+    blend30DaysActive?: boolean;
+    laneBoardRows?: LaneBoardRow[];
+    scalingCurve?: SmoothedScalingCurve;
+    dataset30Days?: Dataset;
 };
 
 const CARD_WIDTH = 960;
-const CARD_HEIGHT = 540;
+const CARD_HEIGHT = 676;
 const CARD_SCALE = 2;
 
-const bitmapCache = new Map<string, Promise<ImageBitmap | null>>();
+const FONT_SANS = 'Inter, "Segoe UI", system-ui, -apple-system, sans-serif';
+const FONT_BRAND = '"Oswald", Inter, system-ui, sans-serif';
 
-function loadChampionBitmap(
-    version: string,
-    championId: string,
-): Promise<ImageBitmap | null> {
-    const cacheKey = `${version}:${championId}`;
-    const cached = bitmapCache.get(cacheKey);
-    if (cached) return cached;
-
-    const promise = (async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3500);
-        try {
-            const url = `https://ddragon.leagueoflegends.com/cdn/${version}/img/champion/${championId}.png`;
-            const res = await fetch(url, {
-                mode: "cors",
-                signal: controller.signal,
-            });
-            if (!res.ok) return null;
-            const blob = await res.blob();
-            return await createImageBitmap(blob);
-        } catch {
-            return null;
-        } finally {
-            clearTimeout(timer);
-        }
-    })();
-
-    bitmapCache.set(cacheKey, promise);
-    return promise;
-}
-
-function scoreColorHex(draftScore: number) {
-    if (draftScore < 45) return "#ff4e50";
-    if (draftScore < 48.5) return "#fcb1b2";
-    if (draftScore < 51.5) return "#fafafa";
-    if (draftScore < 53) return "#7ea4f4";
-    if (draftScore < 55) return "#3273fa";
-    return "#ff9b00";
-}
-
-function deltaColorHex(value: number) {
-    if (value >= 0.05) return "#60a5fa";
-    if (value <= -0.05) return "#f87171";
-    return "#d4d4d8";
-}
-
-function buildCanonicalCardRows(slots: readonly DraftHistorySlot[]) {
+function buildTeamCompMap(slots: readonly DraftHistorySlot[]) {
     const { lanes, overflow } = alignTeamToCanonicalSlots(slots);
-    const rows: (DraftHistorySlot | undefined)[] = lanes.map((c) => c?.item);
-    if (overflow.length > 0) {
-        const lastKnownIdx = rows.reduce(
-            (max, s, idx) => (s ? idx : max),
-            -1,
-        );
-        const emptyIndices = ROLES.filter((i) => !rows[i]).sort((a, b) => {
-            const aAfter = a > lastKnownIdx ? 0 : 1;
-            const bAfter = b > lastKnownIdx ? 0 : 1;
-            if (aAfter !== bAfter) return aAfter - bAfter;
-            return a - b;
-        });
-        for (let i = 0; i < overflow.length && i < emptyIndices.length; i++) {
-            rows[emptyIndices[i]!] = overflow[i]!.item;
+    const comp = new Map<Role, string>();
+    lanes.forEach((cell, idx) => {
+        if (cell) {
+            comp.set(idx as Role, cell.item.championKey);
+        }
+    });
+    for (const extra of overflow) {
+        const openRole = ROLES.find((r) => !comp.has(r));
+        if (openRole === undefined) break;
+        comp.set(openRole, extra.item.championKey);
+    }
+    return comp;
+}
+
+function computeMonotoneTangents(pts: readonly { x: number; y: number }[]) {
+    const n = pts.length;
+    const slopes: number[] = [];
+    for (let i = 0; i < n - 1; i++) {
+        const dx = pts[i + 1]!.x - pts[i]!.x;
+        slopes.push(dx !== 0 ? (pts[i + 1]!.y - pts[i]!.y) / dx : 0);
+    }
+    const tangents: number[] = new Array(n).fill(0);
+    if (n === 0) return tangents;
+    tangents[0] = slopes[0] ?? 0;
+    tangents[n - 1] = slopes[n - 2] ?? 0;
+    for (let i = 1; i < n - 1; i++) {
+        const d0 = slopes[i - 1]!;
+        const d1 = slopes[i]!;
+        tangents[i] = d0 * d1 <= 0 ? 0 : (d0 + d1) / 2;
+    }
+    for (let i = 0; i < n - 1; i++) {
+        const d = slopes[i]!;
+        if (Math.abs(d) < 1e-6) {
+            tangents[i] = 0;
+            tangents[i + 1] = 0;
+            continue;
+        }
+        const a = tangents[i]! / d;
+        const b = tangents[i + 1]! / d;
+        const s = a * a + b * b;
+        if (s > 9) {
+            const t = 3 / Math.sqrt(s);
+            tangents[i] = t * a * d;
+            tangents[i + 1] = t * b * d;
         }
     }
-    return rows;
+    return tangents;
 }
 
-function drawRoundedRect(
+function traceSmoothSpline(
     ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number,
+    pts: readonly { x: number; y: number }[],
 ) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    ctx.closePath();
+    if (pts.length === 0) return;
+    const tangents = computeMonotoneTangents(pts);
+    for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i]!;
+        const p1 = pts[i + 1]!;
+        const dx = (p1.x - p0.x) / 3;
+        const cp1x = p0.x + dx;
+        const cp1y = p0.y + tangents[i]! * dx;
+        const cp2x = p1.x - dx;
+        const cp2y = p1.y - tangents[i + 1]! * dx;
+        ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p1.x, p1.y);
+    }
 }
 
-function drawPortrait(
-    ctx: CanvasRenderingContext2D,
-    bitmap: ImageBitmap | null,
-    label: string,
-    x: number,
-    y: number,
-    size: number,
-    radius: number,
-    borderColor: string,
-    dimmed = false,
+function perfColorHex(delta: number, neutralThreshold = 0.05) {
+    if (!Number.isFinite(delta) || Math.abs(delta) < neutralThreshold) {
+        return "#D4D4D8";
+    }
+    return delta > 0 ? "#34D399" : "#FB7185";
+}
+
+function perfPillColors(delta: number) {
+    if (!Number.isFinite(delta) || Math.abs(delta) < 0.05) {
+        return {
+            bg: "#171A23",
+            border: "rgba(255, 255, 255, 0.08)",
+            text: "#D4D4D8",
+        };
+    }
+    if (delta > 0) {
+        return {
+            bg: "rgba(16, 185, 129, 0.12)",
+            border: "rgba(16, 185, 129, 0.28)",
+            text: "#34D399",
+        };
+    }
+    return {
+        bg: "rgba(244, 63, 94, 0.12)",
+        border: "rgba(244, 63, 94, 0.28)",
+        text: "#FB7185",
+    };
+}
+
+function resolveComputedCardExtras(
+    input: DraftCardRenderInput,
+    dataset: Dataset,
 ) {
-    ctx.save();
-    drawRoundedRect(ctx, x, y, size, size, radius);
-    ctx.fillStyle = "#141417";
-    ctx.fill();
-    ctx.clip();
+    const fullDataset = input.dataset30Days ?? dataset;
+    let laneBoardRows = input.laneBoardRows;
+    let scalingCurve = input.scalingCurve;
+    let damageBadgeLabel = input.damageBadgeLabel;
 
-    if (bitmap) {
-        if (dimmed) ctx.globalAlpha = 0.5;
-        const inset = bitmap.width * 0.045;
-        ctx.drawImage(
-            bitmap,
-            inset,
-            inset,
-            bitmap.width - inset * 2,
-            bitmap.height - inset * 2,
-            x,
-            y,
-            size,
-            size,
-        );
-        ctx.globalAlpha = 1;
-    } else {
-        const initials = label
-            .replace(/[^a-zA-Z0-9 ]/g, "")
-            .split(" ")
-            .filter(Boolean)
-            .slice(0, 2)
-            .map((part) => part[0]?.toUpperCase() ?? "")
-            .join("") || "?";
+    if (!laneBoardRows || !scalingCurve || damageBadgeLabel === undefined) {
+        const allyComp = buildTeamCompMap(input.allyTeam);
+        const enemyComp = buildTeamCompMap(input.opponentTeam);
 
-        ctx.fillStyle = "#26262a";
-        ctx.fillRect(x, y, size, size);
-        ctx.fillStyle = "#d4d4d8";
-        ctx.font = `700 ${Math.round(size * 0.36)}px "Oswald", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(initials, x + size / 2, y + size / 2 + 1);
+        if (!laneBoardRows) {
+            const allyAnalysis = analyzeDraft(
+                dataset,
+                fullDataset,
+                allyComp,
+                enemyComp,
+                { blend30DaysBase: true },
+            );
+            const enemyAnalysis = analyzeDraft(
+                dataset,
+                fullDataset,
+                enemyComp,
+                allyComp,
+                { blend30DaysBase: true },
+            );
+            laneBoardRows = buildLaneBoardRows(allyAnalysis, enemyAnalysis);
+
+            if (damageBadgeLabel === undefined) {
+                const allyDmg = computeTeamDamageForDatasets(
+                    dataset,
+                    allyComp,
+                    fullDataset,
+                );
+                const oppDmg = computeTeamDamageForDatasets(
+                    dataset,
+                    enemyComp,
+                    fullDataset,
+                );
+                const insights = extractDraftInsights({
+                    allyDraftAnalysis: allyAnalysis,
+                    allyDamage: allyDmg,
+                    opponentDamage: oppDmg,
+                });
+                damageBadgeLabel = insights.damageAlert.isSkewed
+                    ? insights.damageAlert.shortBadgeLabel
+                    : "";
+            }
+        }
+
+        if (!scalingCurve) {
+            scalingCurve = computeSmoothedScalingCurve(
+                allyComp,
+                enemyComp,
+                fullDataset,
+                dataset,
+                input.draftScore,
+            );
+        }
     }
-    ctx.restore();
 
-    ctx.save();
-    drawRoundedRect(ctx, x, y, size, size, radius);
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-    ctx.restore();
-}
-
-function formatCardDate(iso: string) {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
-    const hh = String(d.getHours()).padStart(2, "0");
-    const min = String(d.getMinutes()).padStart(2, "0");
-    return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
-}
-
-function uint8ToBase64(bytes: Uint8Array | Uint8ClampedArray) {
-    const chunkSize = 0x4000;
-    const chunks: string[] = [];
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-        chunks.push(
-            String.fromCharCode(...bytes.subarray(i, i + chunkSize)),
-        );
-    }
-    return btoa(chunks.join(""));
+    return {
+        laneBoardRows,
+        scalingCurve,
+        damageBadgeLabel: damageBadgeLabel || undefined,
+    };
 }
 
 async function renderDraftCardCanvas(
     input: DraftCardRenderInput,
     dataset: Dataset,
-    config: DraftGapConfig,
 ) {
     try {
         await document.fonts?.ready;
@@ -208,9 +237,16 @@ async function renderDraftCardCanvas(
         // Ignore font readiness issues cleanly
     }
 
+    const { laneBoardRows, scalingCurve, damageBadgeLabel } =
+        resolveComputedCardExtras(input, dataset);
+
     const keysToLoad = new Set<string>();
     for (const s of [...input.allyTeam, ...input.opponentTeam]) {
         if (s.championKey) keysToLoad.add(s.championKey);
+    }
+    for (const row of laneBoardRows) {
+        if (row.ally?.championKey) keysToLoad.add(row.ally.championKey);
+        if (row.enemy?.championKey) keysToLoad.add(row.enemy.championKey);
     }
     for (const b of [...input.allyBans, ...input.opponentBans]) {
         if (b) keysToLoad.add(b);
@@ -224,7 +260,8 @@ async function renderDraftCardCanvas(
                 bitmapByKey.set(key, null);
                 return;
             }
-            const bmp = await loadChampionBitmap(dataset.version, champ.id);
+            const url = `https://ddragon.leagueoflegends.com/cdn/${dataset.version}/img/champion/${champ.id}.png`;
+            const bmp = await loadRemoteBitmap(url);
             bitmapByKey.set(key, bmp);
         }),
     );
@@ -240,481 +277,819 @@ async function renderDraftCardCanvas(
 
     ctx.scale(CARD_SCALE, CARD_SCALE);
 
-    // Background with subtle atmospheric vignette
-    ctx.fillStyle = "#101010";
+    // Obsidian Canvas Base
+    ctx.fillStyle = "#090A0E";
     ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-    const glow = ctx.createRadialGradient(
-        CARD_WIDTH * 0.5,
-        0,
-        20,
-        CARD_WIDTH * 0.5,
-        0,
-        520,
-    );
-    glow.addColorStop(0, "rgba(59, 130, 246, 0.14)");
-    glow.addColorStop(1, "rgba(16, 16, 16, 0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+    const padX = 24;
+    const contentW = CARD_WIDTH - padX * 2;
 
-    // Outer card frame
-    drawRoundedRect(ctx, 16, 16, CARD_WIDTH - 32, CARD_HEIGHT - 32, 12);
-    ctx.fillStyle = "#151517";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Header band
-    const padX = 36;
-    ctx.fillStyle = "#f4f4f4";
-    ctx.font = '700 30px "Oswald", sans-serif';
+    // 1. Header
     ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText("SHAKEDOWN", padX, 30);
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#F4F4F5";
+    ctx.font = `600 22px ${FONT_BRAND}`;
+    ctx.fillText("SHAKEDOWN", padX, 34);
 
-    // Metadata subtitle
-    const patchLabel = `PATCH ${formatPatch(input.patch)}`;
-    const dateLabel = formatCardDate(input.createdAt);
-    ctx.fillStyle = "#a1a1aa";
-    ctx.font = '600 12px "OpenSans", sans-serif';
-    ctx.fillText(`${patchLabel}   •   ${dateLabel}`, padX, 66);
+    let headerLeftCursor = padX + ctx.measureText("SHAKEDOWN").width + 12;
 
-    // Optional Result pill
-    if (input.result === "win" || input.result === "loss" || input.result === "pending") {
-        const resultLabel = input.result.toUpperCase();
-        const pillColors =
+    if (
+        input.result === "win" ||
+        input.result === "loss" ||
+        input.result === "pending"
+    ) {
+        const resultLabel =
             input.result === "win"
-                ? { bg: "rgba(34, 197, 94, 0.18)", border: "#22c55e", text: "#86efac" }
+                ? "Win"
                 : input.result === "loss"
-                  ? { bg: "rgba(239, 68, 68, 0.18)", border: "#ef4444", text: "#fca5a5" }
-                  : { bg: "rgba(245, 158, 11, 0.18)", border: "#f59e0b", text: "#fde68a" };
-
-        const badgeX = 204;
-        const badgeY = 35;
-        const badgeW = resultLabel === "PENDING" ? 68 : 52;
-        const badgeH = 22;
-        drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 5);
-        ctx.fillStyle = pillColors.bg;
-        ctx.fill();
-        ctx.strokeStyle = pillColors.border;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        ctx.fillStyle = pillColors.text;
-        ctx.font = '700 12px "OpenSans", sans-serif';
+                  ? "Loss"
+                  : "Pending";
+        const colors =
+            input.result === "win"
+                ? {
+                      bg: "rgba(16, 185, 129, 0.14)",
+                      border: "rgba(16, 185, 129, 0.35)",
+                      text: "#34D399",
+                  }
+                : input.result === "loss"
+                  ? {
+                        bg: "rgba(244, 63, 94, 0.14)",
+                        border: "rgba(244, 63, 94, 0.35)",
+                        text: "#FB7185",
+                    }
+                  : {
+                        bg: "rgba(251, 191, 36, 0.12)",
+                        border: "rgba(251, 191, 36, 0.3)",
+                        text: "#FCD34D",
+                    };
+        ctx.font = `600 11.5px ${FONT_SANS}`;
+        const pw = ctx.measureText(resultLabel).width + 16;
+        fillStrokeRoundedRect(
+            ctx,
+            headerLeftCursor,
+            23,
+            pw,
+            22,
+            6,
+            colors.bg,
+            colors.border,
+        );
+        ctx.fillStyle = colors.text;
         ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(resultLabel, badgeX + badgeW / 2, badgeY + badgeH / 2 + 0.5);
+        ctx.fillText(resultLabel, headerLeftCursor + pw / 2, 34.5);
+        headerLeftCursor += pw + 10;
     }
 
-    // Header right: Draft Score + Signed Delta + Breakdown
-    const rightX = CARD_WIDTH - padX;
+    // Header right: Patch + optional 30D Blend badge
+    let headerRightCursor = CARD_WIDTH - padX;
+    if (input.blend30DaysActive) {
+        const blendText = "30D Blend";
+        ctx.font = `500 11.5px ${FONT_SANS}`;
+        const bw = ctx.measureText(blendText).width + 16;
+        const bx = headerRightCursor - bw;
+        fillStrokeRoundedRect(
+            ctx,
+            bx,
+            23,
+            bw,
+            22,
+            6,
+            "rgba(251, 191, 36, 0.1)",
+            "rgba(251, 191, 36, 0.25)",
+        );
+        ctx.fillStyle = "#FCD34D";
+        ctx.textAlign = "center";
+        ctx.fillText(blendText, bx + bw / 2, 34.5);
+        headerRightCursor = bx - 10;
+    }
+
     ctx.textAlign = "right";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = "#a1a1aa";
-    ctx.font = '600 11px "OpenSans", sans-serif';
-    ctx.fillText("ALLY DRAFT SCORE", rightX, 28);
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = `500 12px ${FONT_SANS}`;
+    ctx.fillText(`Patch ${formatPatch(input.patch)}`, headerRightCursor, 34.5);
 
-    const scoreDeltaText = formatSignedDelta(input.draftScore - 50, 2);
-    ctx.font = '700 16px "OpenSans", sans-serif';
-    const deltaBadgeW = ctx.measureText(scoreDeltaText).width + 14;
-    const deltaBadgeX = rightX - deltaBadgeW;
-    const deltaBadgeY = 48;
+    // 2. Verdict Card
+    const verdictY = 58;
+    const verdictH = 110;
+    fillStrokeRoundedRect(
+        ctx,
+        padX,
+        verdictY,
+        contentW,
+        verdictH,
+        12,
+        "#101218",
+        "rgba(255, 255, 255, 0.08)",
+    );
 
-    drawRoundedRect(ctx, deltaBadgeX, deltaBadgeY, deltaBadgeW, 24, 5);
-    ctx.fillStyle = "#1e1e22";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    const allyPct = Math.max(0, Math.min(100, input.draftScore));
+    const enemyPct = 100 - allyPct;
+    const edge = allyPct - 50;
 
-    ctx.fillStyle = deltaColorHex(input.draftScore - 50);
+    // Hero numbers + center Advantage pill
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#60A5FA";
+    ctx.font = `600 24px ${FONT_SANS}`;
+    const allyNumStr = `${allyPct.toFixed(2)}%`;
+    ctx.fillText(allyNumStr, padX + 20, verdictY + 34);
+    const allyNumW = ctx.measureText(allyNumStr).width;
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = `500 12px ${FONT_SANS}`;
+    ctx.fillText("Ally", padX + 20 + allyNumW + 8, verdictY + 33);
+
+    // Opponent right
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#F87171";
+    ctx.font = `600 24px ${FONT_SANS}`;
+    const enemyNumStr = `${enemyPct.toFixed(2)}%`;
+    ctx.fillText(enemyNumStr, padX + contentW - 20, verdictY + 34);
+    const enemyNumW = ctx.measureText(enemyNumStr).width;
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = `500 12px ${FONT_SANS}`;
+    ctx.fillText("Opponent", padX + contentW - 20 - enemyNumW - 8, verdictY + 33);
+
+    // Center Advantage Pill
+    const advLabel =
+        Math.abs(edge) < 0.2
+            ? `Even ${edge >= 0 ? "+" : ""}${edge.toFixed(2)}%`
+            : edge > 0
+              ? `Ally +${edge.toFixed(2)}%`
+              : `Opponent +${Math.abs(edge).toFixed(2)}%`;
+    const advStyle =
+        Math.abs(edge) < 0.2
+            ? {
+                  bg: "#171A23",
+                  border: "rgba(255, 255, 255, 0.08)",
+                  text: "#D4D4D8",
+              }
+            : edge > 0
+              ? {
+                    bg: "rgba(59, 130, 246, 0.12)",
+                    border: "rgba(59, 130, 246, 0.3)",
+                    text: "#93C5FD",
+                }
+              : {
+                    bg: "rgba(239, 68, 68, 0.12)",
+                    border: "rgba(239, 68, 68, 0.3)",
+                    text: "#FCA5A5",
+                };
+    ctx.font = `500 12px ${FONT_SANS}`;
+    const advW = ctx.measureText(advLabel).width + 20;
+    const advX = CARD_WIDTH / 2 - advW / 2;
+    fillStrokeRoundedRect(
+        ctx,
+        advX,
+        verdictY + 14,
+        advW,
+        24,
+        6,
+        advStyle.bg,
+        advStyle.border,
+    );
+    ctx.fillStyle = advStyle.text;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(
-        scoreDeltaText,
-        deltaBadgeX + deltaBadgeW / 2,
-        deltaBadgeY + 12.5,
-    );
+    ctx.fillText(advLabel, CARD_WIDTH / 2, verdictY + 26.5);
 
-    ctx.textAlign = "right";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = scoreColorHex(input.draftScore);
-    ctx.font = '700 32px "Oswald", sans-serif';
-    ctx.fillText(`${input.draftScore.toFixed(2)}%`, deltaBadgeX - 10, 42);
+    // 8px Split Bar with 50% notch
+    const barX = padX + 20;
+    const barW = contentW - 40;
+    const barY = verdictY + 48;
+    const barH = 8;
+    const clampedSplit = Math.max(0.2, Math.min(0.8, allyPct / 100));
+    const allyFillW = barW * clampedSplit;
 
-    // Compact signed breakdown pills row (e.g. Base +1.4 · MU -0.6 · Duo +4.4)
-    const breakdownItems = [
-        { label: "Base", value: input.breakdown.base },
-        { label: "MU", value: input.breakdown.matchups },
-        { label: "Duo", value: input.breakdown.synergy },
+    ctx.save();
+    drawRoundedRectPath(ctx, barX, barY, barW, barH, 4);
+    ctx.clip();
+    ctx.fillStyle = "#3B82F6";
+    ctx.fillRect(barX, barY, allyFillW, barH);
+    ctx.fillStyle = "#EF4444";
+    ctx.fillRect(barX + allyFillW, barY, barW - allyFillW, barH);
+    ctx.restore();
+
+    // 50% Notch
+    ctx.fillStyle = "#090A0E";
+    ctx.fillRect(barX + barW / 2 - 1.5, barY - 1, 3, barH + 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.fillRect(barX + barW / 2 - 0.5, barY, 1, barH);
+
+    // Metrics Strip Divider
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX + 20, verdictY + 69);
+    ctx.lineTo(padX + contentW - 20, verdictY + 69);
+    ctx.stroke();
+
+    const verdictMetrics = [
+        { label: "Base Strength", val: input.breakdown.base },
+        { label: "5v5 Matchups", val: input.breakdown.matchups },
+        { label: "Team Synergy", val: input.breakdown.synergy },
         ...(Math.abs(input.breakdown.blindPick) >= 0.05
-            ? [{ label: "Blind", value: input.breakdown.blindPick }]
+            ? [{ label: "Blind Risk", val: input.breakdown.blindPick }]
             : []),
     ];
-    let chipCursorX = rightX;
-    ctx.font = '600 11px "OpenSans", sans-serif';
-    for (let i = breakdownItems.length - 1; i >= 0; i--) {
-        const item = breakdownItems[i]!;
-        const text = `${item.label} ${formatSignedDelta(item.value, 1)}`;
-        const tw = ctx.measureText(text).width + 14;
-        const chipX = chipCursorX - tw;
-        const chipY = 82;
 
-        drawRoundedRect(ctx, chipX, chipY, tw, 20, 4);
-        ctx.fillStyle = "#1e1e22";
-        ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-        ctx.lineWidth = 1;
-        ctx.stroke();
+    let metricX = padX + 20;
+    const metricY = verdictY + 90;
+    verdictMetrics.forEach((m, idx) => {
+        if (idx > 0) {
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+            ctx.beginPath();
+            ctx.moveTo(metricX - 10, metricY - 8);
+            ctx.lineTo(metricX - 10, metricY + 8);
+            ctx.stroke();
+        }
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#9CA3AF";
+        ctx.font = `500 11.5px ${FONT_SANS}`;
+        ctx.fillText(m.label, metricX, metricY);
+        const lw = ctx.measureText(m.label).width;
 
-        ctx.fillStyle = deltaColorHex(item.value);
+        const valStr = formatSignedDelta(m.val);
+        ctx.fillStyle = perfColorHex(m.val);
+        ctx.font = `600 12.5px ${FONT_SANS}`;
+        ctx.fillText(valStr, metricX + lw + 6, metricY);
+        const vw = ctx.measureText(valStr).width;
+        metricX += lw + vw + 26;
+    });
+
+    if (damageBadgeLabel) {
+        ctx.font = `500 11px ${FONT_SANS}`;
+        const dw = Math.min(260, ctx.measureText(damageBadgeLabel).width + 18);
+        const dx = padX + contentW - 20 - dw;
+        fillStrokeRoundedRect(
+            ctx,
+            dx,
+            metricY - 11,
+            dw,
+            22,
+            6,
+            "rgba(251, 191, 36, 0.1)",
+            "rgba(251, 191, 36, 0.22)",
+        );
+        ctx.fillStyle = "#FCD34D";
+        ctx.textAlign = "center";
+        drawTruncatedText(ctx, damageBadgeLabel, dx + dw / 2, metricY + 0.5, dw - 12);
+    }
+
+    // 3. 5v5 Lane Board Panel
+    const boardY = 178;
+    const boardH = 322;
+    fillStrokeRoundedRect(
+        ctx,
+        padX,
+        boardY,
+        contentW,
+        boardH,
+        12,
+        "#101218",
+        "rgba(255, 255, 255, 0.08)",
+    );
+
+    // Table Header Bar
+    const headerH = 32;
+    ctx.save();
+    drawRoundedRectPath(ctx, padX, boardY, contentW, boardH, 12);
+    ctx.clip();
+    ctx.fillStyle = "#13161E";
+    ctx.fillRect(padX, boardY, contentW, headerH);
+    ctx.restore();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.beginPath();
+    ctx.moveTo(padX, boardY + headerH);
+    ctx.lineTo(padX + contentW, boardY + headerH);
+    ctx.stroke();
+
+    // Ally Team Header Left
+    fillStrokeRoundedRect(ctx, padX + 18, boardY + 10, 4, 12, 2, "#3B82F6");
+    ctx.fillStyle = "#E4E4E7";
+    ctx.font = `600 11.5px ${FONT_SANS}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Ally Team", padX + 28, boardY + headerH / 2 + 0.5);
+
+    // Center Lane 1v1 Header
+    ctx.fillStyle = "#9CA3AF";
+    ctx.textAlign = "center";
+    ctx.fillText("Lane 1v1", CARD_WIDTH / 2, boardY + headerH / 2 + 0.5);
+
+    // Opponent Team Header Right
+    fillStrokeRoundedRect(
+        ctx,
+        padX + contentW - 22,
+        boardY + 10,
+        4,
+        12,
+        2,
+        "#EF4444",
+    );
+    ctx.fillStyle = "#E4E4E7";
+    ctx.textAlign = "right";
+    ctx.fillText("Opponent Team", padX + contentW - 28, boardY + headerH / 2 + 0.5);
+
+    const rowStartY = boardY + headerH;
+    const rowH = 58;
+    const centerColHalfW = 54;
+
+    for (let i = 0; i < 5; i++) {
+        const row = laneBoardRows[i];
+        const ry = rowStartY + i * rowH;
+
+        if (i > 0) {
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+            ctx.beginPath();
+            ctx.moveTo(padX + 16, ry);
+            ctx.lineTo(padX + contentW - 16, ry);
+            ctx.stroke();
+        }
+
+        const role = row?.role ?? (i as Role);
+        const roleLabel = SHORT_ROLE_LABELS[role] ?? "FLEX";
+
+        // Center Lane 1v1
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(text, chipX + tw / 2, chipY + 10.5);
-        chipCursorX = chipX - 6;
-    }
+        ctx.fillStyle = "#9CA3AF";
+        ctx.font = `600 10.5px ${FONT_SANS}`;
+        ctx.fillText(roleLabel, CARD_WIDTH / 2, ry + 19);
 
-    // Divider line below header
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-    ctx.beginPath();
-    ctx.moveTo(padX, 114);
-    ctx.lineTo(CARD_WIDTH - padX, 114);
-    ctx.stroke();
+        const lane1v1 = row?.lane1v1;
+        let laneStr = "—";
+        let laneCol = "#52525B";
+        if (lane1v1) {
+            if (Math.abs(lane1v1.allyDelta) < 0.05) {
+                laneStr = "0.00";
+                laneCol = "#9CA3AF";
+            } else if (lane1v1.allyDelta > 0) {
+                laneStr = `◀ +${lane1v1.allyDelta.toFixed(2)}`;
+                laneCol = "#60A5FA";
+            } else {
+                laneStr = `+${Math.abs(lane1v1.allyDelta).toFixed(2)} ▶`;
+                laneCol = "#F87171";
+            }
+        }
+        ctx.fillStyle = laneCol;
+        ctx.font = `600 11.5px ${FONT_SANS}`;
+        ctx.fillText(laneStr, CARD_WIDTH / 2, ry + 38);
 
-    // Two 5-player team columns ordered canonically (TOP -> JGL -> MID -> BOT -> SUP)
-    const allyRows = buildCanonicalCardRows(input.allyTeam);
-    const enemyRows = buildCanonicalCardRows(input.opponentTeam);
+        // Helper to draw side (Ally left, Opponent right)
+        const drawSide = (isEnemy: boolean) => {
+            const side = isEnemy ? row?.enemy : row?.ally;
+            const sideLeft = isEnemy
+                ? CARD_WIDTH / 2 + centerColHalfW + 8
+                : padX + 18;
+            const sideRight = isEnemy
+                ? padX + contentW - 18
+                : CARD_WIDTH / 2 - centerColHalfW - 8;
 
-    const colGap = 24;
-    const colWidth = (CARD_WIDTH - padX * 2 - colGap) / 2;
-    const teams: {
-        title: string;
-        accent: string;
-        x: number;
-        slots: (DraftHistorySlot | undefined)[];
-        alignRight: boolean;
-    }[] = [
-        {
-            title: "ALLY TEAM",
-            accent: "#3b82f6",
-            x: padX,
-            slots: allyRows,
-            alignRight: false,
-        },
-        {
-            title: "OPPONENT TEAM",
-            accent: "#ef4444",
-            x: padX + colWidth + colGap,
-            slots: enemyRows,
-            alignRight: true,
-        },
-    ];
-
-    const startY = 128;
-    const rowHeight = 56;
-    const rowGap = 6;
-
-    for (const team of teams) {
-        ctx.textAlign = team.alignRight ? "right" : "left";
-        ctx.textBaseline = "top";
-        ctx.fillStyle = team.accent;
-        ctx.font = '700 15px "Oswald", sans-serif';
-        ctx.fillText(
-            team.title,
-            team.alignRight ? team.x + colWidth : team.x,
-            startY,
-        );
-
-        for (let i = 0; i < 5; i++) {
-            const slot = team.slots[i];
-            const rowY = startY + 24 + i * (rowHeight + rowGap);
-
-            drawRoundedRect(ctx, team.x, rowY, colWidth, rowHeight, 8);
-            ctx.fillStyle = "#19191c";
-            ctx.fill();
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
-            ctx.lineWidth = 1;
-            ctx.stroke();
-
-            // Team side accent bar
-            drawRoundedRect(
-                ctx,
-                team.alignRight ? team.x + colWidth - 3 : team.x,
-                rowY + 8,
-                3,
-                rowHeight - 16,
-                1.5,
-            );
-            ctx.fillStyle = slot ? team.accent : "rgba(255, 255, 255, 0.1)";
-            ctx.fill();
-
-            if (!slot) {
-                const laneFallback = SHORT_ROLE_LABELS[i as Role] ?? "EMPTY";
-                ctx.fillStyle = "#52525b";
-                ctx.font = '600 14px "Oswald", sans-serif';
-                ctx.textAlign = "center";
-                ctx.textBaseline = "middle";
-                ctx.fillText(
-                    `— ${laneFallback} —`,
-                    team.x + colWidth / 2,
-                    rowY + rowHeight / 2,
-                );
-                continue;
+            if (!side) {
+                const slot = (isEnemy
+                    ? buildTeamCompMap(input.opponentTeam)
+                    : buildTeamCompMap(input.allyTeam)
+                ).get(role);
+                if (!slot) {
+                    ctx.fillStyle = "#52525B";
+                    ctx.font = `500 11.5px ${FONT_SANS}`;
+                    ctx.textAlign = isEnemy ? "right" : "left";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(
+                        `Open ${roleLabel}`,
+                        isEnemy ? sideRight : sideLeft,
+                        ry + rowH / 2,
+                    );
+                    return;
+                }
             }
 
-            const champ = dataset.championData[slot.championKey];
-            const name = champ ? championName(champ, config) : slot.championKey;
-            const bmp = bitmapByKey.get(slot.championKey) ?? null;
+            if (!side) return;
 
-            const iconSize = 42;
-            const iconX = team.alignRight
-                ? team.x + colWidth - 14 - iconSize
-                : team.x + 14;
-            const iconY = rowY + (rowHeight - iconSize) / 2;
+            const champ = dataset.championData[side.championKey];
+            const name = champ?.name ?? side.championKey;
+            const bmp = bitmapByKey.get(side.championKey) ?? null;
 
-            drawPortrait(
+            const iconSize = 36;
+            const iconY = ry + (rowH - iconSize) / 2;
+            const iconX = isEnemy ? sideRight - iconSize : sideLeft;
+
+            drawBitmapTile(ctx, bmp, name, iconX, iconY, iconSize, 7, {
+                borderColor: "rgba(255, 255, 255, 0.1)",
+            });
+
+            // Impact Pill nearest center (+ = Emerald, - = Soft Rose on BOTH teams!)
+            const pillText = formatSignedDelta(side.netDelta);
+            const pillStyle = perfPillColors(side.netDelta);
+            const pillW = 58;
+            const pillH = 24;
+            const pillX = isEnemy ? sideLeft : sideRight - pillW;
+            const pillY = ry + (rowH - pillH) / 2;
+
+            fillStrokeRoundedRect(
                 ctx,
-                bmp,
-                name,
-                iconX,
-                iconY,
-                iconSize,
+                pillX,
+                pillY,
+                pillW,
+                pillH,
                 6,
-                "rgba(255, 255, 255, 0.16)",
+                pillStyle.bg,
+                pillStyle.border,
             );
-
-            // Role pill
-            const roleLabel =
-                slot.role !== undefined ? SHORT_ROLE_LABELS[slot.role] : "FLEX";
-            const pillW = 42;
-            const pillH = 22;
-            const pillX = team.alignRight
-                ? team.x + 14
-                : team.x + colWidth - 14 - pillW;
-            const pillY = rowY + (rowHeight - pillH) / 2;
-
-            drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4);
-            ctx.fillStyle = "#242429";
-            ctx.fill();
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-            ctx.lineWidth = 1;
-            ctx.stroke();
-
-            ctx.fillStyle = slot.role !== undefined ? "#d4d4d8" : "#71717a";
-            ctx.font = '700 11px "OpenSans", sans-serif';
+            ctx.fillStyle = pillStyle.text;
+            ctx.font = `600 11.5px ${FONT_SANS}`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.fillText(roleLabel, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+            ctx.fillText(pillText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
 
-            // Champion Name
-            const textX = team.alignRight ? iconX - 14 : iconX + iconSize + 14;
-            ctx.fillStyle = "#f4f4f5";
-            ctx.font = '600 19px "Oswald", sans-serif';
-            ctx.textAlign = team.alignRight ? "right" : "left";
+            // Champion Name & Base · MU · Duo
+            const textAnchorX = isEnemy ? iconX - 10 : iconX + iconSize + 10;
+            const availTextW = Math.max(
+                80,
+                isEnemy
+                    ? textAnchorX - (pillX + pillW + 8)
+                    : pillX - 8 - textAnchorX,
+            );
+
+            ctx.textAlign = isEnemy ? "right" : "left";
             ctx.textBaseline = "middle";
-            ctx.fillText(name.toUpperCase(), textX, rowY + rowHeight / 2 + 1);
+            ctx.fillStyle = "#F4F4F5";
+            ctx.font = `500 13px ${FONT_SANS}`;
+            drawTruncatedText(ctx, name, textAnchorX, ry + 20, availTextW);
+
+            // Sub-metrics: Base +X · MU +X · Duo +X
+            const subParts = [
+                { k: "Base ", v: side.baseDelta },
+                { k: "MU ", v: side.matchup5v5Delta },
+                { k: "Duo ", v: side.duoDelta },
+            ];
+            ctx.font = `500 10.5px ${FONT_SANS}`;
+            if (!isEnemy) {
+                let sx = textAnchorX;
+                for (let pIdx = 0; pIdx < subParts.length; pIdx++) {
+                    const sp = subParts[pIdx]!;
+                    if (pIdx > 0) {
+                        ctx.fillStyle = "#52525B";
+                        ctx.fillText(" · ", sx, ry + 39);
+                        sx += ctx.measureText(" · ").width;
+                    }
+                    ctx.fillStyle = "#9CA3AF";
+                    ctx.fillText(sp.k, sx, ry + 39);
+                    sx += ctx.measureText(sp.k).width;
+                    const vStr = formatSignedDelta(sp.v);
+                    ctx.fillStyle = perfColorHex(sp.v);
+                    ctx.fillText(vStr, sx, ry + 39);
+                    sx += ctx.measureText(vStr).width;
+                }
+            } else {
+                let sx = textAnchorX;
+                for (let pIdx = subParts.length - 1; pIdx >= 0; pIdx--) {
+                    const sp = subParts[pIdx]!;
+                    const vStr = formatSignedDelta(sp.v);
+                    ctx.fillStyle = perfColorHex(sp.v);
+                    ctx.fillText(vStr, sx, ry + 39);
+                    sx -= ctx.measureText(vStr).width;
+
+                    ctx.fillStyle = "#9CA3AF";
+                    ctx.fillText(sp.k, sx, ry + 39);
+                    sx -= ctx.measureText(sp.k).width;
+
+                    if (pIdx > 0) {
+                        ctx.fillStyle = "#52525B";
+                        ctx.fillText(" · ", sx, ry + 39);
+                        sx -= ctx.measureText(" · ").width;
+                    }
+                }
+            }
+        };
+
+        drawSide(false);
+        drawSide(true);
+    }
+
+    // 4. Power Curve Card (Canvas 2D Line Chart around 50%)
+    const curveY = 510;
+    const curveH = 146;
+    fillStrokeRoundedRect(
+        ctx,
+        padX,
+        curveY,
+        contentW,
+        curveH,
+        12,
+        "#101218",
+        "rgba(255, 255, 255, 0.08)",
+    );
+
+    const tempo = scalingCurve.tempoCallout;
+    const hasCurve = scalingCurve.points.some(
+        (p) => p.allyValidCount > 0 || p.enemyValidCount > 0,
+    );
+
+    // Header Row (32px)
+    const curveHeaderMidY = curveY + 17;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#F3F4F6";
+    ctx.font = `600 13px ${FONT_SANS}`;
+    ctx.fillText("Power Curve", padX + 18, curveHeaderMidY);
+    const titleW = ctx.measureText("Power Curve").width;
+
+    // Right-aligned Early / Mid / Late stats (measure first so headline truncates cleanly)
+    let phaseStripLeftX = padX + contentW - 18;
+    if (hasCurve) {
+        const phases = [
+            { label: "Early (0–20m) ", val: tempo.earlyDeltaPct },
+            { label: "Mid (25–30m) ", val: tempo.midDeltaPct },
+            { label: "Late (35+m) ", val: tempo.lateDeltaPct },
+        ];
+        const parts: { text: string; color: string; font: string; width: number }[] = [];
+        for (let idx = 0; idx < phases.length; idx++) {
+            const ph = phases[idx]!;
+            if (idx > 0) {
+                const f = `500 12px ${FONT_SANS}`;
+                ctx.font = f;
+                const sep = " · ";
+                parts.push({
+                    text: sep,
+                    color: "#3F3F46",
+                    font: f,
+                    width: ctx.measureText(sep).width,
+                });
+            }
+            const labelFont = `500 12px ${FONT_SANS}`;
+            ctx.font = labelFont;
+            parts.push({
+                text: ph.label,
+                color: "#9CA3AF",
+                font: labelFont,
+                width: ctx.measureText(ph.label).width,
+            });
+            const valFont = `600 12px ${FONT_SANS}`;
+            ctx.font = valFont;
+            const vStr = `${formatSignedDelta(ph.val, 1)}%`;
+            const vColor =
+                Math.abs(ph.val) < 0.35
+                    ? "#D4D4D8"
+                    : ph.val > 0
+                      ? "#60A5FA"
+                      : "#F87171";
+            parts.push({
+                text: vStr,
+                color: vColor,
+                font: valFont,
+                width: ctx.measureText(vStr).width,
+            });
+        }
+        const totalStripW = parts.reduce((acc, p) => acc + p.width, 0);
+        let sx = padX + contentW - 18 - totalStripW;
+        phaseStripLeftX = sx - 16;
+        ctx.textAlign = "left";
+        for (const part of parts) {
+            ctx.font = part.font;
+            ctx.fillStyle = part.color;
+            ctx.fillText(part.text, sx, curveHeaderMidY);
+            sx += part.width;
         }
     }
 
-    // Bottom Bans Strip
-    const bansBarY = 468;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    if (hasCurve && tempo.headline) {
+        const headlineX = padX + 18 + titleW + 12;
+        const maxHeadlineW = phaseStripLeftX - headlineX;
+        if (maxHeadlineW > 60) {
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#9CA3AF";
+            ctx.font = `500 12px ${FONT_SANS}`;
+            drawTruncatedText(
+                ctx,
+                tempo.headline,
+                headlineX,
+                curveHeaderMidY,
+                maxHeadlineW,
+            );
+        }
+    }
+
+    // Subtle divider under card header
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(padX, bansBarY - 10);
-    ctx.lineTo(CARD_WIDTH - padX, bansBarY - 10);
+    ctx.moveTo(padX + 16, curveY + 32);
+    ctx.lineTo(padX + contentW - 16, curveY + 32);
     ctx.stroke();
 
-    const drawBanGroup = (
-        bans: (string | null)[],
-        label: string,
-        x: number,
-        alignRight: boolean,
-    ) => {
-        const iconSize = 30;
-        const iconGap = 6;
-        const totalIconsW = 5 * iconSize + 4 * iconGap;
-
-        ctx.fillStyle = "#a1a1aa";
-        ctx.font = '600 12px "Oswald", sans-serif';
+    if (!hasCurve) {
+        ctx.textAlign = "center";
         ctx.textBaseline = "middle";
+        ctx.fillStyle = "#71717A";
+        ctx.font = `500 12px ${FONT_SANS}`;
+        ctx.fillText(
+            "Add champions to Ally and Opponent teams to plot the power curve",
+            CARD_WIDTH / 2,
+            curveY + 32 + (curveH - 32) / 2,
+        );
+    } else {
+        const bucketLabels = ["0–20m", "20–25m", "25–30m", "30–35m", "35+m"];
+        const curvePts = scalingCurve.points.slice(0, 5);
+        const vals = curvePts.map((p) => p.anchoredWinratePct);
 
-        if (alignRight) {
-            ctx.textAlign = "right";
-            ctx.fillText(
-                label,
-                x + colWidth - totalIconsW - 10,
-                bansBarY + iconSize / 2 + 1,
-            );
-        } else {
-            ctx.textAlign = "left";
-            ctx.fillText(label, x, bansBarY + iconSize / 2 + 1);
+        const maxDeviation = Math.max(
+            4,
+            ...vals.map((v) => Math.abs(v - 50)),
+        );
+        const halfRange = Math.max(
+            6,
+            Math.min(25, Math.ceil((maxDeviation + 1.5) / 2) * 2),
+        );
+
+        const plotLeft = padX + 54;
+        const plotRight = padX + contentW - 26;
+        const plotTop = curveY + 44;
+        const plotBottom = curveY + curveH - 24;
+        const y50 = (plotTop + plotBottom) / 2;
+        const halfPlotH = (plotBottom - plotTop) / 2;
+
+        const valToY = (val: number) =>
+            y50 - ((val - 50) / halfRange) * halfPlotH;
+
+        const xPadding = 34;
+        const stepX =
+            curvePts.length > 1
+                ? (plotRight - plotLeft - xPadding * 2) / (curvePts.length - 1)
+                : 0;
+        const coords = curvePts.map((p, idx) => ({
+            x: plotLeft + xPadding + idx * stepX,
+            y: valToY(p.anchoredWinratePct),
+            val: p.anchoredWinratePct,
+            label: bucketLabels[idx] ?? `T${idx + 1}`,
+        }));
+
+        // Faint horizontal gridlines (top, upper-mid, lower-mid, bottom)
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+        ctx.lineWidth = 1;
+        for (const frac of [-1, -0.5, 0.5, 1]) {
+            const gy = y50 - frac * halfPlotH;
+            ctx.beginPath();
+            ctx.moveTo(plotLeft, gy);
+            ctx.lineTo(plotRight, gy);
+            ctx.stroke();
         }
+        ctx.restore();
 
-        const iconsStartX = alignRight
-            ? x + colWidth - totalIconsW
-            : x + 78;
+        // Subtle Y-axis labels & 50% baseline label
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#52525B";
+        ctx.font = `500 9.5px ${FONT_SANS}`;
+        ctx.fillText(`${(50 + halfRange).toFixed(0)}%`, plotLeft - 8, plotTop);
+        ctx.fillText(`${(50 - halfRange).toFixed(0)}%`, plotLeft - 8, plotBottom);
 
-        for (let i = 0; i < 5; i++) {
-            const key = bans[i];
-            const bx = iconsStartX + i * (iconSize + iconGap);
-            const by = bansBarY;
+        ctx.fillStyle = "#71717A";
+        ctx.font = `600 10px ${FONT_SANS}`;
+        ctx.fillText("50%", plotLeft - 8, y50);
 
-            if (!key) {
-                drawRoundedRect(ctx, bx, by, iconSize, iconSize, 4);
-                ctx.fillStyle = "#19191c";
-                ctx.fill();
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-                ctx.lineWidth = 1;
-                ctx.stroke();
-                continue;
+        // Dashed 50% reference line
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(plotLeft, y50);
+        ctx.lineTo(plotRight, y50);
+        ctx.stroke();
+        ctx.restore();
+
+        // Two-color area fill & curve line clipped above / below 50%
+        const drawHalf = (isAbove: boolean) => {
+            if (coords.length < 2) return;
+            ctx.save();
+            ctx.beginPath();
+            if (isAbove) {
+                ctx.rect(
+                    plotLeft - 6,
+                    plotTop - 10,
+                    plotRight - plotLeft + 12,
+                    y50 - (plotTop - 10),
+                );
+            } else {
+                ctx.rect(
+                    plotLeft - 6,
+                    y50,
+                    plotRight - plotLeft + 12,
+                    plotBottom + 10 - y50,
+                );
+            }
+            ctx.clip();
+
+            // Area Gradient Fill
+            const grad = isAbove
+                ? ctx.createLinearGradient(0, plotTop, 0, y50)
+                : ctx.createLinearGradient(0, y50, 0, plotBottom);
+            if (isAbove) {
+                grad.addColorStop(0, "rgba(59, 130, 246, 0.30)");
+                grad.addColorStop(1, "rgba(59, 130, 246, 0.02)");
+            } else {
+                grad.addColorStop(0, "rgba(239, 68, 68, 0.02)");
+                grad.addColorStop(1, "rgba(239, 68, 68, 0.30)");
             }
 
-            const champ = dataset.championData[key];
-            const name = champ ? championName(champ, config) : key;
-            const bmp = bitmapByKey.get(key) ?? null;
-
-            drawPortrait(
-                ctx,
-                bmp,
-                name,
-                bx,
-                by,
-                iconSize,
-                4,
-                "rgba(239, 68, 68, 0.45)",
-                true,
-            );
-
-            // Subtle ban slash
-            ctx.save();
-            ctx.strokeStyle = "rgba(239, 68, 68, 0.75)";
-            ctx.lineWidth = 1.5;
             ctx.beginPath();
-            ctx.moveTo(bx + 4, by + iconSize - 4);
-            ctx.lineTo(bx + iconSize - 4, by + 4);
+            ctx.moveTo(coords[0]!.x, y50);
+            ctx.lineTo(coords[0]!.x, coords[0]!.y);
+            traceSmoothSpline(ctx, coords);
+            ctx.lineTo(coords[coords.length - 1]!.x, y50);
+            ctx.closePath();
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            // 2px Line Stroke
+            ctx.beginPath();
+            ctx.moveTo(coords[0]!.x, coords[0]!.y);
+            traceSmoothSpline(ctx, coords);
+            ctx.strokeStyle = isAbove ? "#3B82F6" : "#EF4444";
+            ctx.lineWidth = 2;
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.stroke();
+
+            ctx.restore();
+        };
+
+        drawHalf(true);
+        drawHalf(false);
+
+        // 5 Data points & X-axis labels
+        for (const pt of coords) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = pt.val >= 50 ? "#3B82F6" : "#EF4444";
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = "#101218";
             ctx.stroke();
             ctx.restore();
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#71717A";
+            ctx.font = `500 10.5px ${FONT_SANS}`;
+            ctx.fillText(pt.label, pt.x, plotBottom + 13);
         }
-    };
-
-    drawBanGroup(input.allyBans, "ALLY BANS", padX, false);
-    drawBanGroup(
-        input.opponentBans,
-        "ENEMY BANS",
-        padX + colWidth + colGap,
-        true,
-    );
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png"),
-    );
-    if (!blob) {
-        throw new Error("Failed to encode draft card as PNG");
     }
 
+    const blob = await encodeCanvasPngBlob(canvas);
     return { canvas, ctx, blob };
 }
+
+export type DraftCardExportOptions = {
+    laneBoardRows?: LaneBoardRow[];
+    scalingCurve?: SmoothedScalingCurve;
+    damageBadgeLabel?: string;
+    blend30DaysActive?: boolean;
+    dataset30Days?: Dataset;
+};
 
 export async function copyDraftCardPng(
     input: DraftCardRenderInput,
     dataset: Dataset,
-    config: DraftGapConfig,
     isDesktop: boolean,
-) {
+    options?: DraftCardExportOptions,
+): Promise<boolean> {
+    const merged: DraftCardRenderInput = { ...input, ...options };
     try {
         const { canvas, ctx, blob } = await renderDraftCardCanvas(
-            input,
+            merged,
             dataset,
-            config,
         );
-
-        if (isDesktop) {
-            const pngBytes = new Uint8Array(await blob.arrayBuffer());
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            await copyPngToClipboard(
-                uint8ToBase64(pngBytes),
-                uint8ToBase64(imageData.data),
-                canvas.width,
-                canvas.height,
-            );
-            createSuccessToast(
-                "PNG Copied",
-                "Discord-ready draft card copied to clipboard.",
-            );
-            return;
-        }
-
-        if (
-            typeof navigator === "undefined" ||
-            !navigator.clipboard?.write ||
-            typeof ClipboardItem === "undefined"
-        ) {
-            throw new Error("Image clipboard is unavailable in this browser");
-        }
-
-        await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": blob }),
-        ]);
-        createSuccessToast(
-            "PNG Copied",
+        return await copyRenderedCanvasPng(
+            canvas,
+            ctx,
+            blob,
+            isDesktop,
             "Discord-ready draft card copied to clipboard.",
         );
     } catch (err) {
-        console.error("Failed to copy draft card PNG:", err);
-        createErrorToast(
-            "Copy PNG Failed",
-            err instanceof Error
-                ? err.message
-                : "Could not copy PNG image to clipboard.",
-        );
+        console.error("Failed to prepare draft card PNG:", err);
+        return false;
     }
 }
 
 export async function saveDraftCardPng(
     input: DraftCardRenderInput,
     dataset: Dataset,
-    config: DraftGapConfig,
     isDesktop: boolean,
-) {
-    try {
-        const { blob } = await renderDraftCardCanvas(input, dataset, config);
-        const dateTag = input.createdAt.slice(0, 10) || "draft";
-        const patchTag = formatPatch(input.patch).replace(/[^0-9.]/g, "");
-        const defaultFilename = `shakedown-draft-${patchTag || "lol"}-${dateTag}.png`;
-
-        if (isDesktop) {
-            const pngBytes = new Uint8Array(await blob.arrayBuffer());
-            const savedPath = await savePngFile(
-                uint8ToBase64(pngBytes),
-                defaultFilename,
-            );
-            if (savedPath) {
-                createSuccessToast(
-                    "PNG Saved",
-                    `Saved draft card to ${savedPath}.`,
-                );
-            }
-            return;
-        }
-
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = defaultFilename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        createSuccessToast("PNG Saved", `Downloaded ${defaultFilename}.`);
-    } catch (err) {
-        console.error("Failed to save draft card PNG:", err);
-        createErrorToast(
-            "Save PNG Failed",
-            err instanceof Error ? err.message : "Could not save PNG file.",
-        );
-    }
+    options?: DraftCardExportOptions,
+): Promise<void> {
+    const merged: DraftCardRenderInput = { ...input, ...options };
+    const { blob } = await renderDraftCardCanvas(merged, dataset);
+    const dateTag = merged.createdAt.slice(0, 10) || "draft";
+    const patchTag = formatPatch(merged.patch).replace(/[^0-9.]/g, "");
+    const defaultFilename = `shakedown-draft-${patchTag || "lol"}-${dateTag}.png`;
+    await saveRenderedCanvasPng(blob, defaultFilename, isDesktop, "draft card");
 }
 
 export function entryToDraftCardInput(

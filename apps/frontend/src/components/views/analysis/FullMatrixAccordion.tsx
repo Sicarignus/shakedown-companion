@@ -1,6 +1,4 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import { Icon } from "solid-heroicons";
-import { chevronDown, chevronUp } from "solid-heroicons/solid";
 import type {
     AnalyzeDuoResult,
     AnalyzeMatchupResult,
@@ -10,248 +8,346 @@ import {
     formatSignedDelta,
     ratingToDeltaScore,
 } from "@draftgap/core/src/draft/analysis-view";
-import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
-import { Team } from "@draftgap/core/src/models/Team";
+import type { Team } from "@draftgap/core/src/models/Team";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
-import { useUser } from "../../../contexts/UserContext";
-import { championName } from "../../../utils/i18n";
-import { getDeltaClass } from "../../../utils/rating";
+import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
-import { ButtonGroup } from "../../common/ButtonGroup";
 import { Dialog } from "../../common/Dialog";
 import { HoverBadge } from "../../common/HoverBadge";
 import { WinrateDecompositionDialog } from "../../dialogs/WinrateDecompositionDialog";
 import { ChampionIcon } from "../../icons/ChampionIcon";
 import { RoleIcon } from "../../icons/roles/RoleIcon";
+// eslint-disable-next-line
+tooltip;
 
 type Props = {
     analysis: DraftResult | undefined;
     onClickChampion?: (team: Team, championKey: string) => void;
 };
 
-type MatchupFilterMode = "all" | "lane" | "cross";
+type MatchupFilter = "all" | "lane" | "cross";
 
-type ModalPayload = {
-    games: number;
-    wins: number;
-    rating: number;
-};
+const LOW_SAMPLE_GAMES = 1000;
 
-function DeltaBar(props: { delta: number; maxAbs: number }) {
-    const pct = () =>
+function LowSamplePill() {
+    return (
+        <span
+            class="px-1.5 py-0.5 rounded text-[10px] font-medium leading-none text-amber-300/80 bg-amber-400/10 border border-amber-400/20 shrink-0 cursor-default"
+            // @ts-ignore
+            use:tooltip={{
+                content:
+                    "Low pairwise sample size for this specific matchup — higher variance even with 30D stabilization.",
+            }}
+        >
+            Low sample
+        </span>
+    );
+}
+
+function DivergingMatchupBar(props: { delta: number; maxAbs: number }) {
+    const halfPct = () =>
         props.maxAbs > 0
-            ? Math.min(100, (Math.abs(props.delta) / props.maxAbs) * 100)
+            ? Math.min(50, (Math.abs(props.delta) / props.maxAbs) * 50)
             : 0;
-    const isNeutral = () => Math.abs(props.delta) <= 0.1;
+    const isAlly = () => props.delta > 0.02;
+    const isEnemy = () => props.delta < -0.02;
 
     return (
-        <div class="w-16 sm:w-24 h-2 rounded-full bg-neutral-900 border border-white/10 overflow-hidden shrink-0">
-            <div
-                class={cn(
-                    "h-full rounded-full transition-all duration-200",
-                    isNeutral()
-                        ? "bg-neutral-500"
-                        : props.delta > 0
-                          ? "bg-blue-500"
-                          : "bg-red-500",
-                )}
-                style={{ width: `${pct()}%` }}
-            />
+        <div class="relative w-20 sm:w-28 h-1.5 rounded-full bg-white/[0.06] overflow-hidden shrink-0">
+            <div class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-px bg-white/25 z-10" />
+            <Show when={isAlly()}>
+                <div
+                    class="absolute inset-y-0 bg-blue-500 rounded-r-full transition-all duration-200"
+                    style={{ left: "50%", width: `${halfPct()}%` }}
+                />
+            </Show>
+            <Show when={isEnemy()}>
+                <div
+                    class="absolute inset-y-0 bg-red-500 rounded-l-full transition-all duration-200"
+                    style={{ right: "50%", width: `${halfPct()}%` }}
+                />
+            </Show>
         </div>
     );
 }
 
+function DivergingSynergyBar(props: { delta: number; maxAbs: number }) {
+    const halfPct = () =>
+        props.maxAbs > 0
+            ? Math.min(50, (Math.abs(props.delta) / props.maxAbs) * 50)
+            : 0;
+    const isPositive = () => props.delta > 0.02;
+    const isNegative = () => props.delta < -0.02;
+
+    return (
+        <div class="relative w-16 sm:w-24 h-1.5 rounded-full bg-white/[0.06] overflow-hidden shrink-0">
+            <div class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-px bg-white/25 z-10" />
+            <Show when={isPositive()}>
+                <div
+                    class="absolute inset-y-0 bg-emerald-500 rounded-r-full transition-all duration-200"
+                    style={{ left: "50%", width: `${halfPct()}%` }}
+                />
+            </Show>
+            <Show when={isNegative()}>
+                <div
+                    class="absolute inset-y-0 bg-rose-400 rounded-l-full transition-all duration-200"
+                    style={{ right: "50%", width: `${halfPct()}%` }}
+                />
+            </Show>
+        </div>
+    );
+}
+
+function matchupTextClass(delta: number) {
+    if (!Number.isFinite(delta) || Math.abs(delta) < 0.05) {
+        return "text-zinc-400";
+    }
+    return delta > 0 ? "text-blue-400" : "text-red-400";
+}
+
+function synergyTextClass(delta: number) {
+    if (!Number.isFinite(delta) || Math.abs(delta) < 0.05) {
+        return "text-zinc-400";
+    }
+    return delta > 0 ? "text-emerald-400" : "text-rose-400";
+}
+
 export function FullMatrixAccordion(props: Props) {
     const { dataset } = useDataset();
-    const { config } = useUser();
     const { isAllyHovered } = useDraftAnalysis();
 
     const [expanded, setExpanded] = createSignal(false);
     const [matchupFilter, setMatchupFilter] =
-        createSignal<MatchupFilterMode>("all");
-    const [modalOpen, setModalOpen] = createSignal(false);
-    const [chosenResult, setChosenResult] = createSignal<ModalPayload>();
+        createSignal<MatchupFilter>("all");
+    const [decompositionOpen, setDecompositionOpen] = createSignal(false);
+    const [chosenResult, setChosenResult] = createSignal<{
+        rating: number;
+        games: number;
+        wins: number;
+    }>();
 
-    const champName = (key: string) => {
-        const champ = dataset()?.championData[key];
-        return champ ? championName(champ, config) : key;
+    const champName = (key: string) => dataset()?.championData[key]?.name ?? key;
+
+    const openDecomposition = (result: {
+        rating: number;
+        games: number;
+        wins: number;
+    }) => {
+        setChosenResult({
+            rating: result.rating,
+            games: result.games,
+            wins: result.wins,
+        });
+        setDecompositionOpen(true);
     };
 
     const allMatchups = createMemo(() => {
-        const raw = props.analysis?.matchupRating.matchupResults ?? [];
-        return [...raw]
-            .map((m) => ({
-                ...m,
-                delta: ratingToDeltaScore(m.rating),
-                isDirect: m.roleA === m.roleB,
-            }))
-            .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+        const list = props.analysis?.matchupRating.matchupResults ?? [];
+        return [...list].sort(
+            (a, b) =>
+                Math.abs(ratingToDeltaScore(b.rating)) -
+                Math.abs(ratingToDeltaScore(a.rating)),
+        );
     });
 
     const filteredMatchups = createMemo(() => {
         const mode = matchupFilter();
-        const items = allMatchups();
-        if (mode === "lane") return items.filter((m) => m.isDirect);
-        if (mode === "cross") return items.filter((m) => !m.isDirect);
-        return items;
+        return allMatchups().filter((m) => {
+            if (mode === "lane") return m.roleA === m.roleB;
+            if (mode === "cross") return m.roleA !== m.roleB;
+            return true;
+        });
     });
+
+    const allyDuos = createMemo(() => {
+        const list = props.analysis?.allyDuoRating.duoResults ?? [];
+        return [...list].sort(
+            (a, b) =>
+                Math.abs(ratingToDeltaScore(b.rating)) -
+                Math.abs(ratingToDeltaScore(a.rating)),
+        );
+    });
+
+    const enemyDuos = createMemo(() => {
+        const list = props.analysis?.enemyDuoRating.duoResults ?? [];
+        return [...list].sort(
+            (a, b) =>
+                Math.abs(ratingToDeltaScore(b.rating)) -
+                Math.abs(ratingToDeltaScore(a.rating)),
+        );
+    });
+
+    const totalDuoCount = createMemo(
+        () => allyDuos().length + enemyDuos().length,
+    );
 
     const maxMatchupAbs = createMemo(() =>
         Math.max(
-            0.25,
-            ...filteredMatchups().map((m) => Math.abs(m.delta)),
+            0.5,
+            ...allMatchups().map((m) => Math.abs(ratingToDeltaScore(m.rating))),
         ),
-    );
-
-    const sortDuosByMagnitude = (duos: readonly AnalyzeDuoResult[]) =>
-        [...duos]
-            .map((d) => ({
-                ...d,
-                delta: ratingToDeltaScore(d.rating),
-            }))
-            .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
-
-    const allyDuos = createMemo(() =>
-        sortDuosByMagnitude(props.analysis?.allyDuoRating.duoResults ?? []),
-    );
-    const enemyDuos = createMemo(() =>
-        sortDuosByMagnitude(props.analysis?.enemyDuoRating.duoResults ?? []),
     );
 
     const maxDuoAbs = createMemo(() =>
         Math.max(
-            0.25,
-            ...allyDuos().map((d) => Math.abs(d.delta)),
-            ...enemyDuos().map((d) => Math.abs(d.delta)),
+            0.5,
+            ...allyDuos().map((d) => Math.abs(ratingToDeltaScore(d.rating))),
+            ...enemyDuos().map((d) => Math.abs(ratingToDeltaScore(d.rating))),
         ),
     );
 
-    const totalDuosCount = () => allyDuos().length + enemyDuos().length;
-
-    const openStatsModal = (payload: ModalPayload) => {
-        setChosenResult(payload);
-        setModalOpen(true);
-    };
-
-    const DuoList = (listProps: {
-        team: Team;
-        title: string;
-        items: ReturnType<typeof allyDuos>;
-    }) => (
-        <div class="rounded-lg border border-white/10 bg-[#141416] overflow-hidden">
-            <div class="flex items-center justify-between px-3.5 py-2.5 border-b border-white/10 bg-neutral-900/70">
-                <span
-                    class={cn(
-                        "text-sm uppercase tracking-wider font-semibold",
-                        listProps.team === "ally"
-                            ? "text-blue-400"
-                            : "text-red-400",
-                    )}
-                >
-                    {listProps.title} ({listProps.items.length})
-                </span>
-                <span class="text-[11px] font-body text-neutral-500">
-                    Sorted by |impact|
-                </span>
+    const renderDuoColumn = (
+        title: string,
+        team: Team,
+        duos: AnalyzeDuoResult[],
+    ) => (
+        <div class="flex flex-col min-w-0">
+            <div class="flex items-center justify-between pb-2.5 border-b border-white/[0.06]">
+                <div class="flex items-center gap-2">
+                    <span
+                        class={cn(
+                            "w-1.5 h-3 rounded-full shrink-0",
+                            team === "ally" ? "bg-blue-500" : "bg-red-500",
+                        )}
+                    />
+                    <h4 class="text-xs font-semibold text-zinc-200">
+                        {title} ({duos.length})
+                    </h4>
+                </div>
             </div>
 
             <Show
-                when={listProps.items.length > 0}
+                when={duos.length > 0}
                 fallback={
-                    <div class="px-4 py-6 text-center text-xs font-body text-neutral-500">
-                        Pick 2+ champions to view duo synergies.
+                    <div class="py-4 text-xs text-zinc-500">
+                        Add at least 2 {team === "ally" ? "ally" : "opponent"}{" "}
+                        champions to inspect team synergies.
                     </div>
                 }
             >
-                <div class="divide-y divide-white/[0.06]">
-                    <For each={listProps.items}>
-                        {(duo) => (
-                            <div
-                                class={cn(
-                                    "flex items-center justify-between gap-2 px-3.5 py-2 hover:bg-white/[0.03] transition-colors",
-                                    listProps.team === "ally" &&
-                                        (isAllyHovered(
-                                            duo.championKeyA,
-                                            duo.roleA,
-                                        ) ||
-                                            isAllyHovered(
-                                                duo.championKeyB,
-                                                duo.roleB,
-                                            )) &&
-                                        "bg-amber-500/5",
-                                )}
-                            >
-                                <div class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                                    <button
-                                        type="button"
-                                        class="flex items-center gap-1.5 hover:text-neutral-100 text-neutral-200 transition"
-                                        onClick={() =>
-                                            props.onClickChampion?.(
-                                                listProps.team,
-                                                duo.championKeyA,
-                                            )
-                                        }
-                                    >
-                                        <RoleIcon
-                                            role={duo.roleA}
-                                            class="w-3.5 h-3.5 opacity-75 shrink-0"
-                                        />
-                                        <ChampionIcon
-                                            championKey={duo.championKeyA}
-                                            size={24}
-                                            class="shrink-0"
-                                        />
-                                        <span class="text-sm uppercase">
-                                            {champName(duo.championKeyA)}
-                                        </span>
-                                    </button>
-                                    <span class="text-xs font-body text-neutral-500">
-                                        +
-                                    </span>
-                                    <button
-                                        type="button"
-                                        class="flex items-center gap-1.5 hover:text-neutral-100 text-neutral-200 transition"
-                                        onClick={() =>
-                                            props.onClickChampion?.(
-                                                listProps.team,
-                                                duo.championKeyB,
-                                            )
-                                        }
-                                    >
-                                        <RoleIcon
-                                            role={duo.roleB}
-                                            class="w-3.5 h-3.5 opacity-75 shrink-0"
-                                        />
-                                        <ChampionIcon
-                                            championKey={duo.championKeyB}
-                                            size={24}
-                                            class="shrink-0"
-                                        />
-                                        <span class="text-sm uppercase">
-                                            {champName(duo.championKeyB)}
-                                        </span>
-                                    </button>
-                                </div>
+                <div class="flex flex-col divide-y divide-white/[0.05]">
+                    <For each={duos}>
+                        {(duo) => {
+                            const delta = () => ratingToDeltaScore(duo.rating);
+                            return (
+                                <div class="py-2 flex items-center justify-between gap-2.5 min-w-0 hover:bg-white/[0.015] transition-colors">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                props.onClickChampion?.(
+                                                    team,
+                                                    duo.championKeyA,
+                                                )
+                                            }
+                                            class={cn(
+                                                "inline-flex items-center gap-1.5 min-w-0 text-[13px] font-medium text-zinc-100 transition-colors",
+                                                team === "ally"
+                                                    ? "hover:text-blue-300"
+                                                    : "hover:text-red-300",
+                                            )}
+                                        >
+                                            <RoleIcon
+                                                role={duo.roleA}
+                                                class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                            />
+                                            <ChampionIcon
+                                                championKey={duo.championKeyA}
+                                                size={20}
+                                                class="rounded shrink-0"
+                                            />
+                                            <span class="truncate">
+                                                {champName(duo.championKeyA)}
+                                            </span>
+                                        </button>
 
-                                <div class="flex items-center gap-2.5 shrink-0">
-                                    <DeltaBar
-                                        delta={duo.delta}
-                                        maxAbs={maxDuoAbs()}
-                                    />
-                                    <button
-                                        type="button"
-                                        class={cn(
-                                            "w-16 text-right text-sm font-body font-semibold tabular-nums hover:underline",
-                                            getDeltaClass(duo.delta, 0.15),
-                                        )}
-                                        onClick={() => openStatsModal(duo)}
-                                    >
-                                        {formatSignedDelta(duo.delta)}
-                                    </button>
+                                        <Show
+                                            when={
+                                                team === "ally" &&
+                                                isAllyHovered(
+                                                    duo.championKeyA,
+                                                    duo.roleA,
+                                                )
+                                            }
+                                        >
+                                            <HoverBadge compact />
+                                        </Show>
+
+                                        <span class="text-xs text-zinc-500 shrink-0">
+                                            +
+                                        </span>
+
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                props.onClickChampion?.(
+                                                    team,
+                                                    duo.championKeyB,
+                                                )
+                                            }
+                                            class={cn(
+                                                "inline-flex items-center gap-1.5 min-w-0 text-[13px] font-medium text-zinc-200 transition-colors",
+                                                team === "ally"
+                                                    ? "hover:text-blue-300"
+                                                    : "hover:text-red-300",
+                                            )}
+                                        >
+                                            <RoleIcon
+                                                role={duo.roleB}
+                                                class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                            />
+                                            <ChampionIcon
+                                                championKey={duo.championKeyB}
+                                                size={20}
+                                                class="rounded shrink-0"
+                                            />
+                                            <span class="truncate">
+                                                {champName(duo.championKeyB)}
+                                            </span>
+                                        </button>
+
+                                        <Show
+                                            when={
+                                                team === "ally" &&
+                                                isAllyHovered(
+                                                    duo.championKeyB,
+                                                    duo.roleB,
+                                                )
+                                            }
+                                        >
+                                            <HoverBadge compact />
+                                        </Show>
+
+                                        <Show
+                                            when={duo.games < LOW_SAMPLE_GAMES}
+                                        >
+                                            <LowSamplePill />
+                                        </Show>
+                                    </div>
+
+                                    <div class="flex items-center gap-2.5 shrink-0">
+                                        <DivergingSynergyBar
+                                            delta={delta()}
+                                            maxAbs={maxDuoAbs()}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                openDecomposition(duo)
+                                            }
+                                            class={cn(
+                                                "w-12 text-right text-[13px] font-semibold tabular-nums hover:underline",
+                                                synergyTextClass(delta()),
+                                            )}
+                                            title="Inspect sample & decomposition"
+                                        >
+                                            {formatSignedDelta(delta())}
+                                        </button>
+                                    </div>
                                 </div>
-                            </div>
-                        )}
+                            );
+                        }}
                     </For>
                 </div>
             </Show>
@@ -259,206 +355,245 @@ export function FullMatrixAccordion(props: Props) {
     );
 
     return (
-        <section class="rounded-xl border border-neutral-700/80 bg-primary overflow-hidden">
-            <button
-                type="button"
-                aria-expanded={expanded()}
-                class="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
-                onClick={() => setExpanded((v) => !v)}
-            >
-                <div class="flex flex-wrap items-center gap-2.5">
-                    <span class="text-lg uppercase tracking-wide text-neutral-100">
-                        {expanded() ? "Hide Full Matrix" : "Show Full Matrix"} — All{" "}
-                        {allMatchups().length} Matchups & {totalDuosCount()} Duos
-                    </span>
-                    <span class="text-xs font-body text-neutral-400">
-                        Sorted by largest |impact| first
-                    </span>
-                </div>
-                <Icon
-                    path={expanded() ? chevronUp : chevronDown}
-                    class="w-5 h-5 text-neutral-400 shrink-0"
-                />
-            </button>
+        <>
+            <section class="bg-[#101218] border border-white/[0.06] rounded-xl overflow-hidden">
+                {/* Accordion Header */}
+                <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                        type="button"
+                        aria-expanded={expanded()}
+                        onClick={() => setExpanded((prev) => !prev)}
+                        class="flex items-center gap-2.5 text-left group min-w-0"
+                    >
+                        <svg
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                            class={cn(
+                                "w-4 h-4 text-zinc-400 group-hover:text-zinc-200 transition-transform duration-150 shrink-0",
+                                expanded() && "rotate-90 text-zinc-200",
+                            )}
+                            aria-hidden="true"
+                        >
+                            <path
+                                fill-rule="evenodd"
+                                d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                                clip-rule="evenodd"
+                            />
+                        </svg>
+                        <span class="text-sm font-semibold text-zinc-100 tracking-tight">
+                            Full Matchup & Synergy Matrix
+                        </span>
+                        <span class="px-2 py-0.5 rounded bg-[#171A23] border border-white/[0.06] text-[11px] font-medium text-zinc-400 tabular-nums">
+                            {allMatchups().length} Matchups & {totalDuoCount()}{" "}
+                            Duos
+                        </span>
+                    </button>
 
-            <Show when={expanded()}>
-                <div class="border-t border-white/10 p-4 flex flex-col gap-5">
-                    {/* Matchups Matrix */}
-                    <div class="rounded-lg border border-white/10 bg-[#141416] overflow-hidden">
-                        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/10 bg-neutral-900/70">
-                            <span class="text-sm uppercase tracking-wider font-semibold text-neutral-200">
-                                Matchups ({filteredMatchups().length})
-                            </span>
-                            <ButtonGroup
-                                options={[
+                    {/* Segmented Filter */}
+                    <Show when={expanded()}>
+                        <div
+                            class="bg-[#090A0E] p-0.5 rounded-lg border border-white/[0.06] inline-flex items-center gap-0.5"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <For
+                                each={[
                                     {
+                                        id: "all" as MatchupFilter,
                                         label: `All (${allMatchups().length})`,
-                                        value: "all" as MatchupFilterMode,
                                     },
                                     {
+                                        id: "lane" as MatchupFilter,
                                         label: "Lane 1v1",
-                                        value: "lane" as MatchupFilterMode,
                                     },
                                     {
+                                        id: "cross" as MatchupFilter,
                                         label: "Cross-Role",
-                                        value: "cross" as MatchupFilterMode,
                                     },
                                 ]}
-                                size="sm"
-                                selected={matchupFilter()}
-                                onChange={setMatchupFilter}
-                            />
+                            >
+                                {(opt) => (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMatchupFilter(opt.id)}
+                                        class={cn(
+                                            "px-2.5 py-1 rounded-md text-xs font-medium tabular-nums transition-colors",
+                                            matchupFilter() === opt.id
+                                                ? "bg-[#1F2430] text-zinc-100"
+                                                : "text-zinc-400 hover:text-zinc-200",
+                                        )}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                )}
+                            </For>
+                        </div>
+                    </Show>
+                </div>
+
+                {/* Expanded Content */}
+                <Show when={expanded()}>
+                    <div class="border-t border-white/[0.06] px-5 py-4 flex flex-col gap-6">
+                        {/* Matchup Rows */}
+                        <div class="flex flex-col">
+                            <Show
+                                when={filteredMatchups().length > 0}
+                                fallback={
+                                    <div class="py-4 text-xs text-zinc-500">
+                                        No matchup pairs match this filter yet.
+                                    </div>
+                                }
+                            >
+                                <div class="flex flex-col divide-y divide-white/[0.05]">
+                                    <For each={filteredMatchups()}>
+                                        {(m: AnalyzeMatchupResult) => {
+                                            const delta = () =>
+                                                ratingToDeltaScore(m.rating);
+                                            const isDirectLane = () =>
+                                                m.roleA === m.roleB;
+                                            return (
+                                                <div class="py-2 flex items-center justify-between gap-3 min-w-0 hover:bg-white/[0.015] transition-colors">
+                                                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                props.onClickChampion?.(
+                                                                    "ally",
+                                                                    m.championKeyA,
+                                                                )
+                                                            }
+                                                            class="inline-flex items-center gap-1.5 min-w-0 text-[13px] font-medium text-zinc-100 hover:text-blue-300 transition-colors"
+                                                        >
+                                                            <RoleIcon
+                                                                role={m.roleA}
+                                                                class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                                            />
+                                                            <ChampionIcon
+                                                                championKey={
+                                                                    m.championKeyA
+                                                                }
+                                                                size={22}
+                                                                class="rounded shrink-0"
+                                                            />
+                                                            <span class="truncate">
+                                                                {champName(
+                                                                    m.championKeyA,
+                                                                )}
+                                                            </span>
+                                                        </button>
+
+                                                        <Show
+                                                            when={isAllyHovered(
+                                                                m.championKeyA,
+                                                                m.roleA,
+                                                            )}
+                                                        >
+                                                            <HoverBadge compact />
+                                                        </Show>
+
+                                                        <span class="text-xs text-zinc-500 shrink-0">
+                                                            vs
+                                                        </span>
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                props.onClickChampion?.(
+                                                                    "opponent",
+                                                                    m.championKeyB,
+                                                                )
+                                                            }
+                                                            class="inline-flex items-center gap-1.5 min-w-0 text-[13px] font-medium text-zinc-200 hover:text-red-300 transition-colors"
+                                                        >
+                                                            <RoleIcon
+                                                                role={m.roleB}
+                                                                class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                                            />
+                                                            <ChampionIcon
+                                                                championKey={
+                                                                    m.championKeyB
+                                                                }
+                                                                size={22}
+                                                                class="rounded shrink-0"
+                                                            />
+                                                            <span class="truncate">
+                                                                {champName(
+                                                                    m.championKeyB,
+                                                                )}
+                                                            </span>
+                                                        </button>
+
+                                                        <Show
+                                                            when={isDirectLane()}
+                                                        >
+                                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-medium leading-none text-zinc-300 bg-[#171A23] border border-white/[0.08] shrink-0">
+                                                                1v1
+                                                            </span>
+                                                        </Show>
+
+                                                        <Show
+                                                            when={
+                                                                m.games <
+                                                                LOW_SAMPLE_GAMES
+                                                            }
+                                                        >
+                                                            <LowSamplePill />
+                                                        </Show>
+                                                    </div>
+
+                                                    <div class="flex items-center gap-3 shrink-0">
+                                                        <DivergingMatchupBar
+                                                            delta={delta()}
+                                                            maxAbs={maxMatchupAbs()}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                openDecomposition(
+                                                                    m,
+                                                                )
+                                                            }
+                                                            class={cn(
+                                                                "w-14 text-right text-[13px] font-semibold tabular-nums hover:underline",
+                                                                matchupTextClass(
+                                                                    delta(),
+                                                                ),
+                                                            )}
+                                                            title="Inspect sample & decomposition"
+                                                        >
+                                                            {formatSignedDelta(
+                                                                delta(),
+                                                            )}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        }}
+                                    </For>
+                                </div>
+                            </Show>
                         </div>
 
-                        <Show
-                            when={filteredMatchups().length > 0}
-                            fallback={
-                                <div class="px-4 py-6 text-center text-xs font-body text-neutral-500">
-                                    No matchups in this filter view.
-                                </div>
-                            }
-                        >
-                            <div class="divide-y divide-white/[0.06]">
-                                <For each={filteredMatchups()}>
-                                    {(m: AnalyzeMatchupResult & { delta: number; isDirect: boolean }) => (
-                                        <div
-                                            class={cn(
-                                                "flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3.5 py-2 hover:bg-white/[0.03] transition-colors",
-                                                isAllyHovered(
-                                                    m.championKeyA,
-                                                    m.roleA,
-                                                ) && "bg-amber-500/5",
-                                            )}
-                                        >
-                                            <div class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                                                <button
-                                                    type="button"
-                                                    class="flex items-center gap-1.5 text-neutral-100 hover:text-blue-300 transition"
-                                                    onClick={() =>
-                                                        props.onClickChampion?.(
-                                                            "ally",
-                                                            m.championKeyA,
-                                                        )
-                                                    }
-                                                >
-                                                    <RoleIcon
-                                                        role={m.roleA}
-                                                        class="w-3.5 h-3.5 opacity-80 shrink-0"
-                                                    />
-                                                    <ChampionIcon
-                                                        championKey={
-                                                            m.championKeyA
-                                                        }
-                                                        size={24}
-                                                        class="shrink-0"
-                                                    />
-                                                    <span class="text-sm uppercase">
-                                                        {champName(
-                                                            m.championKeyA,
-                                                        )}
-                                                    </span>
-                                                </button>
-                                                <Show
-                                                    when={isAllyHovered(
-                                                        m.championKeyA,
-                                                        m.roleA,
-                                                    )}
-                                                >
-                                                    <HoverBadge compact />
-                                                </Show>
-                                                <span class="text-[11px] font-body text-neutral-500">
-                                                    vs
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    class="flex items-center gap-1.5 text-neutral-200 hover:text-red-300 transition"
-                                                    onClick={() =>
-                                                        props.onClickChampion?.(
-                                                            "opponent",
-                                                            m.championKeyB,
-                                                        )
-                                                    }
-                                                >
-                                                    <RoleIcon
-                                                        role={m.roleB}
-                                                        class="w-3.5 h-3.5 opacity-80 shrink-0"
-                                                    />
-                                                    <ChampionIcon
-                                                        championKey={
-                                                            m.championKeyB
-                                                        }
-                                                        size={24}
-                                                        class="shrink-0"
-                                                    />
-                                                    <span class="text-sm uppercase">
-                                                        {champName(
-                                                            m.championKeyB,
-                                                        )}
-                                                    </span>
-                                                </button>
-                                                <span
-                                                    class={cn(
-                                                        "px-1.5 py-0.5 rounded text-[10px] font-body uppercase border",
-                                                        m.isDirect
-                                                            ? "bg-blue-500/10 border-blue-400/30 text-blue-300"
-                                                            : "bg-neutral-800 border-white/10 text-neutral-400",
-                                                    )}
-                                                >
-                                                    {m.isDirect
-                                                        ? `Lane ${SHORT_ROLE_LABELS[m.roleA]}`
-                                                        : `${SHORT_ROLE_LABELS[m.roleA]} vs ${SHORT_ROLE_LABELS[m.roleB]}`}
-                                                </span>
-                                            </div>
-
-                                            <div class="flex items-center gap-2.5 ml-auto shrink-0">
-                                                <DeltaBar
-                                                    delta={m.delta}
-                                                    maxAbs={maxMatchupAbs()}
-                                                />
-                                                <button
-                                                    type="button"
-                                                    class={cn(
-                                                        "w-16 text-right text-sm font-body font-semibold tabular-nums hover:underline",
-                                                        getDeltaClass(
-                                                            m.delta,
-                                                            0.15,
-                                                        ),
-                                                    )}
-                                                    onClick={() =>
-                                                        openStatsModal(m)
-                                                    }
-                                                >
-                                                    {formatSignedDelta(m.delta)}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
-                                </For>
-                            </div>
-                        </Show>
+                        {/* Ally Duos (left) & Enemy Duos (right) */}
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-4 border-t border-white/[0.06]">
+                            {renderDuoColumn("Ally Duos", "ally", allyDuos())}
+                            {renderDuoColumn(
+                                "Enemy Duos",
+                                "opponent",
+                                enemyDuos(),
+                            )}
+                        </div>
                     </div>
+                </Show>
+            </section>
 
-                    {/* Ally Duos & Enemy Duos */}
-                    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                        <DuoList
-                            team="ally"
-                            title="Ally Duos"
-                            items={allyDuos()}
-                        />
-                        <DuoList
-                            team="opponent"
-                            title="Enemy Duos"
-                            items={enemyDuos()}
-                        />
-                    </div>
-                </div>
-            </Show>
-
-            <Show when={chosenResult() !== undefined}>
-                <Dialog open={modalOpen()} onOpenChange={setModalOpen}>
-                    <WinrateDecompositionDialog data={chosenResult()!} />
-                </Dialog>
-            </Show>
-        </section>
+            <Dialog
+                open={decompositionOpen()}
+                onOpenChange={setDecompositionOpen}
+            >
+                <Show when={chosenResult()}>
+                    {(data) => <WinrateDecompositionDialog data={data()} />}
+                </Show>
+            </Dialog>
+        </>
     );
 }

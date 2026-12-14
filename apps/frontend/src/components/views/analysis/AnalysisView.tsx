@@ -132,7 +132,17 @@ export default function AnalysisView() {
         };
     };
 
-    const handleCopyActivePng = async () => {
+    const getExportOptions = () => ({
+        laneBoardRows: laneBoardRows(),
+        scalingCurve: scalingCurve(),
+        damageBadgeLabel: insights().damageAlert.isSkewed
+            ? insights().damageAlert.shortBadgeLabel
+            : undefined,
+        blend30DaysActive: config.blend30DaysBase,
+        dataset30Days: dataset30Days(),
+    });
+
+    const handleCopyActivePng = async (): Promise<boolean> => {
         const currDataset = dataset();
         const card = buildActiveCardInput();
         if (!currDataset || !card) {
@@ -140,11 +150,16 @@ export default function AnalysisView() {
                 "Nothing to export",
                 "Wait for dataset load before exporting.",
             );
-            return;
+            return false;
         }
         setPngBusy(true);
         try {
-            await copyDraftCardPng(card, currDataset, config, isDesktop);
+            return await copyDraftCardPng(
+                card,
+                currDataset,
+                isDesktop,
+                getExportOptions(),
+            );
         } finally {
             setPngBusy(false);
         }
@@ -162,7 +177,12 @@ export default function AnalysisView() {
         }
         setPngBusy(true);
         try {
-            await saveDraftCardPng(card, currDataset, config, isDesktop);
+            await saveDraftCardPng(
+                card,
+                currDataset,
+                isDesktop,
+                getExportOptions(),
+            );
         } finally {
             setPngBusy(false);
         }
@@ -176,7 +196,7 @@ export default function AnalysisView() {
     };
 
     return (
-        <div class="flex flex-col gap-5 max-w-7xl mx-auto pb-8">
+        <div class="max-w-[1200px] mx-auto w-full px-5 py-5 space-y-5">
             <VerdictBanner
                 analysis={allyDraftAnalysis()}
                 loadedEntry={loadedEntry()}
@@ -185,7 +205,7 @@ export default function AnalysisView() {
                 pngBusy={pngBusy()}
                 onUpdateLoaded={() => void updateLoadedDraftEntry()}
                 onSaveDraft={() => void saveManualDraft()}
-                onCopyPng={() => void handleCopyActivePng()}
+                onCopyPng={() => handleCopyActivePng()}
                 onSavePng={() => void handleSaveActivePng()}
             />
 

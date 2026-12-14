@@ -17,7 +17,7 @@ export function Stabilized30DBadge(props: Props) {
     return (
         <span
             class={cn(
-                "shrink-0 rounded border font-body font-bold uppercase tracking-wider leading-none border-amber-400/50 bg-amber-500/20 text-amber-200 cursor-default",
+                "shrink-0 rounded border font-medium tracking-wide leading-none text-amber-300/85 bg-amber-400/10 border-amber-400/20 cursor-default",
                 props.compact
                     ? "px-1 py-0.5 text-[9px]"
                     : "px-1.5 py-0.5 text-[10px]",

@@ -31,7 +31,7 @@ export function DamageDistributionBar(props: { team: Team }) {
                     0
             }
         >
-            <div class="flex h-1 absolute right-0 left-0 top-0 w-full">
+            <div class="flex h-[2px] absolute right-0 left-0 bottom-0 w-full">
                 <div
                     class="bg-red-500 transition-all duration-500"
                     style={{ width: physicalPercentage() * 100 + "%" }}
@@ -41,7 +41,7 @@ export function DamageDistributionBar(props: { team: Team }) {
                     style={{ width: magicPercentage() * 100 + "%" }}
                 />
                 <div
-                    class="bg-neutral-100 transition-all duration-500"
+                    class="bg-gray-200 transition-all duration-500"
                     style={{ width: truePercentage() * 100 + "%" }}
                 />
             </div>

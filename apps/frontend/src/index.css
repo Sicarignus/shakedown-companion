@@ -3,30 +3,35 @@
 @plugin '@kobalte/tailwindcss';
 
 @theme {
-    --color-primary: #191919;
-    --color-secondary: #d6b598;
+    --color-canvas: #090a0e;
+    --color-surface: #101218;
+    --color-elevated: #171a23;
+    --color-active: #1f2430;
+
+    --color-primary: #101218;
+    --color-secondary: #3b82f6;
     --color-tertiary: #ffd700;
-    --color-background: #eeeeee;
-    --color-text: #f4f4f4;
+    --color-background: #090a0e;
+    --color-text: #e5e7eb;
     --color-ally: #3b82f6;
     --color-opponent: #ef4444;
 
-    --color-winrate-shiggo: #ff4e50;
-    --color-winrate-meh: #fcb1b2;
-    --color-winrate-okay: #fafafa;
-    --color-winrate-good: #7ea4f4;
-    --color-winrate-great: #3273fa;
-    --color-winrate-volxd: #ff9b00;
+    --color-winrate-shiggo: #f87171;
+    --color-winrate-meh: #fda4af;
+    --color-winrate-okay: #e5e7eb;
+    --color-winrate-good: #10b981;
+    --color-winrate-great: #34d399;
+    --color-winrate-volxd: #34d399;
 
-    --font-header: "Oswald", sans-serif;
-    --font-body:
-        "OpenSans", -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Oxygen,
-        Ubuntu, Cantarell, Fira Sans, Droid Sans, Helvetica Neue, sans-serif;
+    --font-brand: "Oswald", sans-serif;
+    --font-sans: Inter, "Segoe UI Variable", system-ui, sans-serif;
+    --font-header: Inter, "Segoe UI Variable", system-ui, sans-serif;
+    --font-body: Inter, "Segoe UI Variable", system-ui, sans-serif;
 
     --animate-enter: enter 0.15s ease-out;
     --animate-leave: leave 0.1s ease-in forwards;
-    --animate-dialog-enter: enter 0.3s ease-out;
-    --animate-dialog-leave: leave 0.2s ease-in forwards;
+    --animate-dialog-enter: enter 0.2s ease-out;
+    --animate-dialog-leave: leave 0.15s ease-in forwards;
     --animate-enter-opacity: enter-opacity 0.15s ease-out;
     --animate-leave-opacity: leave-opacity 0.1s ease-in forwards;
 
@@ -68,27 +73,31 @@
     }
 }
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
+:root {
+    color-scheme: dark;
+    --bg-canvas: #090a0e;
+    --bg-surface: #101218;
+    --bg-elevated: #171a23;
+    --bg-active: #1f2430;
+    --border-hairline: rgba(255, 255, 255, 0.06);
+    --border-control: rgba(255, 255, 255, 0.11);
+}
 
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
 @layer base {
     *,
     ::after,
     ::before,
     ::backdrop,
     ::file-selector-button {
-        border-color: var(--color-gray-200, currentcolor);
+        border-color: var(--border-hairline);
     }
-}
 
-@layer base {
     body {
-        @apply bg-neutral-900 text-text font-header;
+        background-color: var(--bg-canvas);
+        color: var(--color-text);
+        font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
     }
 
     html,
@@ -115,19 +124,27 @@
     }
 }
 
-:root {
-    color-scheme: dark;
+.obsidian-surface {
+    background-color: var(--bg-surface);
+    border-color: var(--border-hairline);
+}
+
+.obsidian-elevated {
+    background-color: var(--bg-elevated);
+    border-color: var(--border-control);
+}
+
+.obsidian-active {
+    background-color: var(--bg-active);
+}
+
+.font-brand {
+    font-family: var(--font-brand);
 }
 
 @font-face {
     font-family: "Oswald";
     src: url("/fonts/Oswald-VariableFont_wght.ttf") format("truetype");
-    font-display: swap;
-}
-
-@font-face {
-    font-family: "OpenSans";
-    src: url("/fonts/OpenSans-VariableFont_wdth,wght.ttf") format("truetype");
     font-display: swap;
 }
 
@@ -147,13 +164,13 @@
 #arrow::before {
     visibility: visible;
     content: "";
-    background-color: #262626;
-    border-bottom: rgba(255, 255, 255, 0.2) solid 1px;
-    border-right: rgba(255, 255, 255, 0.2) solid 1px;
+    background-color: var(--bg-elevated);
+    border-bottom: var(--border-control) solid 1px;
+    border-right: var(--border-control) solid 1px;
 }
 
 #tooltip[data-variant="rich"] #arrow::before {
-    background-color: #16171c;
+    background-color: var(--bg-elevated);
 }
 
 #tooltip[data-popper-placement^="top"] #arrow {

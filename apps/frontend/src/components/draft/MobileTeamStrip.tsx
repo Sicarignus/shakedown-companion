@@ -1,4 +1,6 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onCleanup } from "solid-js";
+import { Icon } from "solid-heroicons";
+import { xMark } from "solid-heroicons/solid-mini";
 import { Team } from "@draftgap/core/src/models/Team";
 import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
 import {
@@ -8,20 +10,34 @@ import {
 } from "../../contexts/DraftContext";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
+import { useTooltip } from "../../contexts/TooltipContext";
+import { tooltip } from "../../directives/tooltip";
 import { getRatingClass } from "../../utils/rating";
+import { cn } from "../../utils/style";
 import { RoleIcon } from "../icons/roles/RoleIcon";
 import { CountUp } from "../CountUp";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../common/DropdownMenu";
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../common/ContextMenu";
-import { DamageDistributionBar } from "./DamageDistributionBar";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuTrigger,
+} from "../common/DropdownMenu";
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuTrigger,
+} from "../common/ContextMenu";
+import { BanRow } from "./BanRow";
 import { PickSlotMenuItems } from "./Pick";
 import { TeamOptions, TeamOptionsContextMenuContent } from "./TeamOptions";
+// eslint-disable-next-line
+tooltip;
 
-function MobilePickSlot(props: { team: Team; index: number }) {
-    const { allyTeam, opponentTeam, selection, select } = useDraft();
-    const { allyTeamComp, opponentTeamComp, analyzeHovers } =
+function CompactPickSlot(props: { team: Team; index: number }) {
+    const { allyTeam, opponentTeam, selection, select, clearSlot } = useDraft();
+    const { allyTeamComp, opponentTeamComp, setAnalysisPick, analyzeHovers } =
         useDraftAnalysis();
     const { dataset } = useDataset();
+    const { hidePopover } = useTooltip();
     const [menuOpen, setMenuOpen] = createSignal(false);
 
     const pick = () =>
@@ -34,6 +50,7 @@ function MobilePickSlot(props: { team: Team; index: number }) {
     const champion = () =>
         championKey() ? dataset()?.championData[championKey()!] : undefined;
     const role = () =>
+        pick()?.role ??
         [...(teamComp()?.entries() ?? [])].find(
             (e) => e[1] === championKey(),
         )?.[0];
@@ -43,64 +60,125 @@ function MobilePickSlot(props: { team: Team; index: number }) {
         selection.team === props.team &&
         selection.index === props.index;
 
+    const isHovered = () =>
+        props.team === "ally" && Boolean(pick()?.hovered) && Boolean(champion());
+
+    const keyDownListener = (e: KeyboardEvent) => {
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const target = e.target as HTMLElement | null;
+        if (
+            target &&
+            (target.tagName === "INPUT" ||
+                target.tagName === "TEXTAREA" ||
+                target.isContentEditable)
+        ) {
+            return;
+        }
+        const key = e.key.toLowerCase();
+        if (key === "r" || e.key === "Backspace" || e.key === "Delete") {
+            e.preventDefault();
+            hidePopover();
+            setMenuOpen(false);
+            clearSlot(props.team, props.index, { selectSlot: true });
+        } else if (key === "f") {
+            const c = champion();
+            if (!c) return;
+            setAnalysisPick({
+                team: props.team,
+                championKey: c.key,
+            });
+        }
+    };
+
+    onCleanup(() => {
+        document.removeEventListener("keydown", keyDownListener);
+    });
+
     return (
         <ContextMenu>
-            <ContextMenuTrigger as="div" class="flex flex-1 max-w-14">
+            <ContextMenuTrigger
+                as="div"
+                class="group relative w-8 h-8 shrink-0"
+                onMouseEnter={() =>
+                    document.addEventListener("keydown", keyDownListener)
+                }
+                onMouseLeave={() =>
+                    document.removeEventListener("keydown", keyDownListener)
+                }
+            >
                 <DropdownMenu
                     open={menuOpen()}
                     onOpenChange={(open) =>
-                        setMenuOpen(
-                            open && getPickedChampionKey(pick()) !== undefined,
-                        )
+                        setMenuOpen(open && getPickedChampionKey(pick()) !== undefined)
                     }
                 >
                     <DropdownMenuTrigger
                         as="div"
                         role="button"
-                        class="relative w-full aspect-square rounded-sm overflow-hidden border border-neutral-700 bg-neutral-900 flex items-center justify-center"
-                        classList={{
-                            "border-white!": isSelected(),
-                            "border-dashed! border-amber-400/75!":
-                                props.team === "ally" &&
-                                Boolean(champion()) &&
-                                Boolean(pick().hovered),
-                        }}
+                        aria-label={
+                            champion()
+                                ? champion()!.name
+                                : `Pick ${props.index + 1}`
+                        }
+                        class={cn(
+                            "relative w-8 h-8 rounded-md overflow-hidden border border-white/[0.08] bg-[#171A23] hover:border-white/[0.16] transition-colors cursor-pointer",
+                            isSelected() &&
+                                (props.team === "ally"
+                                    ? "border-blue-500! ring-1 ring-blue-500/40"
+                                    : "border-red-500! ring-1 ring-red-500/40"),
+                            isHovered() &&
+                                "border-dashed! border-amber-400/60!",
+                        )}
                         onClick={() => {
-                            if (!getPickedChampionKey(pick()))
+                            if (!getPickedChampionKey(pick())) {
                                 select(props.team, props.index);
+                            }
                         }}
                     >
-                        <Show
-                            when={champion()}
-                            fallback={
-                                <span class="text-neutral-600 text-lg">
-                                    {props.index + 1}
-                                </span>
-                            }
+                        <div
+                            class="relative w-full h-full flex items-center justify-center"
+                            // @ts-ignore
+                            use:tooltip={{
+                                content: () =>
+                                    menuOpen()
+                                        ? null
+                                        : champion()
+                                          ? champion()!.name
+                                          : `Pick ${props.index + 1}`,
+                            }}
                         >
-                            <img
-                                src={`https://ddragon.leagueoflegends.com/cdn/${
-                                    dataset()!.version
-                                }/img/champion/${champion()!.id}.png`}
-                                alt={champion()!.name}
-                                class="absolute inset-0 w-full h-full object-cover scale-110"
-                                classList={{
-                                    "opacity-60": pick().hovered,
-                                }}
-                            />
-                            <Show when={role() !== undefined}>
-                                <div class="absolute bottom-0 right-0 bg-black/70 rounded-tl-sm p-px">
-                                    <RoleIcon
-                                        role={role()!}
-                                        class="h-3.5 w-3.5"
-                                        classList={{
-                                            "opacity-60":
-                                                pick().role === undefined,
-                                        }}
-                                    />
-                                </div>
+                            <Show
+                                when={champion()}
+                                fallback={
+                                    <span class="text-zinc-600 text-[11px] font-medium tabular-nums">
+                                        {props.index + 1}
+                                    </span>
+                                }
+                            >
+                                <img
+                                    src={`https://ddragon.leagueoflegends.com/cdn/${
+                                        dataset()!.version
+                                    }/img/champion/${champion()!.id}.png`}
+                                    alt={champion()!.name}
+                                    class={cn(
+                                        "absolute inset-0 w-full h-full object-cover scale-110",
+                                        isHovered() && "opacity-60",
+                                    )}
+                                />
+                                <Show when={role() !== undefined}>
+                                    <div class="absolute bottom-0 right-0 bg-[#090A0E]/90 rounded-tl border-t border-l border-white/[0.1] p-[1px]">
+                                        <RoleIcon
+                                            role={role()!}
+                                            class={cn(
+                                                "h-2.5 w-2.5",
+                                                pick().role === undefined &&
+                                                    "opacity-70",
+                                            )}
+                                        />
+                                    </div>
+                                </Show>
                             </Show>
-                        </Show>
+                        </div>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent>
                         <PickSlotMenuItems
@@ -109,6 +187,25 @@ function MobilePickSlot(props: { team: Team; index: number }) {
                         />
                     </DropdownMenuContent>
                 </DropdownMenu>
+
+                <Show when={champion()}>
+                    <button
+                        type="button"
+                        aria-label="Remove pick"
+                        class="absolute -top-1 -right-1 z-20 w-3.5 h-3.5 rounded-full bg-[#171A23] hover:bg-rose-500/30 border border-white/[0.15] hover:border-rose-400/50 text-zinc-300 hover:text-rose-200 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                        onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            hidePopover();
+                            setMenuOpen(false);
+                            clearSlot(props.team, props.index, {
+                                selectSlot: true,
+                            });
+                        }}
+                    >
+                        <Icon path={xMark} class="w-2.5 h-2.5" />
+                    </button>
+                </Show>
             </ContextMenuTrigger>
             <ContextMenuContent>
                 <PickSlotMenuItems team={props.team} index={props.index} />
@@ -117,7 +214,7 @@ function MobilePickSlot(props: { team: Team; index: number }) {
     );
 }
 
-function MobileTeamRow(props: { team: Team }) {
+function CompactTeamGroup(props: { team: Team }) {
     const { allyDraftAnalysis, opponentDraftAnalysis } = useDraftAnalysis();
 
     const rating = () =>
@@ -125,48 +222,83 @@ function MobileTeamRow(props: { team: Team }) {
             ? allyDraftAnalysis()?.totalRating
             : opponentDraftAnalysis()?.totalRating;
 
+    const isAlly = () => props.team === "ally";
+
     return (
-        <div class="relative flex items-center gap-1.5 pt-1.5 pb-1">
-            <DamageDistributionBar team={props.team} />
+        <div class="relative flex items-center justify-between min-[900px]:justify-start gap-2.5 min-w-0">
             <ContextMenu>
                 <ContextMenuTrigger
                     as="div"
-                    class="flex flex-col w-12 shrink-0 leading-tight uppercase"
+                    class="flex items-center gap-2 shrink-0 cursor-default"
                 >
-                    <span class="text-xs text-neutral-400">{props.team}</span>
-                    <CountUp
-                        value={rating() ? ratingToWinrate(rating()!) : 0.5}
-                        formatFn={(value) => (value * 100).toFixed(1)}
-                        class={`${getRatingClass(
-                            rating() ?? 0,
-                        )} text-lg transition-colors duration-500`}
-                        style={{
-                            "font-variant-numeric": "tabular-nums",
-                        }}
+                    <span
+                        class={cn(
+                            "w-0.5 h-7 rounded-full shrink-0",
+                            isAlly() ? "bg-blue-500" : "bg-red-500",
+                        )}
                     />
-                    <span class="text-[9px] leading-none text-neutral-500">
-                        Draft Score
-                    </span>
+                    <div class="flex flex-col leading-tight">
+                        <span
+                            class={cn(
+                                "text-[11px] font-medium leading-none",
+                                isAlly() ? "text-blue-400" : "text-red-400",
+                            )}
+                        >
+                            {isAlly() ? "Ally" : "Opponent"}
+                        </span>
+                        <CountUp
+                            value={rating() ? ratingToWinrate(rating()!) : 0.5}
+                            formatFn={(value) => (value * 100).toFixed(1)}
+                            class={cn(
+                                "text-base font-semibold tabular-nums leading-tight mt-0.5 transition-colors duration-500",
+                                getRatingClass(rating() ?? 0),
+                            )}
+                        />
+                    </div>
                 </ContextMenuTrigger>
                 <TeamOptionsContextMenuContent team={props.team} />
             </ContextMenu>
-            <div class="flex flex-1 gap-1 justify-between">
+
+            <div class="flex items-center gap-1.5 shrink-0">
                 <For each={[0, 1, 2, 3, 4]}>
                     {(index) => (
-                        <MobilePickSlot team={props.team} index={index} />
+                        <CompactPickSlot team={props.team} index={index} />
                     )}
                 </For>
             </div>
-            <TeamOptions team={props.team} class="static shrink-0 -mr-1" />
+
+            <div class="hidden sm:flex items-center gap-1.5 pl-1 border-l border-white/[0.06] shrink-0">
+                <BanRow
+                    team={props.team}
+                    slotClass="w-5 h-5 rounded-sm"
+                    class="gap-1"
+                />
+            </div>
+
+            <TeamOptions
+                team={props.team}
+                class="static shrink-0 ml-auto min-[900px]:ml-0"
+            />
         </div>
     );
 }
 
-export function MobileTeamStrip() {
+export function MobileTeamStrip(props: { collapsed?: boolean }) {
     return (
-        <div class="flex flex-col gap-1 mb-4 lg:hidden">
-            <MobileTeamRow team="ally" />
-            <MobileTeamRow team="opponent" />
+        <div
+            aria-hidden={props.collapsed ? true : undefined}
+            class={cn(
+                "bg-[#101218] overflow-hidden transition-[max-height,opacity] duration-300 ease-out shrink-0",
+                props.collapsed
+                    ? "max-h-0 opacity-0 border-b-0 pointer-events-none"
+                    : "max-h-44 opacity-100 border-b border-white/[0.06]",
+            )}
+        >
+            <div class="flex flex-col min-[900px]:flex-row min-[900px]:items-center min-[900px]:justify-between gap-2 px-3 py-2">
+                <CompactTeamGroup team="ally" />
+                <div class="hidden min-[900px]:block w-px h-7 bg-white/[0.06] shrink-0" />
+                <CompactTeamGroup team="opponent" />
+            </div>
         </div>
     );
 }

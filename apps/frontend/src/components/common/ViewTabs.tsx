@@ -15,31 +15,35 @@ type Props<T> = {
 export const ViewTabs = <T,>(props: Props<T>) => {
     return (
         <div
+            role="tablist"
             class={cn(
-                "bg-primary w-full border-b border-neutral-700",
+                "bg-[#101218] p-1 rounded-lg border border-white/[0.06] inline-flex items-center gap-0.5",
                 props.class,
             )}
         >
             <For each={props.tabs}>
-                {(tab) => (
-                    <button
-                        class={cn(
-                            "px-4 py-3 text-neutral-500 uppercase font-semibold hover:text-neutral-400",
-                            {
-                                "text-neutral-50 hover:text-neutral-50":
-                                    props.equals
-                                        ? props.equals(
-                                              tab.value,
-                                              props.selected,
-                                          )
-                                        : tab.value === props.selected,
-                            },
-                        )}
-                        onClick={() => props.onChange(tab.value)}
-                    >
-                        {tab.label}
-                    </button>
-                )}
+                {(tab) => {
+                    const isActive = () =>
+                        props.equals
+                            ? props.equals(tab.value, props.selected)
+                            : tab.value === props.selected;
+                    return (
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive()}
+                            class={cn(
+                                "px-3 py-1 rounded-md text-xs font-medium leading-none transition-colors whitespace-nowrap",
+                                isActive()
+                                    ? "bg-[#1F2430] text-gray-100 shadow-xs"
+                                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]",
+                            )}
+                            onClick={() => props.onChange(tab.value)}
+                        >
+                            {tab.label}
+                        </button>
+                    );
+                }}
             </For>
         </div>
     );

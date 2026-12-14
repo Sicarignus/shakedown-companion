@@ -1,56 +1,60 @@
-import {
-    ChartConfiguration,
-    Chart as ChartJs,
-    ChartOptions,
-    ChartTypeRegistry,
+import { createEffect, onCleanup, onMount } from "solid-js";
+import ChartJs, {
+    type ChartData,
+    type ChartOptions,
+    type ChartType,
+    type Plugin,
 } from "chart.js/auto";
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { cn } from "../../utils/style";
 
-type Props<T extends keyof ChartTypeRegistry> = {
-    chart: ChartConfiguration<T>;
+ChartJs.defaults.backgroundColor = "#3B82F6";
+ChartJs.defaults.borderColor = "rgba(255, 255, 255, 0.06)";
+ChartJs.defaults.color = "#9CA3AF";
+ChartJs.defaults.font.family =
+    'Inter, "Segoe UI Variable", system-ui, -apple-system, sans-serif';
+ChartJs.defaults.font.size = 12;
+
+export type Props<T extends ChartType = ChartType> = {
+    type: T;
+    data: ChartData<T>;
+    options?: ChartOptions<T>;
+    plugins?: Plugin<T>[];
+    class?: string;
 };
 
-ChartJs.defaults.backgroundColor = "#00ff00";
-ChartJs.defaults.borderColor = "#404040";
-ChartJs.defaults.color = "#fff";
-ChartJs.defaults.font.family = "Oswald, sans-serif";
-ChartJs.defaults.font.size = 16;
+export function Chart<T extends ChartType = ChartType>(props: Props<T>) {
+    let canvasEl: HTMLCanvasElement | undefined;
+    let instance: ChartJs<T> | undefined;
 
-export function Chart<T extends keyof ChartTypeRegistry>(props: Props<T>) {
-    const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
-    const [chart, setChart] = createSignal<ChartJs<T>>();
-
-    createEffect(() => {
-        if (!canvas()) return;
-
-        const config = {
-            ...props.chart,
-            options: {
-                ...props.chart.options,
-                maintainAspectRatio: false,
-                plugins: {
-                    // @ts-ignore
-                    ...props.chart.options?.plugins,
-
-                    tooltip: {
-                        backgroundColor: "#444444",
-                        displayColors: false,
-                        // @ts-ignore
-                        ...props.chart.options?.plugins?.tooltip,
-                    },
-                },
-            } as ChartOptions<T>,
-        };
-
-        setChart((current) => {
-            current?.destroy();
-            return new ChartJs(canvas()!, config);
+    onMount(() => {
+        if (!canvasEl) return;
+        instance = new ChartJs(canvasEl, {
+            type: props.type,
+            data: props.data,
+            options: props.options,
+            plugins: props.plugins,
         });
     });
 
-    onCleanup(() => {
-        chart()?.destroy();
+    createEffect(() => {
+        const nextData = props.data;
+        const nextOptions = props.options;
+        if (!instance) return;
+        instance.data = nextData;
+        if (nextOptions) {
+            instance.options = nextOptions;
+        }
+        instance.update("none");
     });
 
-    return <canvas ref={setCanvas} />;
+    onCleanup(() => {
+        instance?.destroy();
+        instance = undefined;
+    });
+
+    return (
+        <div class={cn("relative w-full h-full", props.class)}>
+            <canvas ref={canvasEl} />
+        </div>
+    );
 }

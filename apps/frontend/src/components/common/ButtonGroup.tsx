@@ -6,52 +6,52 @@ export type ButtonGroupOption<T> = {
     value: T;
 };
 
-interface Props<T> {
+type Props<T> = {
     options: readonly ButtonGroupOption<T>[];
     selected: T;
     onChange: (value: T) => void;
     size?: "sm" | "md";
-}
+};
 
 export function ButtonGroup<T>(
     _props: Props<T> & Omit<JSX.HTMLAttributes<HTMLDivElement>, "onChange">,
 ) {
-    const mergedProps = mergeProps({ size: "md" }, _props);
+    const mergedProps = mergeProps({ size: "md" as const }, _props);
     const [props, externalProps] = splitProps(mergedProps, [
         "options",
         "selected",
         "onChange",
         "size",
+        "class",
     ]);
+
     return (
         <div
             {...externalProps}
             class={cn(
-                "isolate inline-flex rounded-md shadow-xs ",
-                externalProps.class,
+                "inline-flex items-center gap-0.5 rounded-lg bg-[#0D0F14] p-1 border border-white/[0.06]",
+                props.class,
             )}
         >
             <For each={props.options}>
-                {(option, i) => (
-                    <button
-                        type="button"
-                        class={cn(
-                            "uppercase leading-4 relative inline-flex items-center border text-neutral-300 border-neutral-700 bg-primary px-3 font-medium hover:bg-neutral-600 focus:z-10 py-3 transition-all ease-in-out duration-150",
-                            {
-                                "rounded-r-md":
-                                    i() === props.options.length - 1,
-                                "rounded-l-md": i() === 0,
-                                "-ml-px": i() !== 0,
-                                "text-white bg-neutral-700":
-                                    props.selected === option.value,
-                                "py-2": props.size === "sm",
-                            },
-                        )}
-                        onClick={() => props.onChange(option.value)}
-                    >
-                        {option.label}
-                    </button>
-                )}
+                {(option) => {
+                    const isSelected = () => props.selected === option.value;
+                    return (
+                        <button
+                            type="button"
+                            class={cn(
+                                "inline-flex items-center justify-center rounded-md px-3 text-xs font-medium leading-4 transition-colors duration-150",
+                                props.size === "sm" ? "py-1.5" : "py-2",
+                                isSelected()
+                                    ? "bg-[#1F2430] text-zinc-100 shadow-xs"
+                                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]",
+                            )}
+                            onClick={() => props.onChange(option.value)}
+                        >
+                            {option.label}
+                        </button>
+                    );
+                }}
             </For>
         </div>
     );

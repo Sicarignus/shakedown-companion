@@ -4,8 +4,7 @@ import { noSymbol, trash } from "solid-heroicons/solid-mini";
 import { Team } from "@draftgap/core/src/models/Team";
 import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
-import { useUser } from "../../contexts/UserContext";
-import { championName } from "../../utils/i18n";
+import { tooltip } from "../../directives/tooltip";
 import { cn } from "../../utils/style";
 import {
     DropdownMenu,
@@ -21,26 +20,34 @@ import {
     ContextMenuContent,
     ContextMenuTrigger,
 } from "../common/ContextMenu";
+// eslint-disable-next-line
+tooltip;
 
 type Props = {
     team: Team;
     class?: string;
+    slotClass?: string;
 };
 
 export function BanRow(props: Props) {
     return (
-        <div class={cn("flex gap-1", props.class)}>
+        <div class={cn("flex items-center gap-1", props.class)}>
             <For each={[0, 1, 2, 3, 4]}>
-                {(index) => <BanSlot team={props.team} index={index} />}
+                {(index) => (
+                    <BanSlot
+                        team={props.team}
+                        index={index}
+                        slotClass={props.slotClass}
+                    />
+                )}
             </For>
         </div>
     );
 }
 
-function BanSlot(props: { team: Team; index: number }) {
+function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
     const { bans, selection, select, resetBan } = useDraft();
     const { dataset } = useDataset();
-    const { config } = useUser();
     const [menuOpen, setMenuOpen] = createSignal(false);
 
     const championKey = () => bans[props.team][props.index];
@@ -56,7 +63,7 @@ function BanSlot(props: { team: Team; index: number }) {
         <ContextMenu>
             <ContextMenuTrigger
                 as="div"
-                class="w-11 min-w-0 shrink"
+                class={cn("w-7 h-7 shrink-0", props.slotClass)}
                 disabled={!champion()}
             >
                 <DropdownMenu
@@ -73,10 +80,13 @@ function BanSlot(props: { team: Team; index: number }) {
                                 ? `Ban ${props.index + 1}: ${champion()!.name}`
                                 : `Ban ${props.index + 1}`
                         }
-                        class="relative w-full aspect-square rounded-sm overflow-hidden border border-neutral-700 bg-neutral-900 flex items-center justify-center hover:border-neutral-500 transition-colors duration-150"
-                        classList={{
-                            "border-white! bg-neutral-700": isSelected(),
-                        }}
+                        class={cn(
+                            "relative w-full h-full rounded-md overflow-hidden border border-white/[0.08] bg-[#171A23] hover:border-white/[0.18] transition-colors duration-150",
+                            isSelected() &&
+                                (props.team === "ally"
+                                    ? "border-blue-500/70! bg-[#1F2430]"
+                                    : "border-red-500/70! bg-[#1F2430]"),
+                        )}
                         onClick={() => {
                             if (!championKey()) {
                                 select(props.team, props.index, {
@@ -85,39 +95,52 @@ function BanSlot(props: { team: Team; index: number }) {
                             }
                         }}
                     >
-                        <Show
-                            when={champion()}
-                            fallback={
-                                <Icon
-                                    path={noSymbol}
-                                    class="w-1/2 text-neutral-600"
-                                    classList={{
-                                        "text-neutral-300!": isSelected(),
+                        <div
+                            class="relative w-full h-full flex items-center justify-center"
+                            // @ts-ignore
+                            use:tooltip={{
+                                content: () =>
+                                    menuOpen()
+                                        ? null
+                                        : champion()
+                                          ? `Ban: ${champion()!.name}`
+                                          : `Ban ${props.index + 1}`,
+                            }}
+                        >
+                            <Show
+                                when={champion()}
+                                fallback={
+                                    <Icon
+                                        path={noSymbol}
+                                        class={cn(
+                                            "w-3.5 h-3.5 text-zinc-600",
+                                            isSelected() && "text-zinc-300!",
+                                        )}
+                                    />
+                                }
+                            >
+                                <img
+                                    src={`https://ddragon.leagueoflegends.com/cdn/${
+                                        dataset()!.version
+                                    }/img/champion/${champion()!.id}.png`}
+                                    alt={champion()!.name}
+                                    class="absolute inset-0 w-full h-full object-cover scale-110 opacity-75"
+                                    style={{ filter: "grayscale(1)" }}
+                                />
+                                <div
+                                    class="absolute inset-0"
+                                    style={{
+                                        background:
+                                            "linear-gradient(to top right, transparent calc(50% - 0.75px), rgba(239, 68, 68, 0.7) calc(50% - 0.75px), rgba(239, 68, 68, 0.7) calc(50% + 0.75px), transparent calc(50% + 0.75px))",
                                     }}
                                 />
-                            }
-                        >
-                            <img
-                                src={`https://ddragon.leagueoflegends.com/cdn/${
-                                    dataset()!.version
-                                }/img/champion/${champion()!.id}.png`}
-                                alt={champion()!.name}
-                                class="absolute inset-0 w-full h-full object-cover scale-110"
-                                style={{ filter: "grayscale(1)" }}
-                            />
-                            <div
-                                class="absolute inset-0"
-                                style={{
-                                    background:
-                                        "linear-gradient(to top right, transparent calc(50% - 1px), #dc2626 calc(50% - 1px), #dc2626 calc(50% + 1px), transparent calc(50% + 1px))",
-                                }}
-                            />
-                        </Show>
+                            </Show>
+                        </div>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent>
                         <Show when={champion()}>
                             <DropdownMenuLabel>
-                                {championName(champion()!, config)}
+                                {champion()!.name}
                             </DropdownMenuLabel>
                             <DropdownMenuSeparator />
                         </Show>
@@ -132,9 +155,7 @@ function BanSlot(props: { team: Team; index: number }) {
             </ContextMenuTrigger>
             <ContextMenuContent>
                 <Show when={champion()}>
-                    <DropdownMenuLabel>
-                        {championName(champion()!, config)}
-                    </DropdownMenuLabel>
+                    <DropdownMenuLabel>{champion()!.name}</DropdownMenuLabel>
                     <DropdownMenuSeparator />
                 </Show>
                 <DropdownMenuItem

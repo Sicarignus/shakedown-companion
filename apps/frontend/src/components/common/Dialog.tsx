@@ -1,5 +1,5 @@
 import { Dialog as DialogPrimitives } from "@kobalte/core";
-import { ComponentProps, Show } from "solid-js";
+import { ComponentProps, Show, splitProps } from "solid-js";
 import { cn } from "../../utils/style";
 import { Icon } from "solid-heroicons";
 import { xMark } from "solid-heroicons/solid";
@@ -11,7 +11,7 @@ export const DialogTrigger = DialogPrimitives.Trigger;
 function DialogPortal(props: ComponentProps<typeof DialogPrimitives.Portal>) {
     return (
         <DialogPrimitives.Portal {...props}>
-            <div class="fixed inset-0 z-50 flex items-start justify-center sm:items-center">
+            <div class="fixed inset-0 z-50 flex items-start justify-center p-4 sm:items-center">
                 {props.children}
             </div>
         </DialogPrimitives.Portal>
@@ -19,12 +19,13 @@ function DialogPortal(props: ComponentProps<typeof DialogPrimitives.Portal>) {
 }
 
 function DialogOverlay(props: ComponentProps<typeof DialogPrimitives.Overlay>) {
+    const [local, rest] = splitProps(props, ["class"]);
     return (
         <DialogPrimitives.Overlay
-            {...props}
+            {...rest}
             class={cn(
-                "fixed inset-0 bg-black/40 transition-colors",
-                props.class,
+                "fixed inset-0 bg-black/65 backdrop-blur-sm transition-colors",
+                local.class,
             )}
         />
     );
@@ -35,20 +36,21 @@ export function DialogContent(
         canClose?: boolean;
     },
 ) {
+    const [local, rest] = splitProps(props, ["class", "children", "canClose"]);
     return (
         <DialogPortal>
             <DialogOverlay class="ui-expanded:animate-enter-opacity animate-leave-opacity" />
             <DialogPrimitives.Content
-                {...props}
+                {...rest}
                 class={cn(
-                    "fixed z-50 grid w-full gap-4 rounded-lg bg-primary p-6 shadow-lg max-w-lg sm:rounded-lg border border-white/10 max-h-[calc(100%-4rem)] overflow-y-auto animate-dialog-leave ui-expanded:animate-dialog-enter",
-                    props.class,
+                    "fixed z-50 grid w-full gap-5 rounded-2xl bg-[#14171E] p-6 shadow-2xl max-w-lg border border-white/[0.11] max-h-[calc(100%-3rem)] overflow-y-auto animate-dialog-leave ui-expanded:animate-dialog-enter",
+                    local.class,
                 )}
             >
-                {props.children}
-                <Show when={props.canClose ?? true}>
-                    <DialogPrimitives.CloseButton class="absolute right-4 top-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none">
-                        <Icon path={xMark} class="h-[24px] text-neutral-400" />
+                {local.children}
+                <Show when={local.canClose ?? true}>
+                    <DialogPrimitives.CloseButton class="absolute right-4 top-4 rounded-lg p-1 text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors disabled:pointer-events-none">
+                        <Icon path={xMark} class="h-4 w-4" />
                     </DialogPrimitives.CloseButton>
                 </Show>
             </DialogPrimitives.Content>
@@ -57,29 +59,31 @@ export function DialogContent(
 }
 
 export function DialogHeader(props: ComponentProps<"div">) {
+    const [local, rest] = splitProps(props, ["class", "children"]);
     return (
         <div
-            {...props}
+            {...rest}
             class={cn(
-                "flex flex-col space-y-1.5 text-center sm:text-left",
-                props.class,
+                "flex flex-col space-y-1 text-left pr-6",
+                local.class,
             )}
         >
-            {props.children}
+            {local.children}
         </div>
     );
 }
 
 export function DialogFooter(props: ComponentProps<"div">) {
+    const [local, rest] = splitProps(props, ["class", "children"]);
     return (
         <div
-            {...props}
+            {...rest}
             class={cn(
                 "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-                props.class,
+                local.class,
             )}
         >
-            {props.children}
+            {local.children}
         </div>
     );
 }
@@ -87,15 +91,16 @@ export function DialogFooter(props: ComponentProps<"div">) {
 export function DialogTitle(
     props: ComponentProps<typeof DialogPrimitives.Title>,
 ) {
+    const [local, rest] = splitProps(props, ["class", "children"]);
     return (
         <DialogPrimitives.Title
-            {...props}
+            {...rest}
             class={cn(
-                "text-4xl uppercase font-medium leading-none",
-                props.class,
+                "text-base font-semibold leading-tight text-zinc-100",
+                local.class,
             )}
         >
-            {props.children}
+            {local.children}
         </DialogPrimitives.Title>
     );
 }
@@ -103,12 +108,13 @@ export function DialogTitle(
 export function DialogDescription(
     props: ComponentProps<typeof DialogPrimitives.Description>,
 ) {
+    const [local, rest] = splitProps(props, ["class", "children"]);
     return (
         <DialogPrimitives.Description
-            {...props}
-            class={cn("text-sm text-neutral-400", props.class)}
+            {...rest}
+            class={cn("text-xs text-zinc-400 leading-relaxed", local.class)}
         >
-            {props.children}
+            {local.children}
         </DialogPrimitives.Description>
     );
 }

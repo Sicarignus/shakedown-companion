@@ -19,7 +19,7 @@ export function ContextMenuContent(
             <ContextMenuPrimitive.Content
                 {...props}
                 class={cn(
-                    "z-50 min-w-32 overflow-hidden rounded-md border border-white/10 bg-neutral-800 py-1.5 animate-leave ui-expanded:animate-enter",
+                    "z-50 min-w-44 overflow-hidden rounded-xl border border-white/[0.11] bg-[#171A23] p-1 shadow-2xl animate-leave ui-expanded:animate-enter",
                     props.class,
                 )}
             >

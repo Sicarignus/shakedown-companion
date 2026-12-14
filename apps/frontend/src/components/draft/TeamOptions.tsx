@@ -14,6 +14,7 @@ import {
     DropdownMenuTrigger,
 } from "../common/DropdownMenu";
 import { cn } from "../../utils/style";
+import { capitalize } from "../../utils/strings";
 import { buttonVariants } from "../common/Button";
 import { ContextMenuContent } from "../common/ContextMenu";
 
@@ -23,15 +24,15 @@ type Props = {
 };
 export function TeamOptions(props: Props) {
     return (
-        <div class={cn("absolute right-0 top-0", props.class)}>
+        <div class={cn("absolute right-1 top-1.5", props.class)}>
             <DropdownMenu>
                 <DropdownMenuTrigger
                     class={cn(
                         buttonVariants({ variant: "transparent" }),
-                        "px-1 py-2",
+                        "p-1 h-6 w-6",
                     )}
                 >
-                    <Icon path={ellipsisVertical} class="h-7" />
+                    <Icon path={ellipsisVertical} class="h-4 w-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
                     <TeamOptionsItems team={props.team} />
@@ -54,7 +55,9 @@ function TeamOptionsItems(props: { team: Team }) {
 
     return (
         <>
-            <DropdownMenuLabel>{props.team} team</DropdownMenuLabel>
+            <DropdownMenuLabel>
+                {capitalize(props.team)} team
+            </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => resetTeam(props.team)}>

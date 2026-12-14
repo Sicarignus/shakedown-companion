@@ -13,7 +13,6 @@ import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useDraftFilters } from "../../contexts/DraftFiltersContext";
 import { useDraftSuggestions } from "../../contexts/DraftSuggestionsContext";
-import { useUser } from "../../contexts/UserContext";
 import { createTableKeyboardNavigation } from "../../hooks/createTableKeyboardNavigation";
 import { championMatchesSearch } from "../../utils/search";
 import { focusSearch } from "./Search";
@@ -114,7 +113,6 @@ function ThreatRoles(props: { roles: Role[] }) {
 
 export default function BanTable() {
     const { dataset } = useDataset();
-    const { config } = useUser();
     const { selection, select, banChampion } = useDraft();
     const { search } = useDraftFilters();
     const { banSuggestions } = useDraftSuggestions();
@@ -127,7 +125,6 @@ export default function BanTable() {
                 championMatchesSearch(
                     dataset()!.championData[s.championKey],
                     search(),
-                    config,
                 ),
             );
         }
@@ -181,8 +178,8 @@ export default function BanTable() {
             ),
             accessorFn: (suggestion) => mainThreat(suggestion).probability,
             cell: (info) => (
-                <div class="flex justify-end text-neutral-300">
-                    {formatPercentage(info.getValue<number>(), 1)}
+                <div class="flex justify-end text-zinc-400 tabular-nums">
+                    {formatPercentage(info.getValue<number>(), 1)}%
                 </div>
             ),
         },
@@ -197,8 +194,7 @@ export default function BanTable() {
             accessorFn: (suggestion) => mainThreat(suggestion).delta,
             cell: (info) => (
                 <div
-                    class={`flex justify-end ${pointsClass(info.getValue<number>())}`}
-                    style={{ "font-variant-numeric": "tabular-nums" }}
+                    class={`flex justify-end tabular-nums ${pointsClass(info.getValue<number>())}`}
                 >
                     {formatPoints(info.getValue<number>())}
                 </div>
@@ -215,8 +211,7 @@ export default function BanTable() {
             accessorFn: (suggestion) => suggestion.score,
             cell: (info) => (
                 <div
-                    class={`flex justify-end ${pointsClass(info.getValue<number>())}`}
-                    style={{ "font-variant-numeric": "tabular-nums" }}
+                    class={`flex justify-end tabular-nums ${pointsClass(info.getValue<number>())}`}
                 >
                     <span
                         // @ts-ignore

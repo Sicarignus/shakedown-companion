@@ -21,7 +21,7 @@ export function WinnerCell(props: Props) {
                 }}
             />
             <Show when={props.winrate}>
-                <span class="-bottom-7 absolute text-base text-neutral-500">
+                <span class="-bottom-7 absolute text-xs tabular-nums text-zinc-400">
                     {formatPercentage(props.winrate!)}
                 </span>
             </Show>

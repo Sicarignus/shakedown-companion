@@ -36,7 +36,7 @@ type DraftAnalysisOptions = {
 };
 
 export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
-    const { config, setConfig } = useUser();
+    const { config } = useUser();
     const draft = useDraft();
     const { selection } = draft;
     const allyTeam = () => options.allyTeam?.() ?? draft.allyTeam;
@@ -44,9 +44,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     const { roleFilter, setRoleFilter } = useDraftFilters();
     const { isLoaded, dataset, dataset30Days } = useDataset();
 
-    const analyzeHovers = () => config.analyzeHovers;
-    const setAnalyzeHovers = (value: boolean) =>
-        setConfig("analyzeHovers", value);
+    const analyzeHovers = () => true;
 
     function getRoleSource(championKey: string) {
         const currChamp = dataset()!.championData[championKey];
@@ -437,7 +435,6 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
         showAnalysisPick,
         setAnalysisPick,
         analyzeHovers,
-        setAnalyzeHovers,
     };
 }
 

@@ -1,6 +1,8 @@
 import { For } from "solid-js";
 import { getPickedChampionKey, useDraft } from "../../contexts/DraftContext";
 import { Team } from "@draftgap/core/src/models/Team";
+import { capitalize } from "../../utils/strings";
+import { cn } from "../../utils/style";
 
 const TEAMS = ["ally", "opponent"] as const;
 
@@ -19,26 +21,29 @@ export function TeamSelector() {
               );
 
     return (
-        <span class="isolate inline-flex rounded-md shadow-xs">
+        <div class="bg-[#101218] p-1 rounded-lg border border-white/[0.06] inline-flex items-center gap-0.5 h-9 shrink-0">
             <For each={TEAMS}>
-                {(team, i) => (
-                    <button
-                        type="button"
-                        class="text-lg relative inline-flex items-center border text-neutral-300 border-neutral-700 bg-primary px-3 py-1 font-medium hover:bg-neutral-800 uppercase disabled:pointer-events-none disabled:text-neutral-700"
-                        classList={{
-                            "rounded-r-md": i() === TEAMS.length - 1,
-                            "rounded-l-md": i() === 0,
-                            "-ml-px": i() !== 0,
-                            "text-white bg-neutral-700!":
-                                selection.team === team,
-                        }}
-                        onClick={() => selectTeam(team)}
-                        disabled={isTeamFull(team)}
-                    >
-                        {team}
-                    </button>
-                )}
+                {(team) => {
+                    const isActive = () => selection.team === team;
+                    return (
+                        <button
+                            type="button"
+                            class={cn(
+                                "h-7 px-2.5 rounded-md text-xs font-medium leading-none border transition-colors disabled:pointer-events-none disabled:opacity-40",
+                                isActive()
+                                    ? team === "ally"
+                                        ? "bg-blue-500/15 text-blue-300 border-blue-500/30"
+                                        : "bg-red-500/15 text-red-300 border-red-500/30"
+                                    : "border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]",
+                            )}
+                            onClick={() => selectTeam(team)}
+                            disabled={isTeamFull(team)}
+                        >
+                            {capitalize(team)}
+                        </button>
+                    );
+                }}
             </For>
-        </span>
+        </div>
     );
 }

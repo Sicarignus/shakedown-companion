@@ -8,10 +8,16 @@ function createDraftViewContext() {
     const [currentDraftView, setCurrentDraftView] = createSignal<DraftView>({
         type: "draft",
     });
+    const [showTeamsInGame, setShowTeamsInGame] = createSignal(false);
+
+    const toggleShowTeamsInGame = () => setShowTeamsInGame((v) => !v);
 
     return {
         currentDraftView,
         setCurrentDraftView,
+        showTeamsInGame,
+        setShowTeamsInGame,
+        toggleShowTeamsInGame,
     };
 }
 

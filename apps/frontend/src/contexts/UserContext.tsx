@@ -13,7 +13,7 @@ type FavouritePick = `${string}:${Role}`;
 
 const CURRENT_CONFIG_VERSION = 5;
 const VALID_MIN_PICKRATES = new Set([0, 0.5, 1, 2]);
-const DEFAULT_MIN_PICKRATE_PCT = 1;
+const DEFAULT_MIN_PICKRATE_PCT = 0.5;
 
 const DEFAULT_CONFIG: DraftGapConfig = {
     // DRAFT CONFIG
@@ -87,8 +87,10 @@ function createConfig() {
         ...DEFAULT_CONFIG,
         ...cleanedInitialConfig,
         configVersion: CURRENT_CONFIG_VERSION,
-        // 30D stabilization is permanently active on the calibrated single model.
+        // 30D stabilization and hovered ally analysis are permanently active.
         blend30DaysBase: true,
+        analyzeHovers: true,
+        language: "en_US",
         showFavouritesAtTop:
             typeof partialInitialConfig.showFavouritesAtTop === "boolean"
                 ? partialInitialConfig.showFavouritesAtTop

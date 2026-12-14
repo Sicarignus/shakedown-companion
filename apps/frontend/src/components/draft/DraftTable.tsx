@@ -1,5 +1,4 @@
 import {
-    CellContext,
     ColumnDef,
     createSolidTable,
     getCoreRowModel,
@@ -7,72 +6,49 @@ import {
     Row,
     SortingState,
 } from "@tanstack/solid-table";
-import { isSlotLocked, useDraft } from "../../contexts/DraftContext";
+import { createVirtualizer } from "@tanstack/solid-virtual";
+import { Icon } from "solid-heroicons";
+import { chevronRight, star } from "solid-heroicons/solid";
+import { star as starOutline } from "solid-heroicons/outline";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Role } from "@draftgap/core/src/models/Role";
 import {
     filterSuggestionsByPickrate,
     isExactHoveredMatch,
     Suggestion,
 } from "@draftgap/core/src/draft/suggestions";
-import { Table } from "../common/Table";
-import ChampionCell from "../common/ChampionCell";
-import { HoverBadge, HOVER_ROW_CLASS } from "../common/HoverBadge";
-import { Stabilized30DBadge } from "../common/Stabilized30DBadge";
-import { RoleCell } from "../common/RoleCell";
-import { createMemo, createSignal, Show, untrack } from "solid-js";
-import { Icon } from "solid-heroicons";
-import { star } from "solid-heroicons/solid";
-import { star as starOutline } from "solid-heroicons/outline";
-import { RatingText } from "../common/RatingText";
-import { InfoTooltip } from "../common/InfoTooltip";
-import { ScoreBreakdownTooltip } from "../common/ScoreBreakdownTooltip";
-import { tooltip } from "../../directives/tooltip";
-import { formatPercentage, getRatingClass } from "../../utils/rating";
-import { winrateToRating } from "@draftgap/core/src/rating/ratings";
-import { createMustSelectToast } from "../../utils/toast";
-import { useUser } from "../../contexts/UserContext";
-import { useDraftSuggestions } from "../../contexts/DraftSuggestionsContext";
+import { isSlotLocked, useDraft } from "../../contexts/DraftContext";
+import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useDraftFilters } from "../../contexts/DraftFiltersContext";
-import { informationCircle } from "solid-heroicons/solid-mini";
-import { Dialog } from "../common/Dialog";
-import { ChampionDraftAnalysisDialog } from "../dialogs/ChampionDraftAnalysisDialog";
-import { Team } from "@draftgap/core/src/models/Team";
+import { useDraftSuggestions } from "../../contexts/DraftSuggestionsContext";
+import { useUser } from "../../contexts/UserContext";
+import { tooltip } from "../../directives/tooltip";
+import { createTableKeyboardNavigation } from "../../hooks/createTableKeyboardNavigation";
+import {
+    formatPercentage,
+    formatRating,
+    getRatingClass,
+} from "../../utils/rating";
 import { championMatchesSearch } from "../../utils/search";
 import { getLowPatchSampleStabilizeInfo } from "../../utils/stabilize";
-import { focusSearch } from "./Search";
-import { createTableKeyboardNavigation } from "../../hooks/createTableKeyboardNavigation";
+import { cn } from "../../utils/style";
+import { createMustSelectToast } from "../../utils/toast";
+import { ContextMenu, ContextMenuTrigger } from "../common/ContextMenu";
+import { HoverBadge } from "../common/HoverBadge";
+import { InfoTooltip } from "../common/InfoTooltip";
+import { ScoreBreakdownTooltip } from "../common/ScoreBreakdownTooltip";
+import { Stabilized30DBadge } from "../common/Stabilized30DBadge";
+import { ChampionIcon } from "../icons/ChampionIcon";
+import { RoleIcon } from "../icons/roles/RoleIcon";
 import { ChampionContextMenuContent } from "./ChampionContextMenu";
+import { DraftRowBreakdown } from "./DraftRowBreakdown";
+import { focusSearch } from "./Search";
 // eslint-disable-next-line
 tooltip;
-import {
-    PreviewDraftAnalysisProvider,
-    PreviewPick,
-    useDraftAnalysis,
-} from "../../contexts/DraftAnalysisContext";
 
-function PreviewDialogContent(props: { pick: PreviewPick }) {
-    // Champion shown in the dialog; starts at the previewed champion and can
-    // change when clicking matchups/duos inside the dialog.
-    const [shown, setShown] = createSignal<{
-        team: Team;
-        championKey: string;
-    }>(
-        untrack(() => ({
-            team: props.pick.team,
-            championKey: props.pick.championKey,
-        })),
-    );
-
-    return (
-        <ChampionDraftAnalysisDialog
-            team={shown().team}
-            championKey={shown().championKey}
-            openChampionDraftAnalysisModal={(team, championKey) =>
-                setShown({ team, championKey })
-            }
-        />
-    );
+function suggestionKey(championKey: string, role: Role) {
+    return `${championKey}:${role}`;
 }
 
 export default function DraftTable() {
@@ -109,6 +85,8 @@ export default function DraftTable() {
     } = useDraftSuggestions();
     const { isFavourite, setFavourite, config } = useUser();
 
+    const [expandedKey, setExpandedKey] = createSignal<string | undefined>();
+
     const suggestions = () => {
         const rf = roleFilter();
         const lockedRoles =
@@ -129,7 +107,6 @@ export default function DraftTable() {
     };
 
     const ownsChampion = (championKey: string) =>
-        // If we don't have owned champions, we are not logged in, so we own all champions.
         ownedChampions().size === 0 || ownedChampions().has(championKey);
 
     const hasActiveSearch = () => search().trim().length > 0;
@@ -145,7 +122,6 @@ export default function DraftTable() {
                 championMatchesSearch(
                     dataset()!.championData[s.championKey],
                     search(),
-                    config,
                 ),
             );
         }
@@ -191,17 +167,12 @@ export default function DraftTable() {
         );
 
         if (config.showFavouritesAtTop) {
-            // Sort is normally in place, but then tanstack table does not see the update.
             filtered = [...filtered].sort((a, b) => {
                 const aFav = isFavourite(a.championKey, a.role);
                 const bFav = isFavourite(b.championKey, b.role);
-                if (aFav && !bFav) {
-                    return -1;
-                } else if (!aFav && bFav) {
-                    return 1;
-                } else {
-                    return 0;
-                }
+                if (aFav && !bFav) return -1;
+                if (!aFav && bFav) return 1;
+                return 0;
             });
         }
 
@@ -209,21 +180,26 @@ export default function DraftTable() {
             filtered = [...filtered].sort((a, b) => {
                 const aUnowned = !ownsChampion(a.championKey);
                 const bUnowned = !ownsChampion(b.championKey);
-                if (aUnowned && !bUnowned) {
-                    return 1;
-                } else if (!aUnowned && bUnowned) {
-                    return -1;
-                } else {
-                    return 0;
-                }
+                if (aUnowned && !bUnowned) return 1;
+                if (!aUnowned && bUnowned) return -1;
+                return 0;
             });
         }
 
         return filtered;
     });
 
-    // Role the champion in the selected slot is currently played in, so only
-    // that row is highlighted instead of every role of the champion.
+    const topRankMap = createMemo(() => {
+        const map = new Map<string, number>();
+        const top = [...filteredSuggestions()]
+            .sort((a, b) => b.draftResult.totalRating - a.draftResult.totalRating)
+            .slice(0, 3);
+        top.forEach((s, idx) => {
+            map.set(suggestionKey(s.championKey, s.role), idx + 1);
+        });
+        return map;
+    });
+
     const selectedChampionRole = () => {
         const key = selectedChampionKey();
         if (!key) return undefined;
@@ -238,125 +214,16 @@ export default function DraftTable() {
         return role === undefined || suggestion.role === role;
     };
 
-    const [previewPick, setPreviewPick] = createSignal<PreviewPick>();
-    const [showPreview, setShowPreview] = createSignal(false);
-
-    function openPreview(championKey: string, role: Role | undefined) {
-        if (!selection.team) return;
-        setPreviewPick({
-            team: selection.team,
-            index: selection.index,
-            championKey,
-            role,
-        });
-        setShowPreview(true);
-    }
+    const toggleExpanded = (championKey: string, role: Role) => {
+        const key = suggestionKey(championKey, role);
+        setExpandedKey((curr) => (curr === key ? undefined : key));
+    };
 
     const columns = createMemo<ColumnDef<Suggestion>[]>(() => [
         {
-            id: "favourite",
-            header: () => (
-                <button
-                    class="inline-flex group"
-                    onClick={() => setFavouriteFilter(!favouriteFilter())}
-                >
-                    <Icon
-                        path={star}
-                        class="w-6 inline group-hover:opacity-80 transition duration-200 ease-out"
-                        classList={{
-                            "opacity-50": !favouriteFilter(),
-                            "opacity-100!": favouriteFilter(),
-                        }}
-                    />
-                </button>
-            ),
-            accessorFn: (suggestion) => suggestion,
-            cell: (info) => (
-                <div class="flex items-center justify-center">
-                    <Show
-                        when={isFavourite(
-                            info.row.original.championKey,
-                            info.row.original.role,
-                        )}
-                        fallback={
-                            <Icon
-                                path={starOutline}
-                                class="w-6 opacity-0 group-hover/row:opacity-50 transition duration-200 ease-out group-hover/cell:opacity-80!"
-                            />
-                        }
-                    >
-                        <Icon
-                            path={star}
-                            class="w-6 opacity-50 group-hover/cell:opacity-80 transition duration-200 ease-out"
-                        />
-                    </Show>
-                </div>
-            ),
-
-            meta: {
-                headerClass: "w-1",
-                onClickCell: (
-                    e: MouseEvent,
-                    info: CellContext<Suggestion, unknown>,
-                ) => {
-                    e.stopPropagation();
-                    setFavourite(
-                        info.row.original.championKey,
-                        info.row.original.role,
-                        !isFavourite(
-                            info.row.original.championKey,
-                            info.row.original.role,
-                        ),
-                    );
-                },
-            },
-            enableSorting: false,
-        },
-        {
-            header: "Role",
-            accessorFn: (suggestion) => suggestion.role,
-            cell: (info) => <RoleCell role={info.getValue<Role>()} />,
-            meta: {
-                headerClass: "w-1",
-            },
-            sortDescFirst: false,
-        },
-        {
+            id: "champion",
             header: "Champion",
             accessorFn: (suggestion) => suggestion.championKey,
-            cell: (info) => {
-                const stabilizeInfo = () =>
-                    getLowPatchSampleStabilizeInfo(
-                        dataset(),
-                        dataset30Days(),
-                        info.row.original.championKey,
-                        info.row.original.role,
-                        config.blend30DaysBase,
-                    );
-                return (
-                    <div class="flex items-center gap-2">
-                        <ChampionCell championKey={info.getValue<string>()} />
-                        <Show when={isHoveredSuggestion(info.row.original)}>
-                            <HoverBadge />
-                        </Show>
-                        <Show when={stabilizeInfo()}>
-                            {(stInfo) => <Stabilized30DBadge info={stInfo()} />}
-                        </Show>
-                        <Show when={isLowPickrate(info.row.original)}>
-                            <span
-                                class="text-[10px] font-body uppercase tracking-wide px-1.5 py-0.5 rounded bg-neutral-800 border border-white/10 text-neutral-400"
-                                // @ts-ignore
-                                use:tooltip={{
-                                    content: () =>
-                                        `Below ${effectiveMinPickratePct()}% pickrate threshold (off-meta / niche sample).`,
-                                }}
-                            >
-                                Low PR
-                            </span>
-                        </Show>
-                    </div>
-                );
-            },
             sortingFn: (a, b, id) =>
                 dataset()!.championData[
                     a.getValue<string>(id)
@@ -366,143 +233,48 @@ export default function DraftTable() {
         },
         {
             id: "winrate",
-            header: () => (
-                <div class="flex items-center justify-end gap-1">
-                    <span>Winrate</span>
-                    <InfoTooltip content="Raw observed winrate of this champion in this role on the active dataset, before tier normalization, pickrate weighting, or draft context." />
-                </div>
-            ),
+            header: "Base WR",
             accessorFn: (suggestion) =>
                 suggestion.observedWinrate ?? suggestion.winrate ?? 0.5,
-            cell: (info) => (
-                <div
-                    class={`flex justify-end ${getRatingClass(
-                        winrateToRating(info.getValue<number>()),
-                    )}`}
-                    style={{ "font-variant-numeric": "tabular-nums" }}
-                >
-                    {formatPercentage(info.getValue<number>(), 2)}%
-                </div>
-            ),
-            meta: {
-                headerClass: "w-1",
-            },
         },
         {
             id: "pickrate",
-            header: () => (
-                <div class="flex items-center justify-end gap-1">
-                    <span>Pickrate</span>
-                    <InfoTooltip content="Match pickrate of this champion in this role on the current patch (extreme < 0.25% off-meta picks receive gentle statistical shrinkage)." />
-                </div>
-            ),
+            header: "Pickrate",
             accessorFn: (suggestion) => suggestion.pickratePct ?? 0,
-            cell: (info) => (
-                <div
-                    class="flex justify-end text-neutral-400"
-                    style={{ "font-variant-numeric": "tabular-nums" }}
-                >
-                    {formatPercentage(info.getValue<number>() / 100, 1)}%
-                </div>
-            ),
-            meta: {
-                headerClass: "w-1",
-            },
         },
         ...(config.showAdvancedWinrates
             ? ([
                   {
-                      header: "Champions",
+                      id: "advChampions",
+                      header: "Base",
                       accessorFn: (suggestion) =>
                           suggestion.draftResult.allyChampionRating.totalRating,
-                      cell: (info) => (
-                          <div class="flex justify-end">
-                              <RatingText rating={info.getValue<number>()} />
-                          </div>
-                      ),
                   },
                   {
-                      header: "Matchups",
+                      id: "advMatchups",
+                      header: "MU",
                       accessorFn: (suggestion) =>
                           suggestion.draftResult.matchupRating.totalRating,
-                      cell: (info) => (
-                          <div class="flex justify-end">
-                              <RatingText rating={info.getValue<number>()} />
-                          </div>
-                      ),
                   },
                   {
+                      id: "advDuos",
                       header: "Duos",
                       accessorFn: (suggestion) =>
                           suggestion.draftResult.allyDuoRating.totalRating,
-                      cell: (info) => (
-                          <div class="flex justify-end">
-                              <RatingText rating={info.getValue<number>()} />
-                          </div>
-                      ),
                   },
                   {
+                      id: "advBlind",
                       header: "Blind",
                       accessorFn: (suggestion) =>
                           suggestion.draftResult.allyBlindPickRating -
                           suggestion.draftResult.enemyBlindPickRating,
-                      cell: (info) => (
-                          <div class="flex justify-end">
-                              <RatingText rating={info.getValue<number>()} />
-                          </div>
-                      ),
                   },
               ] as ColumnDef<Suggestion>[])
             : []),
         {
             id: "draftScore",
-            header: () => (
-                <div class="flex items-center justify-end gap-1">
-                    <span>Draft Score</span>
-                    <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average). Combines smooth log-odds base strength, damped matchups and synergies, and CVaR blind-pick risk. Hover a score for the full breakdown." />
-                </div>
-            ),
+            header: "Draft Score",
             accessorFn: (suggestion) => suggestion.draftResult.totalRating,
-            cell: (info) => (
-                <div
-                    class="flex justify-end"
-                    // @ts-ignore
-                    use:tooltip={{
-                        content: () => (
-                            <ScoreBreakdownTooltip
-                                draftScore={info.row.original.draftScore}
-                                observedWinrate={
-                                    info.row.original.observedWinrate
-                                }
-                                breakdown={info.row.original.breakdown}
-                            />
-                        ),
-                    }}
-                >
-                    <RatingText rating={info.getValue<number>()} />
-                </div>
-            ),
-        },
-        {
-            id: "actions",
-            cell: (info) => (
-                <button
-                    tabIndex={-1}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        openPreview(
-                            info.row.original.championKey,
-                            info.row.original.role,
-                        );
-                    }}
-                    class="py-2"
-                >
-                    <Icon
-                        path={informationCircle}
-                        class="w-5 h-5 opacity-40 hover:opacity-80 transition duration-150 ease-in-out"
-                    />
-                </button>
-            ),
         },
     ]);
 
@@ -524,6 +296,46 @@ export default function DraftTable() {
         getSortedRowModel: getSortedRowModel(),
     });
 
+    const rows = createMemo(() => table.getRowModel().rows);
+
+    let scrollEl: HTMLDivElement | undefined;
+    const rowVirtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+        get count() {
+            return rows().length;
+        },
+        getScrollElement: () => scrollEl!,
+        estimateSize: () => 48,
+        overscan: 8,
+    });
+
+    const virtualRows = createMemo(() => rowVirtualizer.getVirtualItems());
+    const visibleRowItems = createMemo(() =>
+        virtualRows()
+            .map((vItem) => ({
+                vIndex: vItem.index,
+                row: rows()[vItem.index],
+            }))
+            .filter(
+                (entry): entry is { vIndex: number; row: Row<Suggestion> } =>
+                    Boolean(entry.row),
+            ),
+    );
+    const visibleRows = createMemo(() => visibleRowItems().map((i) => i.row));
+    const startVirtualIndex = () => visibleRowItems()[0]?.vIndex ?? 0;
+
+    const paddingTop = () =>
+        virtualRows().length > 0 ? (virtualRows()[0]?.start ?? 0) : 0;
+    const paddingBottom = () =>
+        virtualRows().length > 0
+            ? rowVirtualizer.getTotalSize() -
+              (virtualRows()[virtualRows().length - 1]?.end ?? 0)
+            : 0;
+
+    const gridTemplateColumns = () =>
+        config.showAdvancedWinrates
+            ? "48px minmax(190px, 1.4fr) 92px 84px 68px 68px 68px 68px 168px 36px"
+            : "48px minmax(190px, 1.4fr) 92px 84px 168px 36px";
+
     function pick(row: Row<Suggestion>, e: MouseEvent | KeyboardEvent) {
         if (!selection.team) {
             createMustSelectToast();
@@ -536,8 +348,6 @@ export default function DraftTable() {
         let targetIndex = selection.index;
 
         if (isSlotLocked(selectedSlot)) {
-            // Only replace the selected locked slot when explicitly filtering for its role;
-            // otherwise route the pick into an open slot so locked picks aren't overwritten.
             const selectedSlotRole =
                 selectedSlot.role ?? selectedChampionRole();
             const isExplicitReplacement =
@@ -567,57 +377,563 @@ export default function DraftTable() {
 
     createTableKeyboardNavigation("draft-table", (team) => select(team));
 
+    const getSortIndicator = (columnId: string) => {
+        const sorted = table.getColumn(columnId)?.getIsSorted();
+        if (sorted === "asc") return "▲";
+        if (sorted === "desc") return "▼";
+        return null;
+    };
+
+    const toggleColumnSort = (columnId: string) => {
+        const col = table.getColumn(columnId);
+        if (!col) return;
+        col.toggleSorting(undefined, false);
+    };
+
     return (
-        <div class="flex flex-col flex-1 min-h-0">
+        <div id="draft-table" class="flex flex-col flex-1 min-h-0">
             <Show when={effectiveMinPickratePct() > 0 && hasActiveSearch()}>
-                <div class="mb-2 text-xs font-body text-neutral-400">
+                <div class="mb-2 text-xs text-zinc-400">
                     Search active — including off-meta picks (&lt;
                     {effectiveMinPickratePct()}% PR)
                 </div>
             </Show>
-            <Table
-                class="flex-1 min-h-0"
-                table={table}
-                onClickRow={pick}
-                rowClassName={(r) => {
-                    const unownedClass = !ownsChampion(r.original.championKey)
-                        ? "opacity-30"
-                        : "";
-                    if (isHoveredSuggestion(r.original)) {
-                        return unownedClass
-                            ? `${HOVER_ROW_CLASS} ${unownedClass}`
-                            : HOVER_ROW_CLASS;
+
+            <div
+                ref={scrollEl}
+                class="flex-1 min-h-0 rounded-xl border border-white/[0.06] bg-[#101218] overflow-auto"
+            >
+                <div
+                    class={
+                        config.showAdvancedWinrates
+                            ? "min-w-[890px]"
+                            : "min-w-[618px]"
                     }
-                    return isSelectedChampion(r.original)
-                        ? "bg-neutral-800! shadow-[inset_3px_0_0_var(--color-neutral-300)]"
-                        : unownedClass;
-                }}
-                rowContextMenu={(row) => (
-                    <ChampionContextMenuContent
-                        championKey={row.original.championKey}
-                        role={row.original.role}
-                        onAnalysis={
-                            selection.team
-                                ? () =>
-                                      openPreview(
-                                          row.original.championKey,
-                                          row.original.role,
-                                      )
-                                : undefined
+                >
+                    {/* Sticky Grid Header */}
+                    <div
+                        role="row"
+                        class="sticky top-0 z-20 grid items-center bg-[#101218] border-b border-white/[0.06] h-9 text-xs font-medium select-none"
+                        style={{
+                            "grid-template-columns": gridTemplateColumns(),
+                        }}
+                    >
+                        <div class="flex items-center justify-center pl-2">
+                            <button
+                                type="button"
+                                aria-label="Filter favourites"
+                                onClick={() =>
+                                    setFavouriteFilter(!favouriteFilter())
+                                }
+                                class={cn(
+                                    "p-1 rounded transition-colors",
+                                    favouriteFilter()
+                                        ? "text-amber-400"
+                                        : "text-zinc-500 hover:text-zinc-300",
+                                )}
+                                // @ts-ignore
+                                use:tooltip={{
+                                    content: () =>
+                                        favouriteFilter()
+                                            ? "Showing favourites only (click to show all)"
+                                            : "Filter favourites only",
+                                }}
+                            >
+                                <Icon path={star} class="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => toggleColumnSort("champion")}
+                            class={cn(
+                                "flex items-center gap-1.5 px-2 h-full text-left transition-colors",
+                                getSortIndicator("champion")
+                                    ? "text-gray-100"
+                                    : "text-zinc-400 hover:text-zinc-200",
+                            )}
+                        >
+                            <span>Champion</span>
+                            <Show when={getSortIndicator("champion")}>
+                                {(arrow) => (
+                                    <span class="text-[10px] leading-none">
+                                        {arrow()}
+                                    </span>
+                                )}
+                            </Show>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => toggleColumnSort("winrate")}
+                            class={cn(
+                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors",
+                                getSortIndicator("winrate")
+                                    ? "text-gray-100"
+                                    : "text-zinc-400 hover:text-zinc-200",
+                            )}
+                        >
+                            <Show when={getSortIndicator("winrate")}>
+                                {(arrow) => (
+                                    <span class="text-[10px] leading-none">
+                                        {arrow()}
+                                    </span>
+                                )}
+                            </Show>
+                            <span>Base WR</span>
+                            <InfoTooltip content="Raw observed winrate of this champion in this role on the active dataset, before tier normalization, pickrate weighting, or draft context." />
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => toggleColumnSort("pickrate")}
+                            class={cn(
+                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors",
+                                getSortIndicator("pickrate")
+                                    ? "text-gray-100"
+                                    : "text-zinc-400 hover:text-zinc-200",
+                            )}
+                        >
+                            <Show when={getSortIndicator("pickrate")}>
+                                {(arrow) => (
+                                    <span class="text-[10px] leading-none">
+                                        {arrow()}
+                                    </span>
+                                )}
+                            </Show>
+                            <span>Pickrate</span>
+                            <InfoTooltip content="Match pickrate of this champion in this role on the current patch (extreme < 0.25% off-meta picks receive gentle statistical shrinkage)." />
+                        </button>
+
+                        <Show when={config.showAdvancedWinrates}>
+                            <For
+                                each={[
+                                    { id: "advChampions", label: "Base" },
+                                    { id: "advMatchups", label: "MU" },
+                                    { id: "advDuos", label: "Duos" },
+                                    { id: "advBlind", label: "Blind" },
+                                ]}
+                            >
+                                {(advCol) => (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            toggleColumnSort(advCol.id)
+                                        }
+                                        class={cn(
+                                            "flex items-center justify-end gap-1 px-1.5 h-full text-right transition-colors",
+                                            getSortIndicator(advCol.id)
+                                                ? "text-gray-100"
+                                                : "text-zinc-400 hover:text-zinc-200",
+                                        )}
+                                    >
+                                        <Show when={getSortIndicator(advCol.id)}>
+                                            {(arrow) => (
+                                                <span class="text-[10px] leading-none">
+                                                    {arrow()}
+                                                </span>
+                                            )}
+                                        </Show>
+                                        <span>{advCol.label}</span>
+                                    </button>
+                                )}
+                            </For>
+                        </Show>
+
+                        <button
+                            type="button"
+                            onClick={() => toggleColumnSort("draftScore")}
+                            class={cn(
+                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors",
+                                getSortIndicator("draftScore")
+                                    ? "text-gray-100"
+                                    : "text-zinc-400 hover:text-zinc-200",
+                            )}
+                        >
+                            <Show when={getSortIndicator("draftScore")}>
+                                {(arrow) => (
+                                    <span class="text-[10px] leading-none">
+                                        {arrow()}
+                                    </span>
+                                )}
+                            </Show>
+                            <span>Draft Score</span>
+                            <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average). Hover a score for breakdown or click › to expand full matchups & synergies." />
+                        </button>
+
+                        <div />
+                    </div>
+
+                    {/* Virtualized Body */}
+                    <Show
+                        when={rows().length > 0}
+                        fallback={
+                            <div class="py-10 text-center text-sm text-zinc-500">
+                                No results
+                            </div>
                         }
-                    />
-                )}
-                id="draft-table"
-            />
-            <Dialog open={showPreview()} onOpenChange={setShowPreview}>
-                <Show when={previewPick()} keyed>
-                    {(pick) => (
-                        <PreviewDraftAnalysisProvider pick={pick}>
-                            <PreviewDialogContent pick={pick} />
-                        </PreviewDraftAnalysisProvider>
-                    )}
-                </Show>
-            </Dialog>
+                    >
+                        <div>
+                            <Show when={paddingTop() > 0}>
+                                <div style={{ height: `${paddingTop()}px` }} />
+                            </Show>
+
+                            <For each={visibleRows()}>
+                                {(row, i) => {
+                                    const s = row.original;
+                                    const key = suggestionKey(
+                                        s.championKey,
+                                        s.role,
+                                    );
+                                    const champion = () =>
+                                        dataset()!.championData[s.championKey];
+                                    const baseWr = () =>
+                                        s.observedWinrate ?? s.winrate ?? 0.5;
+                                    const isFav = () =>
+                                        isFavourite(s.championKey, s.role);
+                                    const isExpanded = () =>
+                                        expandedKey() === key;
+                                    const rankNum = () => topRankMap().get(key);
+                                    const stabilizeInfo = () =>
+                                        getLowPatchSampleStabilizeInfo(
+                                            dataset(),
+                                            dataset30Days(),
+                                            s.championKey,
+                                            s.role,
+                                            config.blend30DaysBase,
+                                        );
+                                    const unowned = () =>
+                                        !ownsChampion(s.championKey);
+                                    const hovered = () =>
+                                        isHoveredSuggestion(s);
+                                    const selected = () =>
+                                        isSelectedChampion(s);
+
+                                    let wrapperEl: HTMLDivElement | undefined;
+                                    createEffect(() => {
+                                        // Re-measure virtual row height whenever accordion expands/collapses
+                                        isExpanded();
+                                        if (wrapperEl) {
+                                            queueMicrotask(() => {
+                                                if (wrapperEl?.isConnected) {
+                                                    rowVirtualizer.measureElement(
+                                                        wrapperEl,
+                                                    );
+                                                }
+                                            });
+                                        }
+                                    });
+
+                                    return (
+                                        <div
+                                            ref={(el) => {
+                                                wrapperEl = el;
+                                                queueMicrotask(() => {
+                                                    if (el.isConnected) {
+                                                        rowVirtualizer.measureElement(
+                                                            el,
+                                                        );
+                                                    }
+                                                });
+                                            }}
+                                            data-index={
+                                                startVirtualIndex() + i()
+                                            }
+                                            class="border-b border-white/[0.05] last:border-b-0"
+                                        >
+                                            <ContextMenu>
+                                                <ContextMenuTrigger
+                                                    as="div"
+                                                    data-draft-row=""
+                                                    role="row"
+                                                    tabindex={0}
+                                                    class={cn(
+                                                        "group/row grid items-center h-12 transition-colors duration-150 cursor-pointer outline-none focus-visible:bg-[#171A23]",
+                                                        hovered()
+                                                            ? "bg-amber-400/[0.06] hover:bg-amber-400/[0.1] shadow-[inset_3px_0_0_rgba(251,191,36,0.7)]"
+                                                            : selected()
+                                                              ? "bg-[#1F2430] shadow-[inset_3px_0_0_#3B82F6]"
+                                                              : "hover:bg-[#171A23]",
+                                                        unowned() &&
+                                                            "opacity-35",
+                                                    )}
+                                                    style={{
+                                                        "grid-template-columns":
+                                                            gridTemplateColumns(),
+                                                    }}
+                                                    onClick={(e: MouseEvent) =>
+                                                        pick(row, e)
+                                                    }
+                                                    onKeyDown={(
+                                                        e: KeyboardEvent,
+                                                    ) => {
+                                                        if (e.key === "Enter") {
+                                                            pick(row, e);
+                                                        }
+                                                    }}
+                                                >
+                                                    {/* 1. Rank / Favourite Star (48px) */}
+                                                    <div class="flex items-center justify-center gap-1 pl-2 pr-1">
+                                                        <Show when={rankNum()}>
+                                                            {(r) => (
+                                                                <span class="text-[11px] font-medium text-zinc-500 tabular-nums leading-none">
+                                                                    #{r()}
+                                                                </span>
+                                                            )}
+                                                        </Show>
+                                                        <button
+                                                            type="button"
+                                                            aria-label={
+                                                                isFav()
+                                                                    ? "Remove from favourites"
+                                                                    : "Add to favourites"
+                                                            }
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setFavourite(
+                                                                    s.championKey,
+                                                                    s.role,
+                                                                    !isFav(),
+                                                                );
+                                                            }}
+                                                            class="p-0.5 rounded transition-opacity"
+                                                        >
+                                                            <Show
+                                                                when={isFav()}
+                                                                fallback={
+                                                                    <Icon
+                                                                        path={
+                                                                            starOutline
+                                                                        }
+                                                                        class="w-4 h-4 text-zinc-400 opacity-0 group-hover/row:opacity-75 hover:opacity-100! transition-opacity"
+                                                                    />
+                                                                }
+                                                            >
+                                                                <Icon
+                                                                    path={star}
+                                                                    class="w-4 h-4 text-amber-400 opacity-90 hover:opacity-100"
+                                                                />
+                                                            </Show>
+                                                        </button>
+                                                    </div>
+
+                                                    {/* 2. Champion */}
+                                                    <div class="flex items-center gap-2.5 px-2 min-w-0">
+                                                        <ChampionIcon
+                                                            championKey={
+                                                                s.championKey
+                                                            }
+                                                            size={34}
+                                                            class="rounded-md shrink-0"
+                                                        />
+                                                        <span class="text-sm font-medium text-zinc-100 truncate">
+                                                            {champion().name}
+                                                        </span>
+                                                        <RoleIcon
+                                                            role={s.role}
+                                                            class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                                        />
+                                                        <Show when={hovered()}>
+                                                            <HoverBadge compact />
+                                                        </Show>
+                                                        <Show
+                                                            when={stabilizeInfo()}
+                                                        >
+                                                            {(stInfo) => (
+                                                                <Stabilized30DBadge
+                                                                    compact
+                                                                    info={stInfo()}
+                                                                />
+                                                            )}
+                                                        </Show>
+                                                        <Show
+                                                            when={isLowPickrate(
+                                                                s,
+                                                            )}
+                                                        >
+                                                            <span
+                                                                class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#171A23] border border-white/[0.08] text-zinc-400 shrink-0"
+                                                                // @ts-ignore
+                                                                use:tooltip={{
+                                                                    content: () =>
+                                                                        `Below ${effectiveMinPickratePct()}% pickrate threshold (off-meta / niche sample).`,
+                                                                }}
+                                                            >
+                                                                Low PR
+                                                            </span>
+                                                        </Show>
+                                                    </div>
+
+                                                    {/* 3. Base WR (92px) */}
+                                                    <div class="px-2 text-right text-[13px] text-zinc-300 tabular-nums">
+                                                        {formatPercentage(
+                                                            baseWr(),
+                                                            2,
+                                                        )}
+                                                        %
+                                                    </div>
+
+                                                    {/* 4. Pickrate (84px) */}
+                                                    <div class="px-2 text-right text-[13px] text-zinc-400 tabular-nums">
+                                                        {formatPercentage(
+                                                            (s.pickratePct ??
+                                                                0) / 100,
+                                                            1,
+                                                        )}
+                                                        %
+                                                    </div>
+
+                                                    {/* Optional Advanced Score Columns */}
+                                                    <Show
+                                                        when={
+                                                            config.showAdvancedWinrates
+                                                        }
+                                                    >
+                                                        <For
+                                                            each={[
+                                                                s.draftResult
+                                                                    .allyChampionRating
+                                                                    .totalRating,
+                                                                s.draftResult
+                                                                    .matchupRating
+                                                                    .totalRating,
+                                                                s.draftResult
+                                                                    .allyDuoRating
+                                                                    .totalRating,
+                                                                s.draftResult
+                                                                    .allyBlindPickRating -
+                                                                    s
+                                                                        .draftResult
+                                                                        .enemyBlindPickRating,
+                                                            ]}
+                                                        >
+                                                            {(ratingVal) => (
+                                                                <div
+                                                                    class={cn(
+                                                                        "px-1.5 text-right text-xs tabular-nums",
+                                                                        getRatingClass(
+                                                                            ratingVal,
+                                                                        ),
+                                                                    )}
+                                                                >
+                                                                    {formatRating(
+                                                                        ratingVal,
+                                                                    )}
+                                                                    %
+                                                                </div>
+                                                            )}
+                                                        </For>
+                                                    </Show>
+
+                                                    {/* 5. Draft Score (168px) */}
+                                                    <div
+                                                        class="px-2 flex items-baseline justify-end tabular-nums"
+                                                        // @ts-ignore
+                                                        use:tooltip={{
+                                                            content: () => (
+                                                                <ScoreBreakdownTooltip
+                                                                    draftScore={
+                                                                        s.draftScore
+                                                                    }
+                                                                    observedWinrate={
+                                                                        s.observedWinrate
+                                                                    }
+                                                                    breakdown={
+                                                                        s.breakdown
+                                                                    }
+                                                                />
+                                                            ),
+                                                        }}
+                                                    >
+                                                        <span
+                                                            class={cn(
+                                                                "text-[15px] font-semibold tabular-nums",
+                                                                getRatingClass(
+                                                                    s
+                                                                        .draftResult
+                                                                        .totalRating,
+                                                                ),
+                                                            )}
+                                                        >
+                                                            {s.draftScore.toFixed(
+                                                                2,
+                                                            )}
+                                                            %
+                                                        </span>
+                                                    </div>
+
+                                                    {/* 6. Expand Chevron (36px) */}
+                                                    <div class="flex items-center justify-center pr-1">
+                                                        <button
+                                                            type="button"
+                                                            aria-label={
+                                                                isExpanded()
+                                                                    ? "Collapse breakdown"
+                                                                    : "Expand breakdown"
+                                                            }
+                                                            aria-expanded={isExpanded()}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                toggleExpanded(
+                                                                    s.championKey,
+                                                                    s.role,
+                                                                );
+                                                            }}
+                                                            class={cn(
+                                                                "w-6 h-6 rounded-md inline-flex items-center justify-center text-zinc-400 hover:text-gray-100 hover:bg-[#1F2430] transition-colors",
+                                                                isExpanded() &&
+                                                                    "text-gray-100 bg-[#1F2430]",
+                                                            )}
+                                                        >
+                                                            <Icon
+                                                                path={
+                                                                    chevronRight
+                                                                }
+                                                                class={cn(
+                                                                    "w-4 h-4 transition-transform duration-150",
+                                                                    isExpanded() &&
+                                                                        "rotate-90",
+                                                                )}
+                                                            />
+                                                        </button>
+                                                    </div>
+                                                </ContextMenuTrigger>
+
+                                                <ChampionContextMenuContent
+                                                    championKey={s.championKey}
+                                                    role={s.role}
+                                                    onToggleBreakdown={() =>
+                                                        toggleExpanded(
+                                                            s.championKey,
+                                                            s.role,
+                                                        )
+                                                    }
+                                                />
+                                            </ContextMenu>
+
+                                            <Show when={isExpanded()}>
+                                                <DraftRowBreakdown
+                                                    suggestion={s}
+                                                    isOpponentView={
+                                                        selection.team ===
+                                                        "opponent"
+                                                    }
+                                                />
+                                            </Show>
+                                        </div>
+                                    );
+                                }}
+                            </For>
+
+                            <Show when={paddingBottom() > 0}>
+                                <div
+                                    style={{ height: `${paddingBottom()}px` }}
+                                />
+                            </Show>
+                        </div>
+                    </Show>
+                </div>
+            </div>
         </div>
     );
 }
