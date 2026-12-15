@@ -316,10 +316,7 @@ export function ChampionBuildsView(props: Props) {
     const effectiveInventoryIds = () =>
         props.mode === "in_game" ? (props.inventoryIds ?? []) : [];
 
-    const renderSkillPriorityBlock = (
-        res: Accessor<ResolvedRoleBuild>,
-        isFullWidth: boolean,
-    ) => {
+    const renderSkillPriorityBlock = (res: Accessor<ResolvedRoleBuild>) => {
         const earlySkillOrder = () => res().snapshot.earlySkillOrder;
         const skillMaxOrders = () => res().snapshot.skillMaxOrders;
         const primaryStat = () => skillMaxOrders()?.[0];
@@ -370,13 +367,8 @@ export function ChampionBuildsView(props: Props) {
                     ((earlySkillOrder()?.length ?? 0) > 0)
                 }
             >
-                <div
-                    class={cn(
-                        "rounded-xl bg-[#101218] border border-white/[0.06] p-4 flex flex-col justify-between min-w-0",
-                        isFullWidth && "h-full",
-                    )}
-                >
-                    <div class="flex flex-col gap-3 min-w-0">
+                <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col justify-between min-w-0">
+                    <div class="flex flex-col gap-2.5 min-w-0">
                         {/* Row 1: Primary Skill Max Icons + Prominent Split-Max Anomaly Callouts */}
                         <Show
                             when={
@@ -742,7 +734,7 @@ export function ChampionBuildsView(props: Props) {
 
                     {/* Row 3: Qualified Alternative Skill-Max Orders */}
                     <Show when={qualifiedAlternatives().length > 0}>
-                        <div class="mt-3.5 pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2 min-w-0">
+                        <div class="mt-3 pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center gap-2 min-w-0">
                             <span class="text-xs font-medium text-zinc-400 mr-0.5 shrink-0">
                                 Alt Max
                             </span>
@@ -839,7 +831,7 @@ export function ChampionBuildsView(props: Props) {
     const renderStarterCard = (res: Accessor<ResolvedRoleBuild>) => {
         const snap = () => res().snapshot;
         return (
-            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3 flex flex-col gap-2 min-w-0">
                 <span class="text-xs font-semibold text-zinc-300">
                     Starter Items
                 </span>
@@ -847,7 +839,7 @@ export function ChampionBuildsView(props: Props) {
                     when={snap().starters.length > 0}
                     fallback={<span class="text-xs text-zinc-500">—</span>}
                 >
-                    <div class="flex flex-col gap-2">
+                    <div class="flex flex-col gap-1.5">
                         <For each={snap().starters.slice(0, 3)}>
                             {(starter) => {
                                 const grouped = () =>
@@ -879,7 +871,7 @@ export function ChampionBuildsView(props: Props) {
                                             >
                                                 {formatPct(starter.winrate)}
                                             </div>
-                                            <div class="text-[11px] text-zinc-400">
+                                            <div class="text-[11px] text-zinc-400 whitespace-nowrap">
                                                 {formatPct(starter.pickrate)} (
                                                 {formatCompactGames(
                                                     starter.games,
@@ -900,13 +892,13 @@ export function ChampionBuildsView(props: Props) {
     const renderBootsCard = (res: Accessor<ResolvedRoleBuild>) => {
         const snap = () => res().snapshot;
         return (
-            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3 flex flex-col gap-2 min-w-0">
                 <span class="text-xs font-semibold text-zinc-300">Boots</span>
                 <Show
                     when={snap().boots.length > 0}
                     fallback={<span class="text-xs text-zinc-500">—</span>}
                 >
-                    <div class="flex flex-col gap-2">
+                    <div class="flex flex-col gap-1.5">
                         <For each={snap().boots.slice(0, 3)}>
                             {(boot) => (
                                 <div class="flex items-center justify-between gap-2 min-w-0">
@@ -949,11 +941,11 @@ export function ChampionBuildsView(props: Props) {
     const renderSupportUpgradeCard = (res: Accessor<ResolvedRoleBuild>) => {
         const snap = () => res().snapshot;
         return (
-            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2.5 min-w-0">
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3 flex flex-col gap-2 min-w-0">
                 <span class="text-xs font-semibold text-zinc-300">
                     Support Upgrade
                 </span>
-                <div class="flex flex-col gap-2">
+                <div class="flex flex-col gap-1.5">
                     <For each={(snap().supportUpgrades ?? []).slice(0, 3)}>
                         {(upgrade) => (
                             <div class="flex items-center justify-between gap-2 min-w-0">
@@ -1000,7 +992,7 @@ export function ChampionBuildsView(props: Props) {
         const badges = createMemo(() => computeHonestCoreBadges(snap().coreBuilds));
 
         return (
-            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-4 flex flex-col gap-2.5 min-w-0">
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2 min-w-0">
                 <div class="flex items-center gap-1.5">
                     <h3 class="text-xs font-semibold text-zinc-300">
                         Core Build Paths
@@ -1037,7 +1029,7 @@ export function ChampionBuildsView(props: Props) {
                             };
 
                             return (
-                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2 py-2.5 first:pt-1 last:pb-0 min-w-0">
+                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2 py-2 first:pt-0.5 last:pb-0 min-w-0">
                                     <div class="flex items-center gap-3 min-w-0">
                                         <Show
                                             when={badge().tooltip}
@@ -1134,10 +1126,7 @@ export function ChampionBuildsView(props: Props) {
         );
     };
 
-    const renderSituationalSection = (
-        res: Accessor<ResolvedRoleBuild>,
-        isFullWidth: boolean,
-    ) => {
+    const renderSituationalSection = (res: Accessor<ResolvedRoleBuild>) => {
         const snap = () => res().snapshot;
         // Keep bought situational items visible so live inventory badges check them off cleanly.
         const displayedSituational = createMemo(() =>
@@ -1163,14 +1152,7 @@ export function ChampionBuildsView(props: Props) {
                         />
                     </div>
 
-                    <div
-                        class={cn(
-                            "grid gap-2",
-                            isFullWidth
-                                ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
-                                : "grid-cols-2 lg:grid-cols-3",
-                        )}
-                    >
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         <For each={displayedSituational()}>
                             {(item) => {
                                 const name = () =>
@@ -1222,7 +1204,7 @@ export function ChampionBuildsView(props: Props) {
     };
 
     return (
-        <section class="flex flex-col gap-4 min-w-0">
+        <section class="flex flex-col gap-3 min-w-0">
             <Show
                 when={itemBuilds()}
                 fallback={
@@ -1251,66 +1233,46 @@ export function ChampionBuildsView(props: Props) {
                         <Show
                             when={runesExpanded()}
                             fallback={
-                                /* Zustand B: Full-Width Reflow (Runes collapsed / Live In-Game) */
-                                <div class="flex flex-col gap-4 min-w-0">
-                                    {/* Top Row: Collapsed Runes & Spells Chip (4 cols) + Skill Order (8 cols) */}
-                                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-w-0">
-                                        <div class="lg:col-span-4 min-w-0">
-                                            <RunesAndSummonersSection
-                                                expanded={false}
-                                                onExpandedChange={
-                                                    setRunesExpanded
-                                                }
-                                                runePages={
-                                                    res().snapshot.runePages
-                                                }
-                                                summoners={
-                                                    res().snapshot.summoners
-                                                }
-                                                selectedPage={
-                                                    props.selectedRunePage
-                                                }
-                                                onSelectPage={
-                                                    props.onSelectRunePage
-                                                }
-                                                selectedSummoner={
-                                                    props.selectedSummoner
-                                                }
-                                                onSelectSummoner={
-                                                    props.onSelectSummoner
-                                                }
-                                                equippedRunes={
-                                                    props.equippedRunes
-                                                }
-                                                equippedSummonerSpellIds={
-                                                    props.equippedSummonerSpellIds
-                                                }
-                                                staticGameData={staticGameData()}
-                                                used30DayData={
-                                                    res().used30DayData
-                                                }
-                                                isInGame={
-                                                    props.mode === "in_game"
-                                                }
-                                            />
-                                        </div>
-                                        <div class="lg:col-span-8 min-w-0">
-                                            {renderSkillPriorityBlock(res, true)}
-                                        </div>
-                                    </div>
+                                /* Zustand B: Balanced 2-Column In-Game Reflow (Runes collapsed) */
+                                <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start min-w-0">
+                                    <div class="lg:col-span-5 space-y-3 min-w-0">
+                                        <RunesAndSummonersSection
+                                            expanded={false}
+                                            onExpandedChange={setRunesExpanded}
+                                            runePages={
+                                                res().snapshot.runePages
+                                            }
+                                            summoners={
+                                                res().snapshot.summoners
+                                            }
+                                            selectedPage={
+                                                props.selectedRunePage
+                                            }
+                                            onSelectPage={
+                                                props.onSelectRunePage
+                                            }
+                                            selectedSummoner={
+                                                props.selectedSummoner
+                                            }
+                                            onSelectSummoner={
+                                                props.onSelectSummoner
+                                            }
+                                            equippedRunes={props.equippedRunes}
+                                            equippedSummonerSpellIds={
+                                                props.equippedSummonerSpellIds
+                                            }
+                                            staticGameData={staticGameData()}
+                                            used30DayData={res().used30DayData}
+                                            isInGame={props.mode === "in_game"}
+                                        />
 
-                                    {/* Shop Row 1: Starter Items | Boots | Support Upgrade */}
-                                    <div
-                                        class={cn(
-                                            "grid gap-4 min-w-0",
-                                            (res().snapshot.supportUpgrades
-                                                ?.length ?? 0) > 0
-                                                ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-                                                : "grid-cols-1 md:grid-cols-2",
-                                        )}
-                                    >
-                                        {renderStarterCard(res)}
-                                        {renderBootsCard(res)}
+                                        {renderSkillPriorityBlock(res)}
+
+                                        <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-3 min-w-0">
+                                            {renderStarterCard(res)}
+                                            {renderBootsCard(res)}
+                                        </div>
+
                                         <Show
                                             when={
                                                 (res().snapshot.supportUpgrades
@@ -1321,11 +1283,10 @@ export function ChampionBuildsView(props: Props) {
                                         </Show>
                                     </div>
 
-                                    {/* Shop Row 2: Core Build Paths */}
-                                    {renderCoreBuildsSection(res, true)}
-
-                                    {/* Shop Row 3: Situational (4th / 5th) Slim Tiles */}
-                                    {renderSituationalSection(res, true)}
+                                    <div class="lg:col-span-7 space-y-3 min-w-0">
+                                        {renderCoreBuildsSection(res, true)}
+                                        {renderSituationalSection(res)}
+                                    </div>
                                 </div>
                             }
                         >
@@ -1353,7 +1314,7 @@ export function ChampionBuildsView(props: Props) {
                                         used30DayData={res().used30DayData}
                                         isInGame={props.mode === "in_game"}
                                     />
-                                    {renderSkillPriorityBlock(res, false)}
+                                    {renderSkillPriorityBlock(res)}
                                 </div>
 
                                 <div class="xl:col-span-7 flex flex-col gap-4 min-w-0">
@@ -1370,7 +1331,7 @@ export function ChampionBuildsView(props: Props) {
                                         {renderSupportUpgradeCard(res)}
                                     </Show>
                                     {renderCoreBuildsSection(res, false)}
-                                    {renderSituationalSection(res, false)}
+                                    {renderSituationalSection(res)}
                                 </div>
                             </div>
                         </Show>
