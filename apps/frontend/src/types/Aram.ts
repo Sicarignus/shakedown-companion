@@ -13,6 +13,7 @@ export type LcuModeMeta = {
     rawGameMode: string | null;
     mapId: number | null;
     isCustomGame: boolean;
+    pickType?: string | null;
     resolvedMode: AppGameMode | null;
 };
 

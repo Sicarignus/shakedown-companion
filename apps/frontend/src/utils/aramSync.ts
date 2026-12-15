@@ -4,7 +4,59 @@ import type { Team } from "@draftgap/core/src/models/Team";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
 import type { LolGameflowPlayerSelection, LolGameflowSession } from "../types/Lcu";
+import type { AppGameMode, StoredHistoryMode } from "../types/Aram";
 import { type LiveHydratedSlot, resolveDatasetChampionKey } from "./loadingRoleSync";
+
+const ACTIVE_OR_POSTGAME_PHASES = new Set([
+    "ChampSelect",
+    "GameStart",
+    "InProgress",
+    "Reconnect",
+    "PreEndOfGame",
+    "WaitingForStats",
+    "EndOfGame",
+]);
+
+const IDLE_OR_LOBBY_PHASES = new Set([
+    "None",
+    "Lobby",
+    "Matchmaking",
+    "ReadyCheck",
+]);
+
+/**
+ * Returns true when LCU transitioned out of Champ Select or a finished/aborted match
+ * back into an idle or lobby phase, requiring local draft slots to be cleared.
+ */
+export function shouldClearDraftOnGameflowTransition(params: {
+    wasInChampSelect: boolean;
+    prevGameflowPhase?: string | null;
+    nextGameflowPhase?: string | null;
+    hasChampSelectSession: boolean;
+}): boolean {
+    if (params.hasChampSelectSession) return false;
+    const next = params.nextGameflowPhase?.trim();
+    if (!next || !IDLE_OR_LOBBY_PHASES.has(next)) {
+        return false;
+    }
+    const prev = params.prevGameflowPhase?.trim();
+    return Boolean(
+        params.wasInChampSelect ||
+            (prev && ACTIVE_OR_POSTGAME_PHASES.has(prev)),
+    );
+}
+
+/**
+ * Returns true when the effective app mode diverges from the mode that populated
+ * the current draft slots (e.g. ARAM <-> SR or any -> unsupported), preventing
+ * cross-mode champion state from leaking into the wrong engine.
+ */
+export function shouldResetDraftOnModeChange(
+    nextMode: AppGameMode,
+    originMode: StoredHistoryMode | null,
+): boolean {
+    return Boolean(originMode && originMode !== nextMode);
+}
 
 export type ClashSlotTarget = {
     team: Team;

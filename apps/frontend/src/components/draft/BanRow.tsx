@@ -47,12 +47,25 @@ export function BanRow(props: Props) {
 
 function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
     const { bans, selection, select, resetBan } = useDraft();
-    const { dataset } = useDataset();
+    const { dataset, aramDataset, staticGameData } = useDataset();
     const [menuOpen, setMenuOpen] = createSignal(false);
 
     const championKey = () => bans[props.team][props.index];
-    const champion = () =>
-        championKey() ? dataset()?.championData[championKey()!] : undefined;
+    const champion = () => {
+        const key = championKey();
+        if (!key) return undefined;
+        const srChamp = dataset()?.championData[key];
+        if (srChamp) return { name: srChamp.name, id: srChamp.id };
+        const aramChamp = aramDataset()?.championData[key];
+        if (aramChamp) return { name: aramChamp.name, id: aramChamp.id };
+        const stChamp = staticGameData()?.champions[key];
+        return stChamp ? { name: stChamp.name, id: stChamp.alias } : undefined;
+    };
+    const ddragonVersion = () =>
+        staticGameData()?.ddragonVersion ??
+        dataset()?.version ??
+        aramDataset()?.version ??
+        "";
 
     const isSelected = () =>
         selection.type === "ban" &&
@@ -108,7 +121,7 @@ function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
                             }}
                         >
                             <Show
-                                when={champion()}
+                                when={champion() && ddragonVersion()}
                                 fallback={
                                     <Icon
                                         path={noSymbol}
@@ -120,9 +133,7 @@ function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
                                 }
                             >
                                 <img
-                                    src={`https://ddragon.leagueoflegends.com/cdn/${
-                                        dataset()!.version
-                                    }/img/champion/${champion()!.id}.png`}
+                                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${champion()!.id}.png`}
                                     alt={champion()!.name}
                                     class="absolute inset-0 w-full h-full object-cover scale-110 opacity-75"
                                     style={{ filter: "grayscale(1)" }}

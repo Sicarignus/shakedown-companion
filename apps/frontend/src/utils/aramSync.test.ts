@@ -1,12 +1,17 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
+import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
 import {
     computeAramGameflowTeamSyncPlan,
     computeAramLiveTeamSyncPlan,
     findSlotClashTargets,
+    shouldClearDraftOnGameflowTransition,
+    shouldResetDraftOnModeChange,
 } from "./aramSync";
+import { computeLoadingRoleSyncPlan } from "./loadingRoleSync";
+import { computeGameflowLoadingRoleSyncPlan } from "./matchPhase";
 
 function makeTeamPicks(keys: (string | undefined)[]): TeamPick[] {
     return Array.from({ length: 5 }, (_, i) => ({
@@ -52,6 +57,31 @@ describe("aramSync & mirror clash protection", () => {
             allowCrossTeamMirrors: true,
         });
         expect(aramSameTeamClashes).toEqual([{ team: "ally", index: 1 }]);
+
+        // Custom SR Blind Pick / Custom SR All Random / Custom ARAM Blind Pick preserve mirrors
+        const customSrBlindClashes = findSlotClashTargets({
+            allyTeam,
+            opponentTeam,
+            team: "opponent",
+            championKey: "103",
+            index: 1,
+            allowCrossTeamMirrors: true,
+        });
+        expect(customSrBlindClashes).toEqual([]);
+
+        // Custom ARAM Draft (3210) & Tournament Draft (3230) use strict cross-team deduplication
+        const customAramDraftClashes = findSlotClashTargets({
+            allyTeam,
+            opponentTeam,
+            team: "opponent",
+            championKey: "99",
+            index: 2,
+            allowCrossTeamMirrors: false,
+        });
+        expect(customAramDraftClashes).toEqual([
+            { team: "ally", index: 0 },
+            { team: "opponent", index: 0 },
+        ]);
     });
 
     test("computeAramGameflowTeamSyncPlan hydrates blind ARAM opponents and preserves mirror champions", () => {
@@ -156,5 +186,198 @@ describe("aramSync & mirror clash protection", () => {
             ally: [{ championKey: "99", role: undefined }],
             opponent: [{ championKey: "99", role: undefined }],
         });
+    });
+
+    test("shouldClearDraftOnGameflowTransition clears draft after ARAM end-of-game and champ-select dodges", () => {
+        // Post-game return to Lobby or None must wipe stale ARAM picks
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: false,
+                prevGameflowPhase: "EndOfGame",
+                nextGameflowPhase: "Lobby",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: false,
+                prevGameflowPhase: "WaitingForStats",
+                nextGameflowPhase: "None",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: false,
+                prevGameflowPhase: "InProgress",
+                nextGameflowPhase: "Lobby",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
+
+        // Champ Select dodge back to Lobby/Matchmaking clears picks + bench
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: true,
+                prevGameflowPhase: "ChampSelect",
+                nextGameflowPhase: "Matchmaking",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: true,
+                prevGameflowPhase: undefined,
+                nextGameflowPhase: "None",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
+
+        // Transitioning into post-game stats screen does not prematurely trigger until leaving post-game
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: false,
+                prevGameflowPhase: "InProgress",
+                nextGameflowPhase: "PreEndOfGame",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(false);
+
+        // Staying idle in Lobby/None must NOT wipe manual picks
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: false,
+                prevGameflowPhase: "Lobby",
+                nextGameflowPhase: "Lobby",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(false);
+
+        // Active ChampSelect session protects draft state
+        expect(
+            shouldClearDraftOnGameflowTransition({
+                wasInChampSelect: true,
+                prevGameflowPhase: "ChampSelect",
+                nextGameflowPhase: "Lobby",
+                hasChampSelectSession: true,
+            }),
+        ).toBe(false);
+    });
+
+    test("shouldResetDraftOnModeChange prevents ARAM and SR picks from leaking across modes", () => {
+        expect(shouldResetDraftOnModeChange("sr", "aram")).toBe(true);
+        expect(shouldResetDraftOnModeChange("aram", "sr")).toBe(true);
+        expect(shouldResetDraftOnModeChange("unsupported", "aram")).toBe(true);
+        expect(shouldResetDraftOnModeChange("unsupported", "sr")).toBe(true);
+        expect(shouldResetDraftOnModeChange("aram", "aram")).toBe(false);
+        expect(shouldResetDraftOnModeChange("sr", "sr")).toBe(false);
+        expect(shouldResetDraftOnModeChange("sr", null)).toBe(false);
+    });
+
+    test("hard guards block SR role assignment solvers whenever mode is non-SR or draft originated in ARAM", () => {
+        const minimalDataset = {
+            version: "16.24.1",
+            date: "2026-12-15T00:00:00Z",
+            championData: {
+                "99": { id: "Lux", name: "Lux", statsByRole: {} },
+                "222": { id: "Jinx", name: "Jinx", statsByRole: {} },
+            },
+        } as unknown as Dataset;
+
+        const liveSnap: LiveGameSnapshot = {
+            phase: "loading",
+            gameTime: 0,
+            gameMode: "CLASSIC",
+            mapNumber: 11,
+            detectedMode: "sr",
+            activePlayerTeam: "ORDER",
+            activePlayerRiotId: "Self#EUW",
+            players: [
+                {
+                    riotId: "Self#EUW",
+                    championName: "Lux",
+                    rawChampionName: "game_character_displayname_Lux",
+                    team: "ORDER",
+                    position: "MIDDLE",
+                    level: 1,
+                    itemIds: [],
+                    kills: 0,
+                    assists: 0,
+                    creepScore: 0,
+                },
+            ],
+            events: [],
+        };
+
+        const aramOriginTeam = makeTeamPicks(["99", "222", undefined, undefined, undefined]);
+
+        // Even with SR snapshot data, draftOriginMode === "aram" forces empty SR role plan
+        expect(
+            computeLoadingRoleSyncPlan(
+                liveSnap,
+                minimalDataset,
+                minimalDataset,
+                aramOriginTeam,
+                makeTeamPicks([]),
+                { mode: "sr", draftOriginMode: "aram" },
+            ),
+        ).toEqual({ corrections: [], hydrateTeams: undefined });
+
+        expect(
+            computeLoadingRoleSyncPlan(
+                liveSnap,
+                minimalDataset,
+                minimalDataset,
+                makeTeamPicks([]),
+                makeTeamPicks([]),
+                { mode: "aram", draftOriginMode: null },
+            ),
+        ).toEqual({ corrections: [], hydrateTeams: undefined });
+
+        expect(
+            computeGameflowLoadingRoleSyncPlan({
+                gameflow: {
+                    phase: "InProgress",
+                    gameData: {
+                        gameId: 123,
+                        teamOne: [
+                            {
+                                championId: 99,
+                                summonerId: 1,
+                                selectedPosition: "MIDDLE",
+                            },
+                        ],
+                        teamTwo: [],
+                    },
+                },
+                summonerIdentity: { summonerId: 1 },
+                dataset: minimalDataset,
+                dataset30Days: minimalDataset,
+                allyTeam: aramOriginTeam,
+                opponentTeam: makeTeamPicks([]),
+                mode: "sr",
+                draftOriginMode: "aram",
+            }),
+        ).toEqual({ corrections: [], hydrateTeams: undefined });
+
+        expect(
+            computeGameflowLoadingRoleSyncPlan({
+                gameflow: {
+                    phase: "InProgress",
+                    gameData: {
+                        gameId: 123,
+                        teamOne: [{ championId: 99, summonerId: 1 }],
+                        teamTwo: [],
+                    },
+                },
+                summonerIdentity: { summonerId: 1 },
+                dataset: minimalDataset,
+                dataset30Days: minimalDataset,
+                allyTeam: makeTeamPicks([]),
+                opponentTeam: makeTeamPicks([]),
+                mode: "aram",
+                draftOriginMode: "sr",
+            }),
+        ).toEqual({ corrections: [], hydrateTeams: undefined });
     });
 });

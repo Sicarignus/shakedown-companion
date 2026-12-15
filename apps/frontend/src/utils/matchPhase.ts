@@ -10,6 +10,7 @@ import { ROLES, Role } from "@draftgap/core/src/models/Role";
 import type { Team } from "@draftgap/core/src/models/Team";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
+import type { AppGameMode, StoredHistoryMode } from "../types/Aram";
 import type { LolGameflowPlayerSelection, LolGameflowSession } from "../types/Lcu";
 import type { LiveHydratedSlot, LiveRoleCorrection } from "./loadingRoleSync";
 
@@ -121,6 +122,8 @@ export function computeGameflowLoadingRoleSyncPlan(params: {
     dataset30Days: Dataset;
     allyTeam: readonly TeamPick[];
     opponentTeam: readonly TeamPick[];
+    mode?: AppGameMode;
+    draftOriginMode?: StoredHistoryMode | null;
 }): {
     corrections: LiveRoleCorrection[];
     hydrateTeams?: {
@@ -135,6 +138,8 @@ export function computeGameflowLoadingRoleSyncPlan(params: {
         dataset30Days,
         allyTeam,
         opponentTeam,
+        mode,
+        draftOriginMode,
     } = params;
 
     const empty = {
@@ -146,6 +151,10 @@ export function computeGameflowLoadingRoleSyncPlan(params: {
               }
             | undefined,
     };
+
+    if ((mode !== undefined && mode !== "sr") || draftOriginMode === "aram") {
+        return empty;
+    }
 
     const teamOne = gameflow?.gameData?.teamOne ?? [];
     const teamTwo = gameflow?.gameData?.teamTwo ?? [];

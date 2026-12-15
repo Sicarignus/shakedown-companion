@@ -1,22 +1,39 @@
-import { Component, For, Show, createMemo, createSignal } from "solid-js";
+import {
+    Component,
+    For,
+    Show,
+    createEffect,
+    createMemo,
+    createSignal,
+    on,
+} from "solid-js";
 import { Icon } from "solid-heroicons";
 import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
+import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@draftgap/core/src/builds";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
-import { useDraftView } from "../../../contexts/DraftViewContext";
 import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
 import { tooltip } from "../../../directives/tooltip";
+import { useMedia } from "../../../hooks/useMedia";
 import {
     type ChampionDamageBreakdown,
-    computeAramTeamDamageBalance,
+    evaluateAramBenchDeltas,
     listSortedAramChampions,
-    rankAramBenchChampions,
+    resolveAramBuild,
     resolveAramChampionStats,
 } from "../../../utils/aramBench";
+import { createBuildCardRenderInput } from "../../../utils/buildCardInput";
+import {
+    copyBuildCardPng,
+    saveBuildCardPng,
+} from "../../../utils/buildCardCanvas";
+import { type BuildSelectionTarget } from "../../../utils/liveBuildMatch";
 import { championMatchesSearch } from "../../../utils/search";
 import { cn } from "../../../utils/style";
+import { CopyPngButton, SavePngButton } from "../../common/PngActionButtons";
 import { ChampionIcon } from "../../icons/ChampionIcon";
 import { LoadingIcon } from "../../icons/LoadingIcon";
+import { ChampionBuildsView } from "../builds/ChampionBuildsView";
 // eslint-disable-next-line
 tooltip;
 
@@ -31,11 +48,25 @@ function formatCompactGames(games: number) {
     return String(Math.max(0, Math.round(games)));
 }
 
+function formatSignedDeltaPct(delta: number) {
+    const pct = delta * 100;
+    if (Math.abs(pct) < 0.05) return "±0.0%";
+    return `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
+}
+
 function getAramWinrateColor(winrate: number) {
     if (winrate >= 0.53) return "text-emerald-400";
     if (winrate >= 0.51) return "text-blue-400";
     if (winrate < 0.48) return "text-rose-400";
     return "text-zinc-200";
+}
+
+function getDeltaColorClass(delta: number | null) {
+    if (delta === null) return "text-zinc-500";
+    const pct = delta * 100;
+    if (pct >= 0.05) return "text-emerald-400";
+    if (pct <= -0.05) return "text-rose-400";
+    return "text-zinc-400";
 }
 
 function getTierBadgeClasses(tier: string | undefined) {
@@ -46,88 +77,52 @@ function getTierBadgeClasses(tier: string | undefined) {
     if (upper === "A" || upper === "S-") {
         return "bg-sky-500/15 border-sky-400/35 text-sky-300";
     }
-    if (upper === "B") {
-        return "bg-[#171A23] border-white/[0.1] text-zinc-300";
-    }
     return "bg-[#171A23] border-white/[0.08] text-zinc-400";
 }
 
-function DamageProfilePill(props: { breakdown: ChampionDamageBreakdown }) {
-    const label = () => {
-        if (props.breakdown.rawTotal <= 0) return "—";
-        if (props.breakdown.dominantType === "physical") {
-            return `AD ${Math.round(props.breakdown.physicalShare * 100)}%`;
-        }
-        if (props.breakdown.dominantType === "magic") {
-            return `AP ${Math.round(props.breakdown.magicShare * 100)}%`;
-        }
-        if (props.breakdown.dominantType === "true") {
-            return `True ${Math.round(props.breakdown.trueShare * 100)}%`;
-        }
-        return "Mix";
-    };
+function getDamageLabel(breakdown: ChampionDamageBreakdown) {
+    if (breakdown.rawTotal <= 0) return "—";
+    if (breakdown.dominantType === "physical") {
+        return `AD ${Math.round(breakdown.physicalShare * 100)}%`;
+    }
+    if (breakdown.dominantType === "magic") {
+        return `AP ${Math.round(breakdown.magicShare * 100)}%`;
+    }
+    if (breakdown.dominantType === "true") {
+        return `True ${Math.round(breakdown.trueShare * 100)}%`;
+    }
+    return "Mix";
+}
 
-    const pillClass = () => {
-        if (props.breakdown.dominantType === "physical") {
-            return "text-amber-300 border-amber-400/25 bg-amber-500/10";
-        }
-        if (props.breakdown.dominantType === "magic") {
-            return "text-indigo-300 border-indigo-400/25 bg-indigo-500/10";
-        }
-        return "text-zinc-300 border-white/[0.08] bg-[#171A23]";
-    };
-
-    return (
-        <div class="inline-flex items-center gap-2 min-w-0">
-            <Show when={props.breakdown.rawTotal > 0}>
-                <div class="w-14 h-1.5 rounded-full overflow-hidden bg-[#171A23] hidden sm:flex shrink-0">
-                    <div
-                        class="h-full bg-amber-400"
-                        style={{
-                            width: `${props.breakdown.physicalShare * 100}%`,
-                        }}
-                    />
-                    <div
-                        class="h-full bg-indigo-400"
-                        style={{
-                            width: `${props.breakdown.magicShare * 100}%`,
-                        }}
-                    />
-                    <div
-                        class="h-full bg-zinc-200"
-                        style={{
-                            width: `${props.breakdown.trueShare * 100}%`,
-                        }}
-                    />
-                </div>
-            </Show>
-            <span
-                class={cn(
-                    "px-1.5 py-0.5 rounded border text-[10px] font-medium tabular-nums leading-none whitespace-nowrap",
-                    pillClass(),
-                )}
-            >
-                {label()}
-            </span>
-        </div>
-    );
+function getDamageBadgeClass(breakdown: ChampionDamageBreakdown) {
+    if (breakdown.dominantType === "physical") {
+        return "text-amber-300 border-amber-400/25 bg-amber-500/10";
+    }
+    if (breakdown.dominantType === "magic") {
+        return "text-indigo-300 border-indigo-400/25 bg-indigo-500/10";
+    }
+    return "text-zinc-300 border-white/[0.08] bg-[#171A23]";
 }
 
 export const AramDraftView: Component = () => {
     const {
         dataset,
+        staticGameData,
         aramDataset,
         aramDataset30Days,
+        aramItemBuilds,
         isAramLoading,
         isAramError,
     } = useDataset();
+    const { isDesktop, isMobileLayout } = useMedia();
     const {
         allyTeam,
         autoSelfChampionKey,
-        selectBuildAlly,
+        buildTarget,
         selectBuildLookup,
+        clearBuildLookup,
+        resetBuildState,
     } = useDraft();
-    const { setCurrentDraftView } = useDraftView();
     const {
         clientState,
         benchEnabled,
@@ -136,57 +131,58 @@ export const AramDraftView: Component = () => {
     } = useLolClient();
 
     const [searchQuery, setSearchQuery] = createSignal("");
+    const [selectedRunePage, setSelectedRunePage] =
+        createSignal<BuildSelectionTarget>(0);
+    const [selectedSummoner, setSelectedSummoner] =
+        createSignal<BuildSelectionTarget>(0);
+    const [pngBusy, setPngBusy] = createSignal(false);
 
-    const allyPicks = createMemo(() => {
-        const primary = aramDataset();
-        const fallback30 = aramDataset30Days();
-        const srFallback = dataset();
-        const localIdx = localPlayerSlotIndex();
-        const selfKey = autoSelfChampionKey();
+    const allyChampKeys = createMemo(() =>
+        allyTeam.map((slot) => slot.championKey),
+    );
+    const hasAllyLobby = createMemo(
+        () =>
+            clientState() === ClientState.InChampSelect ||
+            allyTeam.some((p) => p.championKey !== undefined),
+    );
 
-        return allyTeam
-            .map((pick, index) => {
-                const key = pick.championKey;
-                if (!key) return undefined;
-                const resolved = resolveAramChampionStats(
-                    key,
-                    primary,
-                    fallback30,
-                );
-                const srChamp = srFallback?.championData[key];
-                return {
-                    slotIndex: index,
-                    championKey: key,
-                    name: resolved?.stats.name ?? srChamp?.name ?? key,
-                    tier: resolved?.stats.tier,
-                    winrate: resolved?.stats.winrate,
-                    used30DayData: resolved?.used30DayData ?? false,
-                    breakdown: resolved?.breakdown,
-                    isSelf:
-                        localIdx === index ||
-                        (localIdx === -1 && selfKey !== undefined && selfKey === key),
-                };
-            })
-            .filter((p): p is NonNullable<typeof p> => p !== undefined);
+    const selfChampionKey = createMemo(() => {
+        const idx = localPlayerSlotIndex();
+        if (idx >= 0 && allyTeam[idx]?.championKey) {
+            return allyTeam[idx]!.championKey;
+        }
+        return (
+            autoSelfChampionKey() ??
+            allyTeam.find((p) => p.championKey !== undefined)?.championKey
+        );
     });
 
-    const hasAllyLobby = () => allyPicks().length > 0;
-    const hasAnyAramStats = () =>
-        Object.keys(aramDataset()?.championData ?? {}).length > 0 ||
-        Object.keys(aramDataset30Days()?.championData ?? {}).length > 0;
-
-    const teamBalance = createMemo(() =>
-        computeAramTeamDamageBalance(
-            allyPicks().map((p) => p.championKey),
-            aramDataset(),
-            aramDataset30Days(),
+    // Auto-sync on Pick/Roll/Swap: whenever own champion changes in Champ Select,
+    // immediately clear any manual ally/bench preview and snap to the new own champion.
+    createEffect(
+        on(
+            () => (hasAllyLobby() ? selfChampionKey() : undefined),
+            () => {
+                if (!hasAllyLobby()) return;
+                clearBuildLookup();
+            },
+            { defer: true },
         ),
     );
 
-    const rankedBench = createMemo(() =>
-        rankAramBenchChampions({
+    const effectiveLocalSlotIndex = createMemo(() => {
+        const idx = localPlayerSlotIndex();
+        if (idx >= 0) return idx;
+        const selfKey = selfChampionKey();
+        if (!selfKey) return -1;
+        return allyTeam.findIndex((p) => p.championKey === selfKey);
+    });
+
+    const benchEvaluation = createMemo(() =>
+        evaluateAramBenchDeltas({
             benchChampions: benchChampions(),
-            allyChampKeys: allyPicks().map((p) => p.championKey),
+            allyChampKeys: allyChampKeys(),
+            localPlayerSlotIndex: effectiveLocalSlotIndex(),
             aramDataset: aramDataset(),
             aramDataset30Days: aramDataset30Days(),
         }),
@@ -205,639 +201,774 @@ export const AramDraftView: Component = () => {
         );
     });
 
-    const openAllyInBuilds = (championKey: string) => {
-        selectBuildAlly(championKey);
-        setCurrentDraftView({ type: "builds" });
+    const hasAnyAramStats = () =>
+        Object.keys(aramDataset()?.championData ?? {}).length > 0 ||
+        Object.keys(aramDataset30Days()?.championData ?? {}).length > 0;
+
+    const previewChampionKey = createMemo(() => buildTarget().lookupChampionKey);
+
+    const activeChampionKey = createMemo(() => {
+        if (hasAllyLobby()) {
+            const preview = previewChampionKey();
+            if (preview) return preview;
+            return selfChampionKey();
+        }
+        const lookup = previewChampionKey();
+        if (
+            lookup &&
+            (aramDataset()?.championData[lookup] ||
+                aramDataset30Days()?.championData[lookup] ||
+                aramItemBuilds()?.builds[lookup] ||
+                dataset()?.championData[lookup])
+        ) {
+            return lookup;
+        }
+        return allSortedChampions()[0]?.championKey;
+    });
+
+    const isManualPreviewInLobby = createMemo(
+        () =>
+            hasAllyLobby() &&
+            previewChampionKey() !== undefined &&
+            previewChampionKey() !== selfChampionKey(),
+    );
+
+    // Reset selected rune/summoner tab index whenever displayed champion changes.
+    createEffect(
+        on(
+            () => activeChampionKey() ?? "none",
+            () => {
+                setSelectedRunePage(0);
+                setSelectedSummoner(0);
+            },
+            { defer: true },
+        ),
+    );
+
+    const activeChampionMeta = createMemo(() => {
+        const key = activeChampionKey();
+        if (!key) return undefined;
+        const resolved = resolveAramChampionStats(
+            key,
+            aramDataset(),
+            aramDataset30Days(),
+        );
+        const staticChamp = staticGameData()?.champions[key];
+        const srChamp = dataset()?.championData[key];
+        const name = resolved?.stats.name ?? srChamp?.name ?? key;
+        const alias = staticChamp?.alias ?? resolved?.stats.id ?? srChamp?.id ?? key;
+        return {
+            champId: key,
+            name,
+            alias,
+            tier: resolved?.stats.tier,
+            winrate: resolved?.stats.winrate,
+            used30DayStats: resolved?.used30DayData ?? false,
+        };
+    });
+
+    const resolvedBuild = createMemo(() => {
+        const key = activeChampionKey();
+        if (!key) return null;
+        return resolveAramBuild(aramItemBuilds()?.builds, key, {
+            use30DayStabilize: true,
+        });
+    });
+
+    const ddragonVersion = () =>
+        staticGameData()?.ddragonVersion ??
+        aramItemBuilds()?.ddragonVersion ??
+        aramDataset()?.version ??
+        dataset()?.version ??
+        "";
+
+    const buildCardExportInput = () => {
+        const meta = activeChampionMeta();
+        const res = resolvedBuild();
+        const activePatch =
+            aramDataset()?.version ?? dataset()?.version ?? ddragonVersion();
+        if (!meta || !res || !activePatch) return undefined;
+
+        return createBuildCardRenderInput({
+            champId: meta.champId,
+            champAlias: meta.alias,
+            champName: meta.name,
+            role: null,
+            modeLabel: "ARAM",
+            patch: activePatch,
+            ddragonVersion: ddragonVersion(),
+            resolvedBuild: res,
+            staticGameData: staticGameData(),
+            selectedRunePage: selectedRunePage(),
+            selectedSummoner: selectedSummoner(),
+            fallbackSkillOrder: undefined,
+        });
     };
 
-    const openChampionLookupInBuilds = (championKey: string) => {
-        selectBuildLookup(championKey);
-        setCurrentDraftView({ type: "builds" });
+    const handleCopyBuildPng = async (): Promise<boolean> => {
+        const input = buildCardExportInput();
+        if (!input) return false;
+        setPngBusy(true);
+        try {
+            return await copyBuildCardPng(input, isDesktop);
+        } finally {
+            setPngBusy(false);
+        }
     };
 
-    const physPctRounded = () => Math.round(teamBalance().physicalPct * 100);
-    const magicPctRounded = () => Math.round(teamBalance().magicPct * 100);
-    const truePctRounded = () =>
-        teamBalance().validChampions > 0
-            ? Math.max(0, 100 - physPctRounded() - magicPctRounded())
-            : 0;
+    const handleSaveBuildPng = async () => {
+        const input = buildCardExportInput();
+        if (!input) return;
+        setPngBusy(true);
+        try {
+            await saveBuildCardPng(input, isDesktop);
+        } finally {
+            setPngBusy(false);
+        }
+    };
 
-    return (
-        <div class="max-w-[1120px] mx-auto w-full px-4 xl:px-6 py-4 space-y-4">
-            <Show
-                when={!(!hasAllyLobby() && !hasAnyAramStats())}
-                fallback={
-                    <Show
-                        when={isAramLoading()}
-                        fallback={
-                            <div class="bg-[#101218] border border-white/[0.06] rounded-xl px-6 py-12 text-center max-w-lg mx-auto my-8">
-                                <div class="text-sm font-semibold text-zinc-200">
-                                    ARAM Dataset Unavailable
-                                </div>
-                                <p class="text-xs text-zinc-400 mt-1.5 leading-relaxed">
-                                    {isAramError()
-                                        ? "Could not load Classic ARAM dataset files right now. Summoner's Rift remains unaffected."
-                                        : "Classic ARAM statistics have not loaded yet."}
-                                </p>
+    const renderBuildHeaderAndContent = () => (
+        <Show
+            when={activeChampionMeta()}
+            fallback={
+                <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center">
+                    <p class="text-sm font-semibold text-zinc-200">
+                        Select a Champion
+                    </p>
+                    <p class="mt-1 text-xs text-zinc-400">
+                        Pick any champion to view ARAM runes, Snowball/spells,
+                        starters, and core item paths.
+                    </p>
+                </div>
+            }
+        >
+            {(meta) => (
+                <div class="space-y-3 min-w-0">
+                    {/* Preview Chip (Zustand A when inspecting Ally or Bench pick) */}
+                    <Show when={isManualPreviewInLobby()}>
+                        <div class="rounded-lg bg-[#142033] border border-sky-400/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 text-xs text-sky-100">
+                                <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+                                <span>
+                                    Previewing{" "}
+                                    <span class="font-semibold">
+                                        {meta().name}
+                                    </span>
+                                </span>
                             </div>
-                        }
-                    >
-                        <div class="flex flex-col items-center justify-center py-20 gap-3 text-zinc-400">
-                            <LoadingIcon class="animate-spin h-8 w-8" />
-                            <span class="text-xs font-medium">
-                                Loading Classic ARAM dataset…
-                            </span>
+                            <button
+                                type="button"
+                                onClick={() => resetBuildState()}
+                                class="h-7 px-2.5 rounded-md bg-[#101218] hover:bg-[#171A23] border border-white/[0.1] text-xs font-medium text-sky-200 transition-colors"
+                            >
+                                Reset to You
+                            </button>
                         </div>
                     </Show>
-                }
-            >
+
+                    {/* Compact Build Context Header */}
+                    <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <ChampionIcon
+                                championKey={meta().champId}
+                                size={32}
+                                class="rounded-md shrink-0"
+                            />
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h2 class="text-sm font-semibold text-zinc-100 truncate">
+                                        {meta().name}
+                                    </h2>
+                                    <span class="px-1.5 py-0.5 rounded bg-[#142033] border border-sky-400/35 text-[10px] font-medium text-sky-200 leading-none">
+                                        ARAM
+                                    </span>
+                                    <Show when={meta().tier}>
+                                        <span
+                                            class={cn(
+                                                "px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none",
+                                                getTierBadgeClasses(
+                                                    meta().tier,
+                                                ),
+                                            )}
+                                        >
+                                            {meta().tier}
+                                        </span>
+                                    </Show>
+                                    <Show when={meta().winrate !== undefined}>
+                                        <span
+                                            class={cn(
+                                                "text-xs font-semibold tabular-nums leading-none",
+                                                getAramWinrateColor(
+                                                    meta().winrate!,
+                                                ),
+                                            )}
+                                        >
+                                            {formatPct(meta().winrate!)} WR
+                                        </span>
+                                    </Show>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-1.5 ml-auto shrink-0">
+                            <Show when={resolvedBuild()}>
+                                {(res) => (
+                                    <>
+                                        <span
+                                            class="text-xs text-zinc-400 tabular-nums px-1 whitespace-nowrap cursor-default"
+                                            // @ts-ignore
+                                            use:tooltip={{
+                                                content: () =>
+                                                    `${res().snapshot.games.toLocaleString()} ARAM matches analyzed`,
+                                            }}
+                                        >
+                                            {formatCompactGames(
+                                                res().snapshot.games,
+                                            )}{" "}
+                                            games
+                                        </span>
+
+                                        <Show when={res().used30DayData}>
+                                            <span
+                                                data-tooltip-delay="100"
+                                                class="px-2 py-1 rounded-md text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none whitespace-nowrap cursor-default"
+                                                // @ts-ignore
+                                                use:tooltip={{
+                                                    placement: "top",
+                                                    content: () => (
+                                                        <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
+                                                            30D Data fallback
+                                                            active (current
+                                                            patch &lt;{" "}
+                                                            {LOW_SAMPLE_PATCH_GAMES_THRESHOLD.toLocaleString()}{" "}
+                                                            games).
+                                                        </span>
+                                                    ),
+                                                }}
+                                            >
+                                                30D Data
+                                            </span>
+                                        </Show>
+                                    </>
+                                )}
+                            </Show>
+
+                            <CopyPngButton
+                                onCopy={() => handleCopyBuildPng()}
+                                disabled={!resolvedBuild() || pngBusy()}
+                            />
+                            <SavePngButton
+                                onSave={() => handleSaveBuildPng()}
+                                disabled={!resolvedBuild() || pngBusy()}
+                            />
+                        </div>
+                    </div>
+
+                    <ChampionBuildsView
+                        mode="champ_select"
+                        champId={meta().champId}
+                        displayedRole={null}
+                        resolvedBuild={resolvedBuild()}
+                        selectedRunePage={selectedRunePage()}
+                        onSelectRunePage={setSelectedRunePage}
+                        selectedSummoner={selectedSummoner()}
+                        onSelectSummoner={setSelectedSummoner}
+                        isAram={true}
+                        disableStaticSkillFallback={true}
+                        buildsDatasetAvailable={Boolean(aramItemBuilds())}
+                        buildsLoading={isAramLoading()}
+                    />
+                </div>
+            )}
+        </Show>
+    );
+
+    const mobileAllySummary = createMemo(() => {
+        const primary = aramDataset();
+        const fallback30 = aramDataset30Days();
+        const srChamps = dataset()?.championData;
+        const selfKey = selfChampionKey();
+
+        return allyTeam
+            .map((pick, index) => {
+                if (!pick.championKey) return undefined;
+                const key = pick.championKey;
+                const resolved = resolveAramChampionStats(
+                    key,
+                    primary,
+                    fallback30,
+                );
+                return {
+                    index,
+                    championKey: key,
+                    name: resolved?.stats.name ?? srChamps?.[key]?.name ?? key,
+                    isSelf:
+                        localPlayerSlotIndex() === index ||
+                        (localPlayerSlotIndex() === -1 && selfKey === key),
+                };
+            })
+            .filter((p): p is NonNullable<typeof p> => p !== undefined);
+    });
+
+    return (
+        <Show
+            when={hasAllyLobby()}
+            fallback={
+                /* Zustand C: Manueller ARAM-Modus — Split-View (WR-Liste links, volles ARAM-Build rechts) */
                 <Show
-                    when={hasAllyLobby()}
+                    when={hasAnyAramStats() || aramItemBuilds()}
                     fallback={
-                        /* Zustand B: Manueller ARAM-Modus (durchsuchbare ARAM-Champion-Liste nach WR sortiert) */
-                        <>
-                            <div class="bg-[#101218] border border-white/[0.06] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                                <div>
+                        <div class="flex-1 min-h-full flex items-center justify-center p-6">
+                            <Show
+                                when={isAramLoading()}
+                                fallback={
+                                    <div class="bg-[#101218] border border-white/[0.06] rounded-xl px-6 py-10 text-center max-w-lg w-full">
+                                        <div class="text-sm font-semibold text-zinc-200">
+                                            ARAM Dataset Unavailable
+                                        </div>
+                                        <p class="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+                                            {isAramError()
+                                                ? "Could not load Classic ARAM dataset files right now. Summoner's Rift remains unaffected."
+                                                : "Classic ARAM statistics have not loaded yet."}
+                                        </p>
+                                    </div>
+                                }
+                            >
+                                <div class="flex flex-col items-center gap-3 text-zinc-400">
+                                    <LoadingIcon class="animate-spin h-8 w-8" />
+                                    <span class="text-xs font-medium">
+                                        Loading Classic ARAM data…
+                                    </span>
+                                </div>
+                            </Show>
+                        </div>
+                    }
+                >
+                    <div class="flex-1 min-h-0 h-full flex flex-col lg:flex-row overflow-hidden">
+                        {/* Linke Spalte: Durchsuchbare, nach ARAM-WR sortierte Champion-Liste */}
+                        <aside class="w-full lg:w-[310px] xl:w-[340px] shrink-0 bg-[#101218] border-b lg:border-b-0 lg:border-r border-white/[0.06] flex flex-col max-h-[290px] lg:max-h-none lg:h-full overflow-hidden">
+                            <div class="p-3 border-b border-white/[0.06] space-y-2.5 shrink-0">
+                                <div class="flex items-center justify-between gap-2">
                                     <div class="flex items-center gap-2">
-                                        <span class="px-2 py-0.5 rounded bg-[#142033] border border-sky-400/35 text-[11px] font-medium text-sky-200 leading-none">
+                                        <span class="px-1.5 py-0.5 rounded bg-[#142033] border border-sky-400/35 text-[10px] font-medium text-sky-200 leading-none">
                                             ARAM
                                         </span>
-                                        <h2 class="text-base font-semibold text-zinc-100 leading-none">
-                                            Classic ARAM Tier List
+                                        <h2 class="text-xs font-semibold text-zinc-100 uppercase tracking-wider">
+                                            Tier List
                                         </h2>
                                     </div>
-                                    <p class="text-xs text-zinc-400 mt-1.5">
-                                        {filteredChampions().length} champions
-                                        sorted by ARAM winrate · Click any
-                                        champion to open builds
-                                    </p>
+                                    <span class="text-[11px] text-zinc-500 tabular-nums">
+                                        {filteredChampions().length} champs
+                                    </span>
                                 </div>
 
-                                <div class="w-full sm:w-72 shrink-0">
-                                    <div class="flex items-center gap-2 h-9 rounded-lg bg-[#171A23] border border-white/[0.11] hover:border-white/[0.18] focus-within:border-sky-400/50 px-3 transition-colors">
-                                        <Icon
-                                            path={magnifyingGlass}
-                                            class="w-4 h-4 text-zinc-400 shrink-0"
-                                        />
-                                        <input
-                                            type="text"
-                                            value={searchQuery()}
-                                            placeholder="Search ARAM champion…"
-                                            onInput={(e) =>
-                                                setSearchQuery(
-                                                    e.currentTarget.value,
-                                                )
-                                            }
-                                            class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
-                                        />
-                                        <Show when={searchQuery().length > 0}>
-                                            <button
-                                                type="button"
-                                                aria-label="Clear champion search"
-                                                onClick={() =>
-                                                    setSearchQuery("")
-                                                }
-                                                class="p-0.5 rounded text-zinc-400 hover:text-zinc-100 transition shrink-0"
-                                            >
-                                                <Icon
-                                                    path={xMark}
-                                                    class="w-3.5 h-3.5"
-                                                />
-                                            </button>
-                                        </Show>
-                                    </div>
+                                <div class="flex items-center gap-2 h-8 rounded-lg bg-[#171A23] border border-white/[0.1] focus-within:border-sky-400/50 px-2.5 transition-colors">
+                                    <Icon
+                                        path={magnifyingGlass}
+                                        class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                    />
+                                    <input
+                                        type="text"
+                                        value={searchQuery()}
+                                        placeholder="Search ARAM champion…"
+                                        onInput={(e) =>
+                                            setSearchQuery(
+                                                e.currentTarget.value,
+                                            )
+                                        }
+                                        class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
+                                    />
+                                    <Show when={searchQuery().length > 0}>
+                                        <button
+                                            type="button"
+                                            aria-label="Clear champion search"
+                                            onClick={() => setSearchQuery("")}
+                                            class="p-0.5 rounded text-zinc-400 hover:text-zinc-100 transition shrink-0"
+                                        >
+                                            <Icon
+                                                path={xMark}
+                                                class="w-3.5 h-3.5"
+                                            />
+                                        </button>
+                                    </Show>
                                 </div>
                             </div>
 
-                            <div class="bg-[#101218] border border-white/[0.06] rounded-xl overflow-hidden">
+                            <div class="flex-1 min-h-0 overflow-y-auto divide-y divide-white/[0.04]">
                                 <Show
                                     when={filteredChampions().length > 0}
                                     fallback={
-                                        <div class="px-6 py-12 text-center">
+                                        <div class="p-6 text-center space-y-2">
                                             <p class="text-xs text-zinc-400">
-                                                No ARAM champions found matching
-                                                &ldquo;{searchQuery().trim()}
-                                                &rdquo;.
+                                                No champions matching &ldquo;
+                                                {searchQuery().trim()}&rdquo;.
                                             </p>
                                             <button
                                                 type="button"
                                                 onClick={() =>
                                                     setSearchQuery("")
                                                 }
-                                                class="mt-3 px-3 py-1.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors"
+                                                class="px-2.5 py-1 rounded bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs text-zinc-200"
                                             >
                                                 Clear Search
                                             </button>
                                         </div>
                                     }
                                 >
-                                    <div class="divide-y divide-white/[0.05]">
-                                        <div class="grid grid-cols-[36px_minmax(0,1.4fr)_52px_68px_minmax(90px,0.8fr)] sm:grid-cols-[44px_minmax(0,1.4fr)_64px_86px_84px_minmax(120px,0.9fr)] gap-3 px-4 py-2 text-[11px] font-medium text-zinc-500 uppercase tracking-wider bg-[#0C0E14]/70">
-                                            <span>#</span>
-                                            <span>Champion</span>
-                                            <span class="text-center">Tier</span>
-                                            <span class="text-right">WR</span>
-                                            <span class="text-right hidden sm:block">
-                                                Pickrate
-                                            </span>
-                                            <span class="text-right">
-                                                Damage
-                                            </span>
-                                        </div>
-
-                                        <For each={filteredChampions()}>
-                                            {(champ, idx) => (
+                                    <For each={filteredChampions()}>
+                                        {(champ, idx) => {
+                                            const isSelected = () =>
+                                                activeChampionKey() ===
+                                                champ.championKey;
+                                            return (
                                                 <button
                                                     type="button"
                                                     onClick={() =>
-                                                        openChampionLookupInBuilds(
+                                                        selectBuildLookup(
                                                             champ.championKey,
                                                         )
                                                     }
-                                                    class="w-full grid grid-cols-[36px_minmax(0,1.4fr)_52px_68px_minmax(90px,0.8fr)] sm:grid-cols-[44px_minmax(0,1.4fr)_64px_86px_84px_minmax(120px,0.9fr)] gap-3 items-center px-4 py-2.5 text-left hover:bg-[#171A23] transition-colors cursor-pointer"
+                                                    class={cn(
+                                                        "w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer",
+                                                        isSelected()
+                                                            ? "bg-[#142033] border-l-2 border-l-sky-400"
+                                                            : "hover:bg-[#171A23]",
+                                                    )}
                                                 >
-                                                    <span class="text-xs text-zinc-500 tabular-nums">
+                                                    <span class="w-5 text-[11px] text-zinc-500 tabular-nums shrink-0">
                                                         {idx() + 1}
                                                     </span>
-
-                                                    <div class="flex items-center gap-2.5 min-w-0">
-                                                        <ChampionIcon
-                                                            championKey={
-                                                                champ.championKey
-                                                            }
-                                                            size={30}
-                                                            class="rounded shrink-0"
-                                                        />
-                                                        <span class="text-[13px] font-medium text-zinc-100 truncate">
-                                                            {champ.name}
-                                                        </span>
-                                                        <Show
-                                                            when={
-                                                                champ.used30DayData
-                                                            }
-                                                        >
-                                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-400/10 border border-amber-400/20 text-amber-300/85 leading-none shrink-0">
-                                                                30D
+                                                    <ChampionIcon
+                                                        championKey={
+                                                            champ.championKey
+                                                        }
+                                                        size={28}
+                                                        class="rounded shrink-0"
+                                                    />
+                                                    <div class="min-w-0 flex-1">
+                                                        <div class="flex items-center gap-1.5 min-w-0">
+                                                            <span class="text-xs font-medium text-zinc-100 truncate">
+                                                                {champ.name}
                                                             </span>
-                                                        </Show>
-                                                    </div>
-
-                                                    <div class="flex justify-center">
-                                                        <Show
-                                                            when={champ.tier}
-                                                            fallback={
-                                                                <span class="text-xs text-zinc-600">
-                                                                    —
+                                                            <Show
+                                                                when={
+                                                                    champ.tier
+                                                                }
+                                                            >
+                                                                <span
+                                                                    class={cn(
+                                                                        "px-1 py-0.5 rounded border text-[9px] font-semibold leading-none shrink-0",
+                                                                        getTierBadgeClasses(
+                                                                            champ.tier,
+                                                                        ),
+                                                                    )}
+                                                                >
+                                                                    {champ.tier}
                                                                 </span>
-                                                            }
-                                                        >
+                                                            </Show>
+                                                        </div>
+                                                        <div class="flex items-center gap-2 mt-0.5 text-[10px] text-zinc-400 tabular-nums">
+                                                            <span>
+                                                                {formatPct(
+                                                                    champ.pickrate,
+                                                                )}{" "}
+                                                                PR
+                                                            </span>
                                                             <span
                                                                 class={cn(
-                                                                    "px-1.5 py-0.5 rounded border text-[11px] font-semibold leading-none",
-                                                                    getTierBadgeClasses(
-                                                                        champ.tier,
+                                                                    "px-1 py-px rounded border text-[9px] leading-none",
+                                                                    getDamageBadgeClass(
+                                                                        champ.breakdown,
                                                                     ),
                                                                 )}
                                                             >
-                                                                {champ.tier}
+                                                                {getDamageLabel(
+                                                                    champ.breakdown,
+                                                                )}
                                                             </span>
-                                                        </Show>
+                                                            <Show
+                                                                when={
+                                                                    champ.used30DayData
+                                                                }
+                                                            >
+                                                                <span class="text-amber-300/80">
+                                                                    30D
+                                                                </span>
+                                                            </Show>
+                                                        </div>
                                                     </div>
-
-                                                    <div class="text-right tabular-nums">
-                                                        <span
-                                                            class={cn(
-                                                                "text-[13px] font-semibold",
-                                                                getAramWinrateColor(
-                                                                    champ.winrate,
-                                                                ),
-                                                            )}
-                                                        >
-                                                            {formatPct(
-                                                                champ.winrate,
-                                                            )}
-                                                        </span>
-                                                    </div>
-
-                                                    <div class="text-right text-xs text-zinc-400 tabular-nums hidden sm:block">
-                                                        {formatPct(
-                                                            champ.pickrate,
-                                                        )}
-                                                    </div>
-
-                                                    <div class="flex justify-end">
-                                                        <DamageProfilePill
-                                                            breakdown={
-                                                                champ.breakdown
-                                                            }
-                                                        />
-                                                    </div>
-                                                </button>
-                                            )}
-                                        </For>
-                                    </div>
-                                </Show>
-                            </div>
-                        </>
-                    }
-                >
-                    {/* Zustand A: Aktive ARAM Lobby / Champ Select (5er-Team + Damage Balance + Live-Bank) */}
-                    <Show when={!hasAnyAramStats()}>
-                        <div class="rounded-xl bg-[#101218] border border-amber-400/20 px-4 py-2.5 text-xs text-amber-300/90">
-                            {isAramLoading()
-                                ? "Loading ARAM winrates and damage profiles…"
-                                : "ARAM stats dataset unavailable — live team & bench IDs shown without winrate ranking."}
-                        </div>
-                    </Show>
-
-                    {/* Eigenes 5er-Team + Damage-Balance-Balken */}
-                    <section class="bg-[#101218] border border-white/[0.06] rounded-xl p-4 space-y-4">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex items-center gap-2">
-                                <span class="px-2 py-0.5 rounded bg-[#142033] border border-sky-400/35 text-[11px] font-medium text-sky-200 leading-none">
-                                    ARAM
-                                </span>
-                                <h2 class="text-sm font-semibold text-zinc-100">
-                                    Your Team ({allyPicks().length}/5)
-                                </h2>
-                            </div>
-                            <span class="text-xs text-zinc-400">
-                                Click any champion to open ARAM builds
-                            </span>
-                        </div>
-
-                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                            <For each={allyPicks()}>
-                                {(ally) => (
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            openAllyInBuilds(ally.championKey)
-                                        }
-                                        class={cn(
-                                            "flex items-center gap-2.5 p-2.5 rounded-lg border text-left transition-colors cursor-pointer min-w-0",
-                                            ally.isSelf
-                                                ? "bg-[#121D2E] hover:bg-[#17263D] border-sky-400/45"
-                                                : "bg-[#0C0E14] hover:bg-[#171A23] border-white/[0.06] hover:border-white/[0.14]",
-                                        )}
-                                    >
-                                        <ChampionIcon
-                                            championKey={ally.championKey}
-                                            size={34}
-                                            class="rounded shrink-0"
-                                        />
-                                        <div class="min-w-0 flex-1 space-y-1">
-                                            <div class="flex items-center gap-1.5 min-w-0">
-                                                <span class="text-xs font-semibold text-zinc-100 truncate">
-                                                    {ally.name}
-                                                </span>
-                                                <Show when={ally.isSelf}>
-                                                    <span class="px-1 py-0.5 rounded bg-sky-400/15 text-[9px] font-semibold text-sky-300 leading-none shrink-0">
-                                                        YOU
-                                                    </span>
-                                                </Show>
-                                            </div>
-                                            <div class="flex items-center gap-1.5 min-w-0">
-                                                <Show
-                                                    when={
-                                                        ally.winrate !==
-                                                        undefined
-                                                    }
-                                                >
                                                     <span
                                                         class={cn(
-                                                            "text-xs font-semibold tabular-nums leading-none",
+                                                            "text-xs font-semibold tabular-nums shrink-0",
                                                             getAramWinrateColor(
-                                                                ally.winrate!,
+                                                                champ.winrate,
                                                             ),
                                                         )}
                                                     >
                                                         {formatPct(
-                                                            ally.winrate!,
+                                                            champ.winrate,
                                                         )}
                                                     </span>
-                                                </Show>
-                                                <Show when={ally.breakdown}>
-                                                    {(bd) => (
-                                                        <span
-                                                            class={cn(
-                                                                "text-[10px] font-medium leading-none",
-                                                                bd().dominantType ===
-                                                                    "physical"
-                                                                    ? "text-amber-300"
-                                                                    : bd().dominantType ===
-                                                                        "magic"
-                                                                      ? "text-indigo-300"
-                                                                      : "text-zinc-400",
-                                                            )}
-                                                        >
-                                                            {bd().dominantType ===
-                                                            "physical"
-                                                                ? "AD"
-                                                                : bd().dominantType ===
-                                                                    "magic"
-                                                                  ? "AP"
-                                                                  : "Mix"}
-                                                        </span>
-                                                    )}
-                                                </Show>
-                                                <Show when={ally.used30DayData}>
-                                                    <span class="text-[9px] text-amber-300/80 leading-none">
-                                                        30D
-                                                    </span>
-                                                </Show>
-                                            </div>
-                                        </div>
-                                    </button>
-                                )}
-                            </For>
+                                                </button>
+                                            );
+                                        }}
+                                    </For>
+                                </Show>
+                            </div>
+                        </aside>
+
+                        {/* Rechter Hauptbereich: Volles ARAM-Build des gewählten Champions */}
+                        <div class="flex-1 min-w-0 h-full overflow-y-auto px-4 lg:px-5 py-4">
+                            <div class="max-w-[1160px] mx-auto w-full">
+                                {renderBuildHeaderAndContent()}
+                            </div>
                         </div>
-
-                        {/* Team Damage Balance Balken */}
-                        <Show when={teamBalance().validChampions > 0}>
-                            <div class="pt-2 border-t border-white/[0.06] space-y-2">
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="flex items-center gap-2">
-                                        <span class="text-xs font-medium text-zinc-300">
-                                            Team Damage Balance
-                                        </span>
-                                        <Show
-                                            when={teamBalance().skewLabel}
-                                            fallback={
-                                                <span class="px-2 py-0.5 rounded bg-[#171A23] border border-white/[0.08] text-[11px] text-zinc-400 leading-none">
-                                                    Balanced
-                                                </span>
-                                            }
-                                        >
-                                            {(label) => (
-                                                <span
-                                                    class={cn(
-                                                        "px-2 py-0.5 rounded border text-[11px] font-medium leading-none",
-                                                        teamBalance()
-                                                            .neededType ===
-                                                            "magic"
-                                                            ? "bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
-                                                            : "bg-amber-500/15 border-amber-400/35 text-amber-300",
-                                                    )}
-                                                >
-                                                    {label()}
-                                                </span>
+                    </div>
+                </Show>
+            }
+        >
+            {/* Zustand A: ARAM Champ Select (Obere Bench-Bar in exakter Client-Reihenfolge + Live-Build darunter) */}
+            <div class="h-full overflow-y-auto px-4 lg:px-5 py-3.5">
+                <div class="max-w-[1220px] mx-auto w-full space-y-3.5">
+                    {/* Mobile (< 1180px) compact Ally strip fallback */}
+                    <Show when={isMobileLayout()}>
+                        <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-medium text-sky-400">
+                                    Est. WR
+                                </span>
+                                <span
+                                    class={cn(
+                                        "text-sm font-semibold tabular-nums",
+                                        getAramWinrateColor(
+                                            benchEvaluation().teamEstimate
+                                                .estimatedWinrate,
+                                        ),
+                                    )}
+                                >
+                                    {formatPct(
+                                        benchEvaluation().teamEstimate
+                                            .estimatedWinrate,
+                                    )}
+                                </span>
+                            </div>
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <For each={mobileAllySummary()}>
+                                    {(ally) => (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (ally.isSelf) {
+                                                    resetBuildState();
+                                                } else {
+                                                    selectBuildLookup(
+                                                        ally.championKey,
+                                                    );
+                                                }
+                                            }}
+                                            class={cn(
+                                                "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs",
+                                                ally.isSelf
+                                                    ? "bg-[#121D2E] border-sky-400/45 text-sky-100"
+                                                    : "bg-[#0C0E14] border-white/[0.08] text-zinc-200",
                                             )}
-                                        </Show>
-                                    </div>
-
-                                    <div class="flex items-center gap-3 text-xs font-medium tabular-nums">
-                                        <span class="text-amber-300">
-                                            Phys {physPctRounded()}%
-                                        </span>
-                                        <span class="text-indigo-300">
-                                            Magic {magicPctRounded()}%
-                                        </span>
-                                        <span class="text-zinc-200">
-                                            True {truePctRounded()}%
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <div class="h-2 w-full rounded-full overflow-hidden bg-[#171A23] flex">
-                                    <Show when={physPctRounded() > 0}>
-                                        <div
-                                            class="h-full bg-amber-400 transition-[width] duration-300"
-                                            style={{
-                                                width: `${teamBalance().physicalPct * 100}%`,
-                                            }}
-                                        />
-                                    </Show>
-                                    <Show when={magicPctRounded() > 0}>
-                                        <div
-                                            class="h-full bg-indigo-400 transition-[width] duration-300"
-                                            style={{
-                                                width: `${teamBalance().magicPct * 100}%`,
-                                            }}
-                                        />
-                                    </Show>
-                                    <Show when={truePctRounded() > 0}>
-                                        <div
-                                            class="h-full bg-zinc-200 transition-[width] duration-300"
-                                            style={{
-                                                width: `${teamBalance().truePct * 100}%`,
-                                            }}
-                                        />
-                                    </Show>
-                                </div>
+                                        >
+                                            <ChampionIcon
+                                                championKey={ally.championKey}
+                                                size={20}
+                                                class="rounded shrink-0"
+                                            />
+                                            <span class="truncate max-w-[76px]">
+                                                {ally.name}
+                                            </span>
+                                        </button>
+                                    )}
+                                </For>
                             </div>
-                        </Show>
-                    </section>
+                        </div>
+                    </Show>
 
-                    {/* Live Bench Section */}
-                    <section class="bg-[#101218] border border-white/[0.06] rounded-xl overflow-hidden">
-                        <div class="px-4 py-3 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <h3 class="text-sm font-semibold text-zinc-100">
-                                    Benchmaxxing
-                                    <Show
-                                        when={
-                                            clientState() ===
-                                            ClientState.InChampSelect
-                                        }
-                                    >
-                                        <span class="ml-2 text-xs font-normal text-zinc-400 tabular-nums">
-                                            ({rankedBench().entries.length} on
-                                            bench)
+                    {/* Obere Bench-Bar in exakter LCU Client-Reihenfolge */}
+                    <section class="rounded-xl bg-[#101218] border border-white/[0.06] p-3 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-semibold text-zinc-100 uppercase tracking-wider">
+                                    Bench
+                                </span>
+                                <span class="text-[11px] text-zinc-400 tabular-nums">
+                                    {benchEvaluation().entries.length} available
+                                </span>
+                                <Show
+                                    when={
+                                        benchEvaluation().teamEstimate
+                                            .teamBalance.skewLabel
+                                    }
+                                >
+                                    {(label) => (
+                                        <span
+                                            class={cn(
+                                                "px-1.5 py-0.5 rounded border text-[10px] font-medium leading-none",
+                                                benchEvaluation().teamEstimate
+                                                    .teamBalance.neededType ===
+                                                    "magic"
+                                                    ? "bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
+                                                    : "bg-amber-500/15 border-amber-400/35 text-amber-300",
+                                            )}
+                                        >
+                                            {label()}
                                         </span>
-                                    </Show>
-                                </h3>
-                                <p class="text-xs text-zinc-400 mt-0.5">
-                                    Ranked by true ARAM winrate + capped team
-                                    damage balance bonus
-                                </p>
+                                    )}
+                                </Show>
                             </div>
+
+                            <span class="text-[11px] text-zinc-500">
+                                Client order · Swap impact vs. Est. Team WR
+                            </span>
                         </div>
 
                         <Show
-                            when={clientState() === ClientState.InChampSelect}
+                            when={
+                                benchEnabled() &&
+                                benchEvaluation().entries.length > 0
+                            }
                             fallback={
-                                <div class="px-6 py-8 text-center space-y-2.5">
-                                    <p class="text-xs text-zinc-400">
-                                        Champ Select has ended and your ARAM
-                                        match is active.
-                                    </p>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setCurrentDraftView({
-                                                type: "builds",
-                                            })
-                                        }
-                                        class="px-3.5 py-1.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors"
-                                    >
-                                        Open ARAM Builds
-                                    </button>
+                                <div class="rounded-lg bg-[#0C0E14] border border-dashed border-white/[0.06] px-3 py-3 text-xs text-zinc-400 text-center">
+                                    Bench is currently empty — rerolled or
+                                    swapped champions appear here in exact
+                                    client order.
                                 </div>
                             }
                         >
-                            <Show
-                                when={
-                                    benchEnabled() &&
-                                    rankedBench().entries.length > 0
-                                }
-                                fallback={
-                                    <div class="px-6 py-10 text-center">
-                                        <p class="text-sm font-medium text-zinc-300">
-                                            Bench is currently empty
-                                        </p>
-                                        <p class="text-xs text-zinc-400 mt-1">
-                                            Available picks appear here as soon
-                                            as allies swap or reroll.
-                                        </p>
-                                    </div>
-                                }
-                            >
-                                <div class="divide-y divide-white/[0.05]">
-                                    <div class="grid grid-cols-[36px_minmax(0,1.4fr)_72px_minmax(90px,0.8fr)] sm:grid-cols-[40px_minmax(0,1.4fr)_80px_84px_minmax(115px,0.9fr)] gap-3 px-4 py-2 text-[11px] font-medium text-zinc-500 uppercase tracking-wider bg-[#0C0E14]/70">
-                                        <span>#</span>
-                                        <span>Bench Champion</span>
-                                        <span class="text-right">WR</span>
-                                        <span class="text-right hidden sm:block">
-                                            Pickrate
-                                        </span>
-                                        <span class="text-right">Damage</span>
-                                    </div>
-
-                                    <For each={rankedBench().entries}>
-                                        {(entry, idx) => (
+                            <div class="flex items-stretch gap-2 overflow-x-auto pb-1">
+                                <For each={benchEvaluation().entries}>
+                                    {(entry) => {
+                                        const isPreviewed = () =>
+                                            previewChampionKey() ===
+                                            entry.championKey;
+                                        return (
                                             <button
                                                 type="button"
                                                 onClick={() =>
-                                                    openChampionLookupInBuilds(
+                                                    selectBuildLookup(
                                                         entry.championKey,
                                                     )
                                                 }
-                                                class="w-full grid grid-cols-[36px_minmax(0,1.4fr)_72px_minmax(90px,0.8fr)] sm:grid-cols-[40px_minmax(0,1.4fr)_80px_84px_minmax(115px,0.9fr)] gap-3 items-center px-4 py-2.5 text-left hover:bg-[#171A23] transition-colors cursor-pointer"
+                                                class={cn(
+                                                    "min-w-[144px] max-w-[180px] shrink-0 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer flex flex-col justify-between gap-1.5",
+                                                    isPreviewed()
+                                                        ? "bg-[#142033] border-sky-400/60"
+                                                        : entry.isBestPick
+                                                          ? "bg-[#0F1B19] hover:bg-[#152421] border-emerald-400/40"
+                                                          : "bg-[#0C0E14] hover:bg-[#171A23] border-white/[0.08] hover:border-white/[0.16]",
+                                                )}
+                                                // @ts-ignore
+                                                use:tooltip={{
+                                                    content: () => {
+                                                        if (
+                                                            entry.delta ===
+                                                                null ||
+                                                            entry.swappedTeamWinrate ===
+                                                                null
+                                                        ) {
+                                                            return `Preview ${entry.name} ARAM build`;
+                                                        }
+                                                        return `${entry.name}: ${formatSignedDeltaPct(entry.delta)} team WR (${formatPct(entry.swappedTeamWinrate)} Est. WR after swap)`;
+                                                    },
+                                                }}
                                             >
-                                                <span class="text-xs text-zinc-500 tabular-nums">
-                                                    {idx() + 1}
-                                                </span>
-
-                                                <div class="flex items-center gap-2.5 min-w-0">
-                                                    <ChampionIcon
-                                                        championKey={
-                                                            entry.championKey
-                                                        }
-                                                        size={30}
-                                                        class="rounded shrink-0"
-                                                    />
-                                                    <span class="text-[13px] font-medium text-zinc-100 truncate">
-                                                        {entry.name}
-                                                    </span>
+                                                <div class="flex items-center justify-between gap-2 min-w-0">
+                                                    <div class="flex items-center gap-2 min-w-0">
+                                                        <ChampionIcon
+                                                            championKey={
+                                                                entry.championKey
+                                                            }
+                                                            size={26}
+                                                            class="rounded shrink-0"
+                                                        />
+                                                        <span class="text-xs font-medium text-zinc-100 truncate">
+                                                            {entry.name}
+                                                        </span>
+                                                    </div>
                                                     <Show
                                                         when={
-                                                            entry.balanceBadge
+                                                            entry.delta !== null
                                                         }
-                                                    >
-                                                        {(badge) => (
-                                                            <span
-                                                                class={cn(
-                                                                    "px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none shrink-0",
-                                                                    badge() ===
-                                                                        "+AP"
-                                                                        ? "bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
-                                                                        : "bg-amber-500/15 border-amber-400/35 text-amber-300",
-                                                                )}
-                                                                // @ts-ignore
-                                                                use:tooltip={{
-                                                                    content: () =>
-                                                                        badge() ===
-                                                                        "+AP"
-                                                                            ? "Recommended AP pick to balance your AD-heavy team"
-                                                                            : "Recommended AD pick to balance your AP-heavy team",
-                                                                }}
-                                                            >
-                                                                {badge()}
-                                                            </span>
-                                                        )}
-                                                    </Show>
-                                                    <Show when={entry.tier}>
-                                                        <span
-                                                            class={cn(
-                                                                "px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none shrink-0 hidden md:inline-block",
-                                                                getTierBadgeClasses(
-                                                                    entry.tier,
-                                                                ),
-                                                            )}
-                                                        >
-                                                            {entry.tier}
-                                                        </span>
-                                                    </Show>
-                                                    <Show
-                                                        when={
-                                                            entry.used30DayData
-                                                        }
-                                                    >
-                                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-400/10 border border-amber-400/20 text-amber-300/85 leading-none shrink-0">
-                                                            30D
-                                                        </span>
-                                                    </Show>
-                                                </div>
-
-                                                <div class="text-right tabular-nums">
-                                                    <Show
-                                                        when={entry.hasStats}
                                                         fallback={
-                                                            <span class="text-xs text-zinc-500">
+                                                            <span class="text-xs text-zinc-500 tabular-nums shrink-0">
                                                                 —
                                                             </span>
                                                         }
                                                     >
                                                         <span
                                                             class={cn(
-                                                                "text-[13px] font-semibold",
-                                                                getAramWinrateColor(
-                                                                    entry.winrate,
+                                                                "text-xs font-bold tabular-nums shrink-0",
+                                                                getDeltaColorClass(
+                                                                    entry.delta,
                                                                 ),
                                                             )}
                                                         >
+                                                            {formatSignedDeltaPct(
+                                                                entry.delta!,
+                                                            )}
+                                                        </span>
+                                                    </Show>
+                                                </div>
+
+                                                <div class="flex items-center justify-between gap-1.5 text-[10px] tabular-nums">
+                                                    <span class="text-zinc-400">
+                                                        <Show
+                                                            when={entry.hasStats}
+                                                            fallback="No stats"
+                                                        >
                                                             {formatPct(
                                                                 entry.winrate,
+                                                            )}{" "}
+                                                            WR
+                                                        </Show>
+                                                    </span>
+                                                    <div class="flex items-center gap-1 shrink-0">
+                                                        <Show
+                                                            when={
+                                                                entry.balanceTag
+                                                            }
+                                                        >
+                                                            {(tag) => (
+                                                                <span
+                                                                    class={cn(
+                                                                        "px-1 py-px rounded border text-[9px] font-semibold leading-none",
+                                                                        tag() ===
+                                                                            "+AP"
+                                                                            ? "bg-indigo-500/15 border-indigo-400/35 text-indigo-300"
+                                                                            : "bg-amber-500/15 border-amber-400/35 text-amber-300",
+                                                                    )}
+                                                                >
+                                                                    {tag()}
+                                                                </span>
                                                             )}
-                                                        </span>
-                                                    </Show>
-                                                </div>
-
-                                                <div class="text-right text-xs text-zinc-400 tabular-nums hidden sm:block">
-                                                    <Show
-                                                        when={entry.hasStats}
-                                                        fallback="—"
-                                                    >
-                                                        {formatPct(
-                                                            entry.pickrate,
-                                                        )}{" "}
-                                                        <span class="text-zinc-500">
-                                                            (
-                                                            {formatCompactGames(
-                                                                entry.games,
-                                                            )}
-                                                            )
-                                                        </span>
-                                                    </Show>
-                                                </div>
-
-                                                <div class="flex justify-end">
-                                                    <DamageProfilePill
-                                                        breakdown={
-                                                            entry.breakdown
-                                                        }
-                                                    />
+                                                        </Show>
+                                                        <Show
+                                                            when={
+                                                                entry.isBestPick
+                                                            }
+                                                        >
+                                                            <span class="px-1 py-px rounded bg-emerald-500/15 border border-emerald-400/35 text-[9px] font-semibold text-emerald-300 leading-none">
+                                                                Best
+                                                            </span>
+                                                        </Show>
+                                                    </div>
                                                 </div>
                                             </button>
-                                        )}
-                                    </For>
-                                </div>
-                            </Show>
+                                        );
+                                    }}
+                                </For>
+                            </div>
                         </Show>
                     </section>
-                </Show>
-            </Show>
-        </div>
+
+                    {/* Live-Build (oder Preview) direkt unter der Bench-Bar */}
+                    {renderBuildHeaderAndContent()}
+                </div>
+            </div>
+        </Show>
     );
 };

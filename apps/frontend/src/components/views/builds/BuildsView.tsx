@@ -31,10 +31,10 @@ import {
     resolveAramBuild,
 } from "../../../utils/aramBench";
 import { copyBuildCardPng, saveBuildCardPng } from "../../../utils/buildCardCanvas";
+import { createBuildCardRenderInput } from "../../../utils/buildCardInput";
 import {
     type BuildSelectionTarget,
     areNumberArraysEqual,
-    buildSyntheticEquippedRunePage,
     findMatchingRunePageIndex,
     findMatchingSummonerIndex,
     hasActionableLiveRuneIdentity,
@@ -108,7 +108,7 @@ export function BuildsView(props: BuildsViewProps) {
         setBuildRoleOverride,
         setInspectedBuildTarget,
     } = useDraft();
-    const { clientState, champSelectSession } = useLolClient();
+    const { clientState, champSelectSession, gameflowPhase } = useLolClient();
     const {
         snapshot,
         phase,
@@ -568,31 +568,7 @@ export function BuildsView(props: BuildsViewProps) {
                 ? Object.values(fallbackOrders).find(Boolean)
                 : undefined);
 
-        const runeSel = selectedRunePage();
-        const sumSel = selectedSummoner();
-        const liveRunes = equippedLiveRunes();
-        const liveSpells = equippedLiveSpells();
-        const matchedRuneIdx = liveRunes
-            ? findMatchingRunePageIndex(
-                  liveRunes,
-                  res.snapshot.runePages,
-                  staticData,
-              )
-            : -1;
-        const matchedSumIdx = liveSpells
-            ? findMatchingSummonerIndex(liveSpells, res.snapshot.summoners)
-            : -1;
-        const customRunePage =
-            runeSel === "equipped" && liveRunes
-                ? (buildSyntheticEquippedRunePage(liveRunes, staticData) ??
-                  undefined)
-                : undefined;
-        const customSummonerSpellIds =
-            sumSel === "equipped" && liveSpells?.length
-                ? liveSpells.map(String)
-                : undefined;
-
-        return {
+        return createBuildCardRenderInput({
             champId: target.champId,
             champAlias: target.alias,
             champName: target.displayName,
@@ -602,16 +578,12 @@ export function BuildsView(props: BuildsViewProps) {
             ddragonVersion: ddragonVersion(),
             resolvedBuild: res,
             staticGameData: staticData,
-            selectedRunePageIdx: typeof runeSel === "number" ? runeSel : 0,
-            selectedSummonerIdx: typeof sumSel === "number" ? sumSel : 0,
-            customRunePage,
-            isEquippedRunePage:
-                typeof runeSel === "number" && matchedRuneIdx === runeSel,
-            customSummonerSpellIds,
-            isEquippedSummonerPair:
-                typeof sumSel === "number" && matchedSumIdx === sumSel,
+            selectedRunePage: selectedRunePage(),
+            selectedSummoner: selectedSummoner(),
+            equippedLiveRunes: equippedLiveRunes(),
+            equippedLiveSpells: equippedLiveSpells(),
             fallbackSkillOrder,
-        };
+        });
     };
 
     const handleCopyBuildPng = async (): Promise<boolean> => {
@@ -1102,7 +1074,19 @@ export function BuildsView(props: BuildsViewProps) {
             >
                 {(champId) => (
                     <ChampionBuildsView
-                        mode={phase() === "in_game" ? "in_game" : "champ_select"}
+                        mode={
+                            isAramMode()
+                                ? phase() === "loading" ||
+                                  phase() === "in_game" ||
+                                  gameflowPhase() === "GameStart" ||
+                                  gameflowPhase() === "InProgress" ||
+                                  gameflowPhase() === "Reconnect"
+                                    ? "in_game"
+                                    : "champ_select"
+                                : phase() === "in_game"
+                                  ? "in_game"
+                                  : "champ_select"
+                        }
                         champId={champId()}
                         displayedRole={displayedRole()}
                         resolvedBuild={resolvedBuild()}

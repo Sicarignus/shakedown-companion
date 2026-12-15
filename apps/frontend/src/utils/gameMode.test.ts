@@ -1,7 +1,10 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 import {
+    formatUnsupportedDebugBadge,
     formatUnsupportedModeLabel,
+    isAramManualPickModeResolved,
+    isSrAllRandomModeResolved,
     resolveDetectedGameMode,
     resolveGameModeState,
 } from "./gameMode";
@@ -129,5 +132,123 @@ describe("gameMode resolution priority (LCU > Live > Manual)", () => {
         expect(
             formatUnsupportedModeLabel({ rawGameMode: null, queueId: null }),
         ).toBeUndefined();
+        expect(
+            formatUnsupportedDebugBadge({
+                rawGameMode: "KIWI",
+                queueId: 2400,
+                mapId: 12,
+            }),
+        ).toBe("ARAM: Mayhem (KIWI) · Queue 2400 · Map 12");
+        expect(
+            formatUnsupportedDebugBadge({
+                rawGameMode: "STRAWBERRY",
+                queueId: 1800,
+                mapId: 33,
+            }),
+        ).toBe("STRAWBERRY · Queue 1800 · Map 33");
+    });
+
+    test("resolves pickType and SR All Random mode safely for custom SR lobbies", () => {
+        const customAllRandom = resolveGameModeState({
+            lcuModeMeta: {
+                queueId: -1,
+                rawGameMode: "CLASSIC",
+                mapId: 11,
+                isCustomGame: true,
+                pickType: "ALL_RANDOM",
+                resolvedMode: "sr",
+            },
+            liveSnapshot: null,
+            manualMode: "sr",
+        });
+        expect(customAllRandom.effectiveMode).toBe("sr");
+        expect(customAllRandom.isCustomGame).toBe(true);
+        expect(customAllRandom.pickType).toBe("ALL_RANDOM");
+
+        expect(
+            isSrAllRandomModeResolved({
+                effectiveMode: "sr",
+                pickType: "ALL_RANDOM",
+                isCustomGame: true,
+                champSelectBenchEnabled: false,
+            }),
+        ).toBe(true);
+
+        expect(
+            isSrAllRandomModeResolved({
+                effectiveMode: "sr",
+                pickType: null,
+                isCustomGame: true,
+                champSelectBenchEnabled: true,
+            }),
+        ).toBe(true);
+
+        expect(
+            isSrAllRandomModeResolved({
+                effectiveMode: "sr",
+                pickType: "BLIND_PICK",
+                isCustomGame: true,
+                champSelectBenchEnabled: false,
+            }),
+        ).toBe(false);
+
+        expect(
+            isSrAllRandomModeResolved({
+                effectiveMode: "aram",
+                pickType: "ALL_RANDOM",
+                isCustomGame: true,
+                champSelectBenchEnabled: true,
+            }),
+        ).toBe(false);
+    });
+
+    test("resolves isAramManualPickMode strictly for Custom ARAM Blind/Draft/Tournament during active sessions", () => {
+        for (const pickType of [
+            "BLIND_PICK",
+            "DRAFT_MODE",
+            "TOURNAMENT_DRAFT",
+        ]) {
+            expect(
+                isAramManualPickModeResolved({
+                    effectiveMode: "aram",
+                    detectedMode: "aram",
+                    pickType,
+                }),
+            ).toBe(true);
+        }
+
+        // Classic ARAM (450/720 -> null pickType) and Custom ARAM All Random (3220) stay benchmaxxing UI
+        expect(
+            isAramManualPickModeResolved({
+                effectiveMode: "aram",
+                detectedMode: "aram",
+                pickType: null,
+            }),
+        ).toBe(false);
+        expect(
+            isAramManualPickModeResolved({
+                effectiveMode: "aram",
+                detectedMode: "aram",
+                pickType: "ALL_RANDOM",
+            }),
+        ).toBe(false);
+
+        // Outside a match (manual ARAM toggle / phase "None" -> detectedMode: null) MUST stay false
+        expect(
+            isAramManualPickModeResolved({
+                effectiveMode: "aram",
+                detectedMode: null,
+                pickType: "DRAFT_MODE",
+            }),
+        ).toBe(false);
+
+        // SR Draft modes stay SR even with matching pickType
+        expect(
+            isAramManualPickModeResolved({
+                effectiveMode: "sr",
+                detectedMode: "sr",
+                pickType: "BLIND_PICK",
+            }),
+        ).toBe(false);
     });
 });

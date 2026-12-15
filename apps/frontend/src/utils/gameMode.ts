@@ -21,7 +21,44 @@ export type ResolvedGameModeState = {
     rawGameMode: string | null;
     mapId: number | null;
     isCustomGame: boolean;
+    pickType: string | null;
 };
+
+const ARAM_MANUAL_PICK_TYPES = new Set([
+    "BLIND_PICK",
+    "DRAFT_MODE",
+    "TOURNAMENT_DRAFT",
+]);
+
+export function isSrAllRandomModeResolved(params: {
+    effectiveMode: AppGameMode;
+    pickType: string | null;
+    isCustomGame: boolean;
+    champSelectBenchEnabled: boolean;
+}): boolean {
+    if (params.effectiveMode !== "sr") return false;
+    return (
+        params.pickType === "ALL_RANDOM" ||
+        (params.isCustomGame && params.champSelectBenchEnabled)
+    );
+}
+
+/**
+ * Returns true when an active LCU/live Custom ARAM session uses a manual pick format
+ * (`BLIND_PICK`, `DRAFT_MODE`, `TOURNAMENT_DRAFT`). Always returns false when idle/manual.
+ */
+export function isAramManualPickModeResolved(params: {
+    effectiveMode: AppGameMode;
+    detectedMode: AppGameMode | null;
+    pickType: string | null;
+}): boolean {
+    if (params.effectiveMode !== "aram" || params.detectedMode !== "aram") {
+        return false;
+    }
+    return Boolean(
+        params.pickType && ARAM_MANUAL_PICK_TYPES.has(params.pickType),
+    );
+}
 
 function isValidAppGameMode(value: unknown): value is AppGameMode {
     return value === "sr" || value === "aram" || value === "unsupported";
@@ -56,6 +93,8 @@ export function resolveDetectedGameMode(params: {
 export function resolveGameModeState(
     inputs: ModeResolutionInputs,
 ): ResolvedGameModeState {
+    const pickType = inputs.lcuModeMeta?.pickType?.trim() || null;
+
     const lcuResolved = inputs.lcuModeMeta?.resolvedMode;
     if (isValidAppGameMode(lcuResolved)) {
         return {
@@ -67,6 +106,7 @@ export function resolveGameModeState(
             rawGameMode: inputs.lcuModeMeta?.rawGameMode ?? null,
             mapId: inputs.lcuModeMeta?.mapId ?? null,
             isCustomGame: Boolean(inputs.lcuModeMeta?.isCustomGame),
+            pickType,
         };
     }
 
@@ -82,6 +122,7 @@ export function resolveGameModeState(
                 snap.gameMode ?? inputs.lcuModeMeta?.rawGameMode ?? null,
             mapId: snap.mapNumber ?? inputs.lcuModeMeta?.mapId ?? null,
             isCustomGame: Boolean(inputs.lcuModeMeta?.isCustomGame),
+            pickType,
         };
     }
 
@@ -94,8 +135,21 @@ export function resolveGameModeState(
         rawGameMode: inputs.lcuModeMeta?.rawGameMode ?? null,
         mapId: inputs.lcuModeMeta?.mapId ?? null,
         isCustomGame: Boolean(inputs.lcuModeMeta?.isCustomGame),
+        pickType,
     };
 }
+
+const PRETTY_UNSUPPORTED_MODES: Record<string, string> = {
+    KIWI: "ARAM: Mayhem",
+    CHERRY: "Arena",
+    SWIFTPLAY: "Swiftplay",
+    URF: "URF",
+    ARURF: "ARURF",
+    BRAWL: "Brawl",
+    TFT: "Teamfight Tactics",
+    ULTBOOK: "Ultimate Spellbook",
+    ONEFORALL: "One For All",
+};
 
 /**
  * Formats a concise human-readable label for unsupported queues/modes.
@@ -107,18 +161,7 @@ export function formatUnsupportedModeLabel(details: {
     const parts: string[] = [];
     const raw = details.rawGameMode?.trim();
     if (raw) {
-        const pretty: Record<string, string> = {
-            KIWI: "ARAM: Mayhem",
-            CHERRY: "Arena",
-            SWIFTPLAY: "Swiftplay",
-            URF: "URF",
-            ARURF: "ARURF",
-            BRAWL: "Brawl",
-            TFT: "Teamfight Tactics",
-            ULTBOOK: "Ultimate Spellbook",
-            ONEFORALL: "One For All",
-        };
-        parts.push(pretty[raw.toUpperCase()] ?? raw);
+        parts.push(PRETTY_UNSUPPORTED_MODES[raw.toUpperCase()] ?? raw);
     }
     if (
         details.queueId !== null &&
@@ -130,5 +173,48 @@ export function formatUnsupportedModeLabel(details: {
         }
         parts.push(`Queue ${details.queueId}`);
     }
+    return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/**
+ * Formats an unsupported mode debug badge showing both `rawGameMode`, `queueId`, and `mapId`
+ * so Riot queue/mode changes remain immediately diagnosable.
+ */
+export function formatUnsupportedDebugBadge(details: {
+    rawGameMode?: string | null;
+    queueId?: number | null;
+    mapId?: number | null;
+}): string | undefined {
+    const parts: string[] = [];
+    const raw = details.rawGameMode?.trim();
+    const upperRaw = raw?.toUpperCase();
+
+    if (upperRaw) {
+        const pretty = PRETTY_UNSUPPORTED_MODES[upperRaw];
+        if (pretty && pretty.toUpperCase() !== upperRaw) {
+            parts.push(`${pretty} (${upperRaw})`);
+        } else {
+            parts.push(raw!);
+        }
+    } else if (details.queueId === 2400) {
+        parts.push("ARAM: Mayhem");
+    }
+
+    if (
+        details.queueId !== null &&
+        details.queueId !== undefined &&
+        details.queueId !== 0
+    ) {
+        parts.push(`Queue ${details.queueId}`);
+    }
+
+    if (
+        details.mapId !== null &&
+        details.mapId !== undefined &&
+        details.mapId > 0
+    ) {
+        parts.push(`Map ${details.mapId}`);
+    }
+
     return parts.length > 0 ? parts.join(" · ") : undefined;
 }

@@ -1,10 +1,10 @@
 import { Component, Show } from "solid-js";
 import { useGameMode } from "../../../contexts/GameModeContext";
-import { formatUnsupportedModeLabel } from "../../../utils/gameMode";
+import { formatUnsupportedDebugBadge } from "../../../utils/gameMode";
 
 export const UnsupportedModeView: Component = () => {
     const { modeDetails } = useGameMode();
-    const detectedLabel = () => formatUnsupportedModeLabel(modeDetails());
+    const detectedLabel = () => formatUnsupportedDebugBadge(modeDetails());
 
     return (
         <div class="flex-1 min-h-full flex items-center justify-center p-6">

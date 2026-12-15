@@ -9,6 +9,7 @@ import { Role, ROLES } from "@draftgap/core/src/models/Role";
 import type { Team } from "@draftgap/core/src/models/Team";
 import { getTeamComps } from "@draftgap/core/src/role/role-predictor";
 import type { TeamPick } from "../contexts/DraftContext";
+import type { AppGameMode, StoredHistoryMode } from "../types/Aram";
 
 const RAW_CHAMPION_PREFIX = /^game_character_displayname_/i;
 
@@ -206,6 +207,10 @@ export function computeLoadingRoleSyncPlan(
     dataset30Days: Dataset | undefined,
     allyTeam: readonly TeamPick[],
     opponentTeam: readonly TeamPick[],
+    options?: {
+        mode?: AppGameMode;
+        draftOriginMode?: StoredHistoryMode | null;
+    },
 ) {
     const emptyPlan = {
         corrections: [] as LiveRoleCorrection[],
@@ -216,6 +221,13 @@ export function computeLoadingRoleSyncPlan(
               }
             | undefined,
     };
+
+    if (
+        (options?.mode !== undefined && options.mode !== "sr") ||
+        options?.draftOriginMode === "aram"
+    ) {
+        return emptyPlan;
+    }
 
     if (
         (snapshot.phase !== "loading" && snapshot.phase !== "in_game") ||

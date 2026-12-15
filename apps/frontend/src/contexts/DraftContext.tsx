@@ -1,17 +1,22 @@
 import {
     batch,
     createContext,
+    createEffect,
     createMemo,
     createSignal,
     JSXElement,
+    untrack,
     useContext,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { Role } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
 import type { DraftHistoryEntry } from "@draftgap/core/src/draft/history";
-import type { AppDraftHistoryEntry } from "../types/Aram";
-import { findSlotClashTargets } from "../utils/aramSync";
+import type { AppDraftHistoryEntry, StoredHistoryMode } from "../types/Aram";
+import {
+    findSlotClashTargets,
+    shouldResetDraftOnModeChange,
+} from "../utils/aramSync";
 import { getHistoryEntryMode } from "../utils/historyMode";
 import { useDraftView } from "./DraftViewContext";
 import { useDataset } from "./DatasetContext";
@@ -69,7 +74,8 @@ export function createDraftContext() {
     const { dataset, aramDataset } = useDataset();
     const { setCurrentDraftView, currentDraftView } = useDraftView();
     const { resetDraftFilters } = useDraftFilters();
-    const { effectiveMode } = useGameMode();
+    const { effectiveMode, isCustomGame, isSrAllRandomMode, pickType } =
+        useGameMode();
 
     const isKnownChampion = (championKey: string) =>
         dataset()?.championData[championKey] !== undefined ||
@@ -112,6 +118,15 @@ export function createDraftContext() {
     const [ownedChampions, setOwnedChampions] = createSignal<Set<string>>(
         new Set(),
     );
+    const [draftOriginMode, setDraftOriginMode] =
+        createSignal<StoredHistoryMode | null>(null);
+
+    const stampDraftOrigin = (explicit?: StoredHistoryMode) => {
+        const mode = explicit ?? effectiveMode();
+        if (mode === "sr" || mode === "aram") {
+            setDraftOriginMode(mode);
+        }
+    };
 
     const [buildTarget, setBuildTarget] = createSignal<BuildTargetState>({
         mode: "auto",
@@ -190,13 +205,19 @@ export function createDraftContext() {
     }
 
     function fixClashes(team: Team, championKey: string, index: number) {
+        const currentPickType = pickType();
+        const isStrictDraftPick =
+            currentPickType === "DRAFT_MODE" ||
+            currentPickType === "TOURNAMENT_DRAFT";
         const clashTargets = findSlotClashTargets({
             allyTeam,
             opponentTeam,
             team,
             championKey,
             index,
-            allowCrossTeamMirrors: effectiveMode() === "aram",
+            allowCrossTeamMirrors:
+                !isStrictDraftPick &&
+                (effectiveMode() === "aram" || isCustomGame()),
         });
         for (const target of clashTargets) {
             resetChampion(target.team, target.index, { preserveLcuRole: true });
@@ -236,6 +257,7 @@ export function createDraftContext() {
         } = {},
     ) {
         batch(() => {
+            if (effectiveMode() === "unsupported") return;
             if (championKey && !isKnownChampion(championKey)) {
                 return;
             }
@@ -243,23 +265,27 @@ export function createDraftContext() {
             const teamPicks = team === "ally" ? allyTeam : opponentTeam;
             const setTeam = team === "ally" ? setAllyTeam : setOpponentTeam;
             const current = teamPicks[index];
+            const isSr = effectiveMode() === "sr";
 
             if (championKey !== undefined) {
+                stampDraftOrigin();
                 fixClashes(team, championKey, index);
                 removeBan(championKey);
                 setDismissedClientKeys(team, index, undefined);
             }
-            if (championKey !== undefined && role !== undefined) {
+            if (isSr && championKey !== undefined && role !== undefined) {
                 fixRoleClashes(team, role, index);
             }
 
-            const nextLcuRole = preserveLcuRole ? current?.lcuRole : undefined;
-            const nextRole =
-                championKey === undefined
-                    ? preserveLcuRole
-                        ? current?.lcuRole
-                        : undefined
-                    : role;
+            const nextLcuRole =
+                isSr && preserveLcuRole ? current?.lcuRole : undefined;
+            const nextRole = !isSr
+                ? undefined
+                : championKey === undefined
+                  ? preserveLcuRole
+                      ? current?.lcuRole
+                      : undefined
+                  : role;
 
             setTeam(index, {
                 championKey,
@@ -286,6 +312,7 @@ export function createDraftContext() {
 
             if (
                 effectiveMode() === "sr" &&
+                !isSrAllRandomMode() &&
                 draftFinished() &&
                 updateView &&
                 currentDraftView().type === "draft"
@@ -307,7 +334,7 @@ export function createDraftContext() {
         championKey: string | undefined,
         role: Role | undefined,
     ) {
-        if (team === "opponent") return;
+        if (team === "opponent" || effectiveMode() !== "sr") return;
 
         batch(() => {
             if (championKey && !isKnownChampion(championKey)) {
@@ -317,6 +344,7 @@ export function createDraftContext() {
             const setTeam = setAllyTeam;
 
             if (championKey !== undefined) {
+                stampDraftOrigin("sr");
                 fixClashes(team, championKey, index);
             }
             if (championKey !== undefined && role !== undefined) {
@@ -348,6 +376,7 @@ export function createDraftContext() {
         },
     ) {
         batch(() => {
+            if (effectiveMode() === "unsupported") return;
             if (championKey && !isKnownChampion(championKey)) {
                 return;
             }
@@ -357,29 +386,41 @@ export function createDraftContext() {
             const current = teamPicks[index];
             if (!current) return;
 
+            const isSr = effectiveMode() === "sr";
             const effectiveChampionKey =
                 team === "opponent" && hovered ? undefined : championKey;
             const isHovered = team === "ally" && hovered;
             const isLocked = effectiveChampionKey !== undefined && !isHovered;
+            const nextLcuRoleInput = isSr ? lcuRole : undefined;
+
             const keepManualRole =
+                isSr &&
                 Boolean(current.roleOverridden && current.role !== undefined) &&
-                (lcuRole !== undefined ||
+                (nextLcuRoleInput !== undefined ||
                     (effectiveChampionKey !== undefined &&
                         current.championKey === effectiveChampionKey));
 
-            const effectiveRole = keepManualRole
-                ? current.role
-                : lcuRole !== undefined
-                  ? lcuRole
-                  : effectiveChampionKey !== undefined &&
-                      current.championKey === effectiveChampionKey
-                    ? current.role
-                    : undefined;
+            const effectiveRole = !isSr
+                ? undefined
+                : keepManualRole
+                  ? current.role
+                  : nextLcuRoleInput !== undefined
+                    ? nextLcuRoleInput
+                    : effectiveChampionKey !== undefined &&
+                        current.championKey === effectiveChampionKey
+                      ? current.role
+                      : undefined;
 
             const effectiveOverridden =
+                isSr &&
                 keepManualRole &&
                 effectiveRole !== undefined &&
-                (lcuRole === undefined || effectiveRole !== lcuRole);
+                (nextLcuRoleInput === undefined ||
+                    effectiveRole !== nextLcuRoleInput);
+
+            if (effectiveChampionKey !== undefined) {
+                stampDraftOrigin();
+            }
 
             if (effectiveChampionKey !== undefined && !isHovered) {
                 fixClashes(team, effectiveChampionKey, index);
@@ -388,8 +429,9 @@ export function createDraftContext() {
             }
 
             if (
+                isSr &&
                 effectiveRole !== undefined &&
-                (isLocked || lcuRole !== current.lcuRole)
+                (isLocked || nextLcuRoleInput !== current.lcuRole)
             ) {
                 fixRoleClashes(team, effectiveRole, index);
             }
@@ -398,12 +440,13 @@ export function createDraftContext() {
                 championKey: effectiveChampionKey,
                 role: effectiveRole,
                 hovered: effectiveChampionKey !== undefined && isHovered,
-                lcuRole,
+                lcuRole: nextLcuRoleInput,
                 roleOverridden: effectiveOverridden,
             });
 
             if (
                 effectiveMode() === "sr" &&
+                !isSrAllRandomMode() &&
                 isLocked &&
                 updateView &&
                 draftFinished() &&
@@ -452,6 +495,9 @@ export function createDraftContext() {
     };
 
     const setSlotRole = (team: Team, index: number, role: Role | undefined) => {
+        if (effectiveMode() !== "sr" || draftOriginMode() === "aram") {
+            return;
+        }
         batch(() => {
             const teamPicks = team === "ally" ? allyTeam : opponentTeam;
             const setTeam = team === "ally" ? setAllyTeam : setOpponentTeam;
@@ -536,39 +582,87 @@ export function createDraftContext() {
         });
     };
 
-    const resetAll = () => {
+    const clearDraftState = ({
+        preserveView = false,
+    }: { preserveView?: boolean } = {}) => {
         batch(() => {
-            resetTeam("ally");
-            resetTeam("opponent");
+            setAllyTeam(
+                reconcile([
+                    emptyPick(),
+                    emptyPick(),
+                    emptyPick(),
+                    emptyPick(),
+                    emptyPick(),
+                ]),
+            );
+            setOpponentTeam(
+                reconcile([
+                    emptyPick(),
+                    emptyPick(),
+                    emptyPick(),
+                    emptyPick(),
+                    emptyPick(),
+                ]),
+            );
+            setDismissedClientKeys("ally", reconcile(toTeamBans()));
+            setDismissedClientKeys("opponent", reconcile(toTeamBans()));
+            setBans("ally", reconcile(toTeamBans()));
+            setBans("opponent", reconcile(toTeamBans()));
             resetDraftFilters();
             resetBuildState();
-            select("ally", 0);
-            setCurrentDraftView({ type: "draft" });
+            setDraftOriginMode(null);
+            setSelection({ type: "pick", team: "ally", index: 0 });
+            if (!preserveView) {
+                setCurrentDraftView({ type: "draft" });
+            }
         });
     };
+
+    const resetAll = () => {
+        clearDraftState({ preserveView: false });
+    };
+
+    createEffect(() => {
+        const mode = effectiveMode();
+        const origin = untrack(draftOriginMode);
+        if (shouldResetDraftOnModeChange(mode, origin)) {
+            clearDraftState({ preserveView: true });
+        }
+    });
 
     const hydrateLiveTeams = (
         allySlots: { championKey: string; role: Role | undefined }[],
         opponentSlots: { championKey: string; role: Role | undefined }[],
-        { clearBans = true }: { clearBans?: boolean } = {},
+        {
+            clearBans = true,
+            originMode,
+        }: { clearBans?: boolean; originMode?: StoredHistoryMode } = {},
     ) => {
+        const mode = effectiveMode();
+        if (mode === "unsupported") return;
+        const resolvedOrigin =
+            originMode ?? (mode === "aram" ? "aram" : "sr");
+        const allowRoles = resolvedOrigin === "sr";
+
         const toPicks = (
             slots: { championKey: string; role: Role | undefined }[],
         ): TeamPicks =>
             Array.from({ length: 5 }, (_, i) => {
                 const slot = slots[i];
                 if (!slot) return emptyPick();
+                const slotRole = allowRoles ? slot.role : undefined;
                 return {
                     championKey: slot.championKey,
-                    role: slot.role,
+                    role: slotRole,
                     hovered: false,
-                    lcuRole: slot.role,
+                    lcuRole: slotRole,
                     roleOverridden: false,
                 };
             }) as TeamPicks;
 
         batch(() => {
             resetBuildState();
+            stampDraftOrigin(resolvedOrigin);
             setAllyTeam(reconcile(toPicks(allySlots)));
             setOpponentTeam(reconcile(toPicks(opponentSlots)));
             setDismissedClientKeys("ally", reconcile(toTeamBans()));
@@ -602,6 +696,7 @@ export function createDraftContext() {
 
         batch(() => {
             resetBuildState();
+            stampDraftOrigin("sr");
             setAllyTeam(reconcile(toTeamPicks(entry.allyTeam)));
             setOpponentTeam(reconcile(toTeamPicks(entry.opponentTeam)));
             setDismissedClientKeys("ally", reconcile(toTeamBans()));
@@ -695,6 +790,8 @@ export function createDraftContext() {
         setDismissedClientKeys,
         resetTeam,
         resetAll,
+        clearDraftState,
+        draftOriginMode,
         hydrateLiveTeams,
         loadDraftFromHistory,
         selection,
@@ -703,6 +800,7 @@ export function createDraftContext() {
         selectNextPick,
         draftFinished,
         buildTarget,
+        resetBuildState,
         selectBuildAlly,
         selectBuildLookup,
         clearBuildLookup,

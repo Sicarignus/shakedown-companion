@@ -9,7 +9,12 @@ import {
     useContext,
 } from "solid-js";
 import type { LcuModeMeta, ManualGameMode } from "../types/Aram";
-import { type LiveModeInput, resolveGameModeState } from "../utils/gameMode";
+import {
+    type LiveModeInput,
+    isAramManualPickModeResolved,
+    isSrAllRandomModeResolved,
+    resolveGameModeState,
+} from "../utils/gameMode";
 
 function createGameModeContext() {
     const [manualMode, setManualMode] = createSignal<ManualGameMode>("sr");
@@ -18,6 +23,10 @@ function createGameModeContext() {
     );
     const [liveModeState, setLiveModeState] =
         createSignal<LiveModeInput | null>(null);
+    const [champSelectBenchEnabled, setChampSelectBenchEnabled] =
+        createSignal(false);
+    const [champSelectCustomGame, setChampSelectCustomGame] =
+        createSignal(false);
 
     const modeDetails = createMemo(() =>
         resolveGameModeState({
@@ -30,6 +39,24 @@ function createGameModeContext() {
     const detectedMode = () => modeDetails().detectedMode;
     const effectiveMode = () => modeDetails().effectiveMode;
     const isModeLocked = () => modeDetails().isLocked;
+    const isCustomGame = () =>
+        modeDetails().isCustomGame || champSelectCustomGame();
+    const pickType = () => modeDetails().pickType;
+    const isSrAllRandomMode = createMemo(() =>
+        isSrAllRandomModeResolved({
+            effectiveMode: effectiveMode(),
+            pickType: pickType(),
+            isCustomGame: isCustomGame(),
+            champSelectBenchEnabled: champSelectBenchEnabled(),
+        }),
+    );
+    const isAramManualPickMode = createMemo(() =>
+        isAramManualPickModeResolved({
+            effectiveMode: effectiveMode(),
+            detectedMode: detectedMode(),
+            pickType: pickType(),
+        }),
+    );
 
     // Auto-sync manualMode whenever LCU/Live recognizes SR or ARAM so returning
     // to idle/post-match stays consistent with the active match's mode.
@@ -55,6 +82,13 @@ function createGameModeContext() {
         detectedMode,
         effectiveMode,
         isModeLocked,
+        isCustomGame,
+        pickType,
+        isSrAllRandomMode,
+        isAramManualPickMode,
+        champSelectBenchEnabled,
+        setChampSelectBenchEnabled,
+        setChampSelectCustomGame,
         modeDetails,
         lcuModeMeta,
         setLcuModeMeta,

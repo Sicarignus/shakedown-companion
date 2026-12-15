@@ -28,6 +28,7 @@ import predictRoles, {
 } from "@draftgap/core/src/role/role-predictor";
 import { useDataset } from "./DatasetContext";
 import { useDraftFilters } from "./DraftFiltersContext";
+import { useGameMode } from "./GameModeContext";
 
 type DraftAnalysisOptions = {
     allyTeam?: () => TeamPick[];
@@ -43,6 +44,11 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     const opponentTeam = () => options.opponentTeam?.() ?? draft.opponentTeam;
     const { roleFilter, setRoleFilter } = useDraftFilters();
     const { isLoaded, dataset, dataset30Days } = useDataset();
+    const { effectiveMode } = useGameMode();
+    const isSrAnalysisAllowed = () =>
+        isLoaded() &&
+        effectiveMode() === "sr" &&
+        draft.draftOriginMode() !== "aram";
 
     const analyzeHovers = () => true;
 
@@ -59,7 +65,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     }
 
     function getTeamCompsForTeam(team: Team) {
-        if (!isLoaded()) return [];
+        if (!isSrAnalysisAllowed()) return [];
 
         const picks = team === "ally" ? allyTeam() : opponentTeam();
         const currData = dataset()!.championData;
@@ -169,7 +175,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     function computeSuggestionTeamsByRole(
         team: Team,
     ): Partial<Record<Role, Map<Role, string>>> {
-        if (!isLoaded()) return {};
+        if (!isSrAnalysisAllowed()) return {};
 
         const fullComp = team === "ally" ? allyTeamComp() : opponentTeamComp();
         const teamsByRole: Partial<Record<Role, Map<Role, string>>> = {};
@@ -206,7 +212,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
             { length: 5 },
             () => undefined,
         );
-        if (!isLoaded()) return result;
+        if (!isSrAnalysisAllowed()) return result;
 
         const picks = team === "ally" ? allyTeam() : opponentTeam();
         const teamComp = team === "ally" ? allyTeamComp() : opponentTeamComp();
@@ -272,7 +278,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     });
 
     const allyDraftAnalysis = createMemo(() => {
-        if (!isLoaded()) return undefined;
+        if (!isSrAnalysisAllowed()) return undefined;
         return analyzeDraft(
             dataset()!,
             dataset30Days()!,
@@ -282,7 +288,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
         );
     });
     const opponentDraftAnalysis = createMemo(() => {
-        if (!isLoaded()) return undefined;
+        if (!isSrAnalysisAllowed()) return undefined;
         return analyzeDraft(
             dataset()!,
             dataset30Days()!,
@@ -293,7 +299,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     });
 
     const allyDamageDistribution = createMemo(() => {
-        if (!isLoaded()) return undefined;
+        if (!isSrAnalysisAllowed()) return undefined;
         if (!allyTeamComps().length) return undefined;
         return getTeamDamageDistribution(
             dataset()!,
@@ -303,7 +309,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     });
 
     const opponentDamageDistribution = createMemo(() => {
-        if (!isLoaded()) return undefined;
+        if (!isSrAnalysisAllowed()) return undefined;
         if (!opponentTeamComps().length) return undefined;
         return getTeamDamageDistribution(
             dataset()!,
@@ -313,7 +319,7 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     });
 
     function getTeamData(team: Team): Map<string, PickData> {
-        if (!isLoaded()) return new Map();
+        if (!isSrAnalysisAllowed()) return new Map();
 
         const picks = team === "ally" ? allyTeam() : opponentTeam();
         const slotProbs =

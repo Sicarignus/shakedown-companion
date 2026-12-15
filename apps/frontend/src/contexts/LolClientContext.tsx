@@ -34,7 +34,10 @@ import {
     LolGameflowSession,
     LolSummonerSummoner,
 } from "../types/Lcu";
-import { resolveAramGameflowTeams } from "../utils/aramSync";
+import {
+    resolveAramGameflowTeams,
+    shouldClearDraftOnGameflowTransition,
+} from "../utils/aramSync";
 import { resolveGameModeState } from "../utils/gameMode";
 import { getHistoryEntryMode } from "../utils/historyMode";
 import { buildGameflowRoleSignature } from "../utils/matchPhase";
@@ -103,12 +106,20 @@ export type ClientState = (typeof ClientState)[keyof typeof ClientState];
 export const createLolClientContext = () => {
     const { isDesktop } = useMedia();
     const { dataset, aramDataset } = useDataset();
-    const { setLcuModeMeta, liveModeState, manualMode } = useGameMode();
+    const {
+        setLcuModeMeta,
+        setChampSelectBenchEnabled,
+        setChampSelectCustomGame,
+        liveModeState,
+        manualMode,
+    } = useGameMode();
     const {
         syncLcuSlot,
         getNextPick,
         select,
         resetAll,
+        clearDraftState,
+        draftOriginMode,
         allyTeam,
         opponentTeam,
         dismissedClientKeys,
@@ -321,7 +332,7 @@ export const createLolClientContext = () => {
             }
 
             const lcuRole =
-                team === "ally" && playerSel.assignedPosition
+                !isAramMode && team === "ally" && playerSel.assignedPosition
                     ? getRole(playerSel.assignedPosition)
                     : undefined;
 
@@ -416,6 +427,16 @@ export const createLolClientContext = () => {
                         playerIndex !== -1 ? playerIndex : actionIndex;
                     bans[index] = String(a.championId);
                 });
+                if (banActions.length === 0) {
+                    const fallbackIds = isAllyAction
+                        ? session.bans?.myTeamBans
+                        : session.bans?.theirTeamBans;
+                    if (fallbackIds) {
+                        fallbackIds.forEach((cid, i) => {
+                            if (cid > 0) bans[i] = String(cid);
+                        });
+                    }
+                }
                 return bans;
             };
             setTeamBans("ally", getBannedChampions(true));
@@ -601,9 +622,19 @@ export const createLolClientContext = () => {
                     : undefined;
 
                 if (pollMode === "unsupported") {
+                    setChampSelectBenchEnabled(false);
+                    setChampSelectCustomGame(false);
                     if (prevClientState === ClientState.InChampSelect) {
                         setOwnedChampions(new Set<string>());
-                        setChampSelectSession(reconcile(createChampSelectSession()));
+                        setChampSelectSession(
+                            reconcile(createChampSelectSession()),
+                        );
+                    }
+                    if (
+                        draftOriginMode() !== null ||
+                        prevClientState === ClientState.InChampSelect
+                    ) {
+                        clearDraftState({ preserveView: true });
                     }
                     awaitingMatchStartCapture = false;
                     awaitingGameIdAttach = false;
@@ -612,9 +643,15 @@ export const createLolClientContext = () => {
                     setAllAlliesLocked(false);
                     setClientState(ClientState.MainMenu);
                 } else if (session == null) {
-                    if (prevClientState === ClientState.InChampSelect) {
+                    setChampSelectBenchEnabled(false);
+                    setChampSelectCustomGame(false);
+                    const wasInChampSelect =
+                        prevClientState === ClientState.InChampSelect;
+                    if (wasInChampSelect) {
                         setOwnedChampions(new Set<string>());
-                        setChampSelectSession(reconcile(createChampSelectSession()));
+                        setChampSelectSession(
+                            reconcile(createChampSelectSession()),
+                        );
                     }
 
                     setLocalPlayerLocked(false);
@@ -637,6 +674,21 @@ export const createLolClientContext = () => {
                         awaitingMatchStartCapture = false;
                         awaitingGameIdAttach = false;
                         activeChampSelectGameId = 0;
+
+                        const transitionedFromMatchOrSelect =
+                            shouldClearDraftOnGameflowTransition({
+                                wasInChampSelect,
+                                prevGameflowPhase: lastGameflowPhase,
+                                nextGameflowPhase: phase,
+                                hasChampSelectSession: false,
+                            });
+                        if (
+                            transitionedFromMatchOrSelect ||
+                            draftOriginMode() === "aram"
+                        ) {
+                            clearDraftState({ preserveView: true });
+                            lastEogResolvedKey = undefined;
+                        }
                     } else if (isActiveOrEndedMatchPhase) {
                         const resolvedGameId =
                             flowGameId > 0
@@ -684,7 +736,7 @@ export const createLolClientContext = () => {
                             ) {
                                 if (awaitingMatchStartCapture) {
                                     awaitingMatchStartCapture = false;
-                                    void saveAutoDraft(
+                                    await saveAutoDraft(
                                         resolvedGameId,
                                         undefined,
                                         {
@@ -694,6 +746,7 @@ export const createLolClientContext = () => {
                                             localChampionKey,
                                         },
                                     );
+                                    if (generation !== pollGeneration) return;
                                     awaitingGameIdAttach =
                                         resolvedGameId === undefined;
                                 } else if (
@@ -701,7 +754,7 @@ export const createLolClientContext = () => {
                                     resolvedGameId !== undefined
                                 ) {
                                     awaitingGameIdAttach = false;
-                                    void saveAutoDraft(
+                                    await saveAutoDraft(
                                         resolvedGameId,
                                         undefined,
                                         {
@@ -711,6 +764,7 @@ export const createLolClientContext = () => {
                                             localChampionKey,
                                         },
                                     );
+                                    if (generation !== pollGeneration) return;
                                 }
                             }
                         } else {
@@ -768,7 +822,9 @@ export const createLolClientContext = () => {
                             );
                             if (
                                 hasPendingForCurrentMode ||
-                                (pollMode === "sr" && needRoles.length > 0)
+                                (pollMode === "sr" &&
+                                    draftOriginMode() !== "aram" &&
+                                    needRoles.length > 0)
                             ) {
                                 const eog = await getEogStatsBlock().catch(
                                     () => null,
@@ -826,6 +882,7 @@ export const createLolClientContext = () => {
                     // Fallback: reconcile pending gameIds & unverified post-game roles via match history (SR ONLY)
                     const shouldReconcileHistory =
                         pollMode === "sr" &&
+                        draftOriginMode() !== "aram" &&
                         phase !== "GameStart" &&
                         phase !== "InProgress" &&
                         phase !== "Reconnect" &&
@@ -933,6 +990,12 @@ export const createLolClientContext = () => {
                         }
                         awaitingMatchStartCapture = true;
 
+                        setChampSelectBenchEnabled(
+                            Boolean(session.benchEnabled),
+                        );
+                        setChampSelectCustomGame(
+                            Boolean(session.isCustomGame),
+                        );
                         updateChampSelectSession(
                             session,
                             isNewChampSelect,
@@ -951,7 +1014,10 @@ export const createLolClientContext = () => {
                         prev?.modeMeta?.queueId === next?.modeMeta?.queueId &&
                         prev?.modeMeta?.rawGameMode ===
                             next?.modeMeta?.rawGameMode &&
-                        prev?.modeMeta?.mapId === next?.modeMeta?.mapId;
+                        prev?.modeMeta?.mapId === next?.modeMeta?.mapId &&
+                        prev?.modeMeta?.isCustomGame ===
+                            next?.modeMeta?.isCustomGame &&
+                        prev?.modeMeta?.pickType === next?.modeMeta?.pickType;
                     return sameModeMeta &&
                         buildGameflowRoleSignature(prev) ===
                             buildGameflowRoleSignature(next)
@@ -961,6 +1027,21 @@ export const createLolClientContext = () => {
                 setClientError(undefined);
             } catch (e) {
                 if (generation !== pollGeneration) return;
+                if (
+                    draftOriginMode() === "aram" ||
+                    shouldClearDraftOnGameflowTransition({
+                        wasInChampSelect:
+                            clientState() === ClientState.InChampSelect,
+                        prevGameflowPhase: lastGameflowPhase,
+                        nextGameflowPhase: "None",
+                        hasChampSelectSession: false,
+                    })
+                ) {
+                    clearDraftState({ preserveView: true });
+                }
+                setChampSelectBenchEnabled(false);
+                setChampSelectCustomGame(false);
+                setChampSelectSession(reconcile(createChampSelectSession()));
                 setClientState(ClientState.NotFound);
                 setGameflowPhase(undefined);
                 setGameflowSession(null);
@@ -984,6 +1065,12 @@ export const createLolClientContext = () => {
     const stopLolClientIntegration = () => {
         pollGeneration++;
         clearIntegrationTimeout();
+        if (draftOriginMode() === "aram") {
+            clearDraftState({ preserveView: true });
+        }
+        setChampSelectBenchEnabled(false);
+        setChampSelectCustomGame(false);
+        setChampSelectSession(reconcile(createChampSelectSession()));
         setLocalPlayerLocked(false);
         setAllAlliesLocked(false);
         setGameflowPhase(undefined);

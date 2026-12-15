@@ -18,6 +18,7 @@ pub struct LcuModeMeta {
     pub raw_game_mode: Option<String>,
     pub map_id: Option<u32>,
     pub is_custom_game: bool,
+    pub pick_type: Option<String>,
     pub resolved_mode: Option<AppGameMode>,
 }
 
@@ -29,12 +30,42 @@ pub struct BenchChampion {
     pub is_priority: bool,
 }
 
-/// Classifies a LoL queue, raw game mode, and map ID into `sr`, `aram`, or `unsupported`
-/// using strict allowlist rules so rotating modes on Map 11/12 never fall back to SR/ARAM.
-pub fn classify_game_mode(
+fn is_known_custom_sr_queue(qid: i64) -> bool {
+    matches!(qid, 3100 | 3110 | 3120 | 3130 | 3140)
+}
+
+fn is_known_custom_aram_queue(qid: i64) -> bool {
+    matches!(qid, 3200 | 3210 | 3220 | 3230)
+}
+
+fn is_known_custom_queue(qid: i64) -> bool {
+    is_known_custom_sr_queue(qid) || is_known_custom_aram_queue(qid)
+}
+
+fn is_explicit_non_custom_unsupported_queue(qid: i64) -> bool {
+    matches!(
+        qid,
+        480 | 490 | 830..=899 | 900 | 1020 | 1090..=1220 | 1300 | 1400 | 1700 | 1900 | 2300 | 2400
+    )
+}
+
+fn derive_pick_type_from_queue_id(queue_id: Option<i64>) -> Option<String> {
+    match queue_id {
+        Some(3100 | 3200) => Some("BLIND_PICK".to_owned()),
+        Some(3110 | 3210) => Some("DRAFT_MODE".to_owned()),
+        Some(3120 | 3220) => Some("ALL_RANDOM".to_owned()),
+        Some(3130 | 3230) => Some("TOURNAMENT_DRAFT".to_owned()),
+        _ => None,
+    }
+}
+
+/// Classifies a LoL queue, raw game mode, map ID, and custom-lobby flag into `sr`, `aram`, or
+/// `unsupported` using strict allowlist rules so rotating modes never fall back to SR/ARAM.
+pub fn classify_game_mode_with_custom(
     queue_id: Option<i64>,
     game_mode: Option<&str>,
     map_id: Option<u32>,
+    is_custom_game: bool,
 ) -> AppGameMode {
     let normalized_mode = game_mode
         .map(str::trim)
@@ -48,23 +79,23 @@ pub fn classify_game_mode(
 
     // 2. Explicit positive queue_id allowlist
     if let Some(qid) = queue_id.filter(|&id| id > 0) {
-        return match qid {
-            400 | 420 | 440 | 700 => AppGameMode::Sr,
-            450 | 720 => AppGameMode::Aram,
-            _ => AppGameMode::Unsupported,
-        };
+        if matches!(qid, 400 | 420 | 440 | 700) || is_known_custom_sr_queue(qid) {
+            return AppGameMode::Sr;
+        }
+        if matches!(qid, 450 | 720) || is_known_custom_aram_queue(qid) {
+            return AppGameMode::Aram;
+        }
+        if is_explicit_non_custom_unsupported_queue(qid) || !is_custom_game {
+            return AppGameMode::Unsupported;
+        }
+        // Unknown positive queue IDs in confirmed custom sessions fall through to strict game_mode check
     }
 
-    // 3. No positive queue_id (custom games, tournament draft, Live Client API): check explicit gameMode
+    // 3. No positive queue_id (or confirmed custom queue): check explicit gameMode
     if let Some(mode) = normalized_mode.as_deref() {
         return match mode {
-            "ARAM" => {
-                if matches!(map_id, None | Some(12)) {
-                    AppGameMode::Aram
-                } else {
-                    AppGameMode::Unsupported
-                }
-            }
+            // Custom ARAM supports all maps once non-custom rotating queues (e.g. 2400 Mayhem) are excluded above
+            "ARAM" => AppGameMode::Aram,
             "CLASSIC" => {
                 if matches!(map_id, None | Some(11)) {
                     AppGameMode::Sr
@@ -82,6 +113,16 @@ pub fn classify_game_mode(
         Some(12) => AppGameMode::Aram,
         _ => AppGameMode::Unsupported,
     }
+}
+
+/// Classifies a LoL queue, raw game mode, and map ID into `sr`, `aram`, or `unsupported`
+/// using strict allowlist rules so rotating modes on Map 11/12 never fall back to SR/ARAM.
+pub fn classify_game_mode(
+    queue_id: Option<i64>,
+    game_mode: Option<&str>,
+    map_id: Option<u32>,
+) -> AppGameMode {
+    classify_game_mode_with_custom(queue_id, game_mode, map_id, false)
 }
 
 fn non_empty_string(val: Option<&Value>) -> Option<String> {
@@ -104,9 +145,61 @@ fn parse_positive_u32(val: Option<&Value>) -> Option<u32> {
         .and_then(|n| u32::try_from(n).ok())
 }
 
+pub(crate) fn normalize_pick_type(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    match upper.as_str() {
+        "ALL_RANDOM"
+        | "ALLRANDOM"
+        | "ALL_RANDOM_PICK"
+        | "ALLRANDOMPICKSTRATEGY"
+        | "RANDOMPICKSTRATEGY"
+        | "RANDOM_PICK_STRATEGY" => Some("ALL_RANDOM".to_owned()),
+        "TOURNAMENT_DRAFT"
+        | "TOURNAMENTDRAFT"
+        | "TOURNAMENT_PICK"
+        | "TOURNAMENTPICKSTRATEGY" => Some("TOURNAMENT_DRAFT".to_owned()),
+        "DRAFT_MODE"
+        | "DRAFTMODE"
+        | "DRAFT_PICK"
+        | "DRAFTPICKSTRATEGY" => Some("DRAFT_MODE".to_owned()),
+        "BLIND_PICK"
+        | "BLINDPICK"
+        | "BLIND_PICK_STRATEGY"
+        | "BLINDPICKSTRATEGY"
+        | "SIMULPICKSTRATEGY"
+        | "SIMUL_PICK_STRATEGY" => Some("BLIND_PICK".to_owned()),
+        _ => Some(upper),
+    }
+}
+
+fn extract_pick_type_from_gameflow(gameflow: &Value) -> Option<String> {
+    let game_data = gameflow.get("gameData");
+    let raw = non_empty_string(game_data.and_then(|gd| gd.get("game")).and_then(|g| g.get("pickType")))
+        .or_else(|| {
+            non_empty_string(
+                game_data
+                    .and_then(|gd| gd.get("queue"))
+                    .and_then(|q| q.get("gameTypeConfig"))
+                    .and_then(|gtc| gtc.get("pickMode")),
+            )
+        });
+    normalize_pick_type(raw.as_deref())
+}
+
 pub(crate) fn extract_gameflow_mode_inputs(
     gameflow: &Value,
-) -> (Option<&str>, Option<i64>, Option<String>, Option<u32>, bool) {
+) -> (
+    Option<&str>,
+    Option<i64>,
+    Option<String>,
+    Option<u32>,
+    bool,
+    Option<String>,
+) {
     let phase = gameflow
         .get("phase")
         .and_then(Value::as_str)
@@ -119,23 +212,49 @@ pub(crate) fn extract_gameflow_mode_inputs(
 
     let queue_id = parse_i64(queue.and_then(|q| q.get("id")));
     let raw_game_mode = non_empty_string(queue.and_then(|q| q.get("gameMode")))
-        .or_else(|| non_empty_string(map.and_then(|m| m.get("gameMode"))));
+        .or_else(|| non_empty_string(map.and_then(|m| m.get("gameMode"))))
+        .or_else(|| {
+            non_empty_string(
+                game_data
+                    .and_then(|gd| gd.get("game"))
+                    .and_then(|g| g.get("gameMode")),
+            )
+        });
     let map_id = parse_positive_u32(map.and_then(|m| m.get("id")))
         .or_else(|| parse_positive_u32(queue.and_then(|q| q.get("mapId"))));
+    let queue_category_is_custom = non_empty_string(queue.and_then(|q| q.get("category")))
+        .is_some_and(|cat| cat.eq_ignore_ascii_case("CUSTOM"));
     let is_custom_game = game_data
         .and_then(|gd| gd.get("isCustomGame"))
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || queue_category_is_custom
+        || queue_id.is_some_and(is_known_custom_queue);
+    let pick_type = extract_pick_type_from_gameflow(gameflow);
 
-    (phase, queue_id, raw_game_mode, map_id, is_custom_game)
+    (phase, queue_id, raw_game_mode, map_id, is_custom_game, pick_type)
 }
 
 pub(crate) fn needs_lobby_fallback(gameflow: &Value) -> bool {
-    let (phase, queue_id, raw_game_mode, map_id, _) = extract_gameflow_mode_inputs(gameflow);
-    phase == Some("Lobby")
+    let (phase, queue_id, raw_game_mode, map_id, is_custom_game, pick_type) =
+        extract_gameflow_mode_inputs(gameflow);
+
+    let empty_lobby = phase == Some("Lobby")
         && queue_id.map_or(true, |q| q <= 0)
         && raw_game_mode.is_none()
-        && map_id.is_none()
+        && map_id.is_none();
+
+    let custom_or_unassigned_lobby_select = ((is_custom_game
+        || queue_id.is_some_and(is_known_custom_queue))
+        && matches!(
+            phase,
+            Some("Lobby") | Some("ChampSelect") | Some("GameStart") | Some("InProgress")
+        )
+        || (matches!(phase, Some("Lobby") | Some("ChampSelect"))
+            && queue_id.map_or(true, |q| q <= 0)))
+        && pick_type.is_none();
+
+    empty_lobby || custom_or_unassigned_lobby_select
 }
 
 /// Preserves the raw LCU gameflow payload and attaches `modeMeta` (with optional lobby fallback).
@@ -144,33 +263,39 @@ pub fn enrich_gameflow_session(mut gameflow: Value, lobby: Option<&Value>) -> Va
         return gameflow;
     };
 
-    let (phase_opt, mut queue_id, mut raw_game_mode, mut map_id, mut is_custom_game) = {
+    let (phase_opt, mut queue_id, mut raw_game_mode, mut map_id, mut is_custom_game, gameflow_pick_type) = {
         let view = Value::Object(obj.clone());
-        let (p, q, m, map, c) = extract_gameflow_mode_inputs(&view);
-        (p.map(str::to_owned), q, m, map, c)
+        let (p, q, m, map, c, pt) = extract_gameflow_mode_inputs(&view);
+        (p.map(str::to_owned), q, m, map, c, pt)
     };
 
-    if needs_lobby_fallback(&Value::Object(obj.clone())) {
-        if let Some(game_config) = lobby.and_then(|l| l.get("gameConfig")) {
-            if queue_id.map_or(true, |q| q <= 0) {
-                if let Some(lobby_qid) = parse_i64(game_config.get("queueId")) {
-                    queue_id = Some(lobby_qid);
-                }
-            }
-            if raw_game_mode.is_none() {
-                raw_game_mode = non_empty_string(game_config.get("gameMode"));
-            }
-            if map_id.is_none() {
-                map_id = parse_positive_u32(game_config.get("mapId"));
-            }
-            if !is_custom_game {
-                is_custom_game = game_config
-                    .get("isCustom")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+    let mut lobby_pick_type: Option<String> = None;
+    if let Some(game_config) = lobby.and_then(|l| l.get("gameConfig")) {
+        lobby_pick_type =
+            normalize_pick_type(non_empty_string(game_config.get("pickType")).as_deref());
+        if queue_id.map_or(true, |q| q <= 0) {
+            if let Some(lobby_qid) = parse_i64(game_config.get("queueId")) {
+                queue_id = Some(lobby_qid);
             }
         }
+        if raw_game_mode.is_none() {
+            raw_game_mode = non_empty_string(game_config.get("gameMode"));
+        }
+        if map_id.is_none() {
+            map_id = parse_positive_u32(game_config.get("mapId"));
+        }
+        if !is_custom_game {
+            is_custom_game = game_config
+                .get("isCustom")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || queue_id.is_some_and(is_known_custom_queue);
+        }
     }
+
+    let pick_type = lobby_pick_type
+        .or(gameflow_pick_type)
+        .or_else(|| derive_pick_type_from_queue_id(queue_id));
 
     let phase = phase_opt.as_deref();
     let resolved_mode = match phase {
@@ -182,10 +307,11 @@ pub fn enrich_gameflow_session(mut gameflow: Value, lobby: Option<&Value>) -> Va
         {
             None
         }
-        _ => Some(classify_game_mode(
+        _ => Some(classify_game_mode_with_custom(
             queue_id,
             raw_game_mode.as_deref(),
             map_id,
+            is_custom_game,
         )),
     };
 
@@ -194,6 +320,7 @@ pub fn enrich_gameflow_session(mut gameflow: Value, lobby: Option<&Value>) -> Va
         raw_game_mode,
         map_id,
         is_custom_game,
+        pick_type,
         resolved_mode,
     };
 
@@ -339,6 +466,15 @@ mod tests {
             classify_game_mode(None, Some("aram"), None),
             AppGameMode::Aram
         );
+        // Custom ARAM across alternative maps (e.g. Map 11, Map 30) resolves to ARAM
+        assert_eq!(
+            classify_game_mode(None, Some("ARAM"), Some(11)),
+            AppGameMode::Aram
+        );
+        assert_eq!(
+            classify_game_mode(Some(0), Some("ARAM"), Some(30)),
+            AppGameMode::Aram
+        );
     }
 
     #[test]
@@ -399,10 +535,6 @@ mod tests {
         );
         assert_eq!(
             classify_game_mode(None, Some("SWIFTPLAY"), Some(11)),
-            AppGameMode::Unsupported
-        );
-        assert_eq!(
-            classify_game_mode(None, Some("ARAM"), Some(11)),
             AppGameMode::Unsupported
         );
         assert_eq!(
@@ -480,7 +612,182 @@ mod tests {
         let enriched_mayhem = enrich_gameflow_session(active_mayhem, None);
         assert_eq!(enriched_mayhem["gameData"]["gameId"], 123456);
         assert_eq!(enriched_mayhem["modeMeta"]["queueId"], 2400);
+        assert_eq!(enriched_mayhem["modeMeta"]["pickType"], Value::Null);
         assert_eq!(enriched_mayhem["modeMeta"]["resolvedMode"], "unsupported");
+    }
+
+    #[test]
+    fn resolves_custom_sr_pick_types_and_lobby_fallback_triggers() {
+        // Ranked SR queue does NOT trigger lobby fallback once past Lobby
+        let ranked_cs = json!({
+            "phase": "ChampSelect",
+            "gameData": {
+                "gameId": 1001,
+                "isCustomGame": false,
+                "queue": { "id": 420, "gameMode": "CLASSIC" }
+            },
+            "map": { "id": 11 }
+        });
+        assert!(!needs_lobby_fallback(&ranked_cs));
+
+        // Custom game in ChampSelect without pickType triggers lobby fallback
+        let custom_sr_cs = json!({
+            "phase": "ChampSelect",
+            "gameData": {
+                "gameId": 2002,
+                "isCustomGame": true,
+                "queue": { "id": -1, "gameMode": "CLASSIC" }
+            },
+            "map": { "id": 11 }
+        });
+        assert!(needs_lobby_fallback(&custom_sr_cs));
+
+        for (raw_pick, expected_norm) in [
+            ("BLIND_PICK", "BLIND_PICK"),
+            ("DRAFT_MODE", "DRAFT_MODE"),
+            ("TOURNAMENT_DRAFT", "TOURNAMENT_DRAFT"),
+            ("ALL_RANDOM", "ALL_RANDOM"),
+            ("AllRandomPickStrategy", "ALL_RANDOM"),
+        ] {
+            let lobby = json!({
+                "gameConfig": {
+                    "queueId": -1,
+                    "gameMode": "CLASSIC",
+                    "mapId": 11,
+                    "isCustom": true,
+                    "pickType": raw_pick
+                }
+            });
+            let enriched = enrich_gameflow_session(custom_sr_cs.clone(), Some(&lobby));
+            assert_eq!(enriched["modeMeta"]["resolvedMode"], "sr");
+            assert_eq!(enriched["modeMeta"]["isCustomGame"], true);
+            assert_eq!(enriched["modeMeta"]["pickType"], expected_norm);
+        }
+
+        // Direct gameflow pickMode normalization (when no lobby payload needed/present)
+        let gf_all_random = json!({
+            "phase": "ChampSelect",
+            "gameData": {
+                "gameId": 3003,
+                "isCustomGame": true,
+                "queue": {
+                    "id": 0,
+                    "gameMode": "CLASSIC",
+                    "gameTypeConfig": { "pickMode": "AllRandomPickStrategy" }
+                }
+            },
+            "map": { "id": 11 }
+        });
+        assert!(!needs_lobby_fallback(&gf_all_random));
+        let enriched_gf = enrich_gameflow_session(gf_all_random, None);
+        assert_eq!(enriched_gf["modeMeta"]["resolvedMode"], "sr");
+        assert_eq!(enriched_gf["modeMeta"]["pickType"], "ALL_RANDOM");
+
+        // Custom blind from game.pickType
+        let gf_blind = json!({
+            "phase": "ChampSelect",
+            "gameData": {
+                "isCustomGame": true,
+                "game": { "pickType": "  blind_pick " },
+                "queue": { "id": -1, "gameMode": "CLASSIC" }
+            },
+            "map": { "id": 11 }
+        });
+        let enriched_blind = enrich_gameflow_session(gf_blind, None);
+        assert_eq!(enriched_blind["modeMeta"]["resolvedMode"], "sr");
+        assert_eq!(enriched_blind["modeMeta"]["pickType"], "BLIND_PICK");
+    }
+
+    #[test]
+    fn classifies_modern_custom_queue_ids_and_derives_pick_types() {
+        // Explicit Riot SR Custom Queue IDs (3100..=3140) -> "sr" + derived pickType
+        for (qid, expected_pick) in [
+            (3100, Some("BLIND_PICK")),
+            (3110, Some("DRAFT_MODE")),
+            (3120, Some("ALL_RANDOM")),
+            (3130, Some("TOURNAMENT_DRAFT")),
+            (3140, None),
+        ] {
+            assert_eq!(
+                classify_game_mode(Some(qid), Some("CLASSIC"), Some(11)),
+                AppGameMode::Sr
+            );
+            let gf = json!({
+                "phase": "ChampSelect",
+                "gameData": {
+                    "gameId": qid,
+                    "isCustomGame": false,
+                    "queue": { "id": qid, "gameMode": "" }
+                },
+                "map": { "id": 11, "gameMode": "CLASSIC" }
+            });
+            assert!(needs_lobby_fallback(&gf));
+            let enriched = enrich_gameflow_session(gf, None);
+            assert_eq!(enriched["modeMeta"]["resolvedMode"], "sr");
+            assert_eq!(enriched["modeMeta"]["isCustomGame"], true);
+            assert_eq!(enriched["modeMeta"]["rawGameMode"], "CLASSIC");
+            assert_eq!(enriched["modeMeta"]["mapId"], 11);
+            assert_eq!(
+                enriched["modeMeta"]["pickType"],
+                expected_pick.map(|p| json!(p)).unwrap_or(Value::Null)
+            );
+        }
+
+        // Explicit Riot ARAM Custom Queue IDs (3200..=3230) -> "aram"
+        for (qid, expected_pick) in [
+            (3200, "BLIND_PICK"),
+            (3210, "DRAFT_MODE"),
+            (3220, "ALL_RANDOM"),
+            (3230, "TOURNAMENT_DRAFT"),
+        ] {
+            assert_eq!(
+                classify_game_mode(Some(qid), Some("ARAM"), Some(12)),
+                AppGameMode::Aram
+            );
+            let gf = json!({
+                "phase": "ChampSelect",
+                "gameData": {
+                    "queue": { "id": qid, "gameMode": "" }
+                },
+                "map": { "id": 12, "gameMode": "ARAM" }
+            });
+            let enriched = enrich_gameflow_session(gf, None);
+            assert_eq!(enriched["modeMeta"]["resolvedMode"], "aram");
+            assert_eq!(enriched["modeMeta"]["isCustomGame"], true);
+            assert_eq!(enriched["modeMeta"]["rawGameMode"], "ARAM");
+            assert_eq!(enriched["modeMeta"]["pickType"], expected_pick);
+        }
+
+        // Future unknown positive Custom queue ID via queue.category = "Custom"
+        let future_custom_aram = json!({
+            "phase": "ChampSelect",
+            "gameData": {
+                "queue": { "id": 3299, "category": "Custom", "gameMode": "" }
+            },
+            "map": { "id": 30, "gameMode": "ARAM" }
+        });
+        let enriched_future = enrich_gameflow_session(future_custom_aram, None);
+        assert_eq!(enriched_future["modeMeta"]["isCustomGame"], true);
+        assert_eq!(enriched_future["modeMeta"]["rawGameMode"], "ARAM");
+        assert_eq!(enriched_future["modeMeta"]["mapId"], 30);
+        assert_eq!(enriched_future["modeMeta"]["resolvedMode"], "aram");
+
+        // Regression: forbidden rotating queues remain unsupported even if custom flag is set
+        for (bad_qid, bad_mode, map_id) in [
+            (2400, "ARAM", 12),
+            (2400, "KIWI", 12),
+            (480, "SWIFTPLAY", 11),
+            (1700, "CHERRY", 30),
+        ] {
+            assert_eq!(
+                classify_game_mode(Some(bad_qid), Some(bad_mode), Some(map_id)),
+                AppGameMode::Unsupported
+            );
+            assert_eq!(
+                classify_game_mode_with_custom(Some(bad_qid), Some(bad_mode), Some(map_id), true),
+                AppGameMode::Unsupported
+            );
+        }
     }
 
     #[test]
