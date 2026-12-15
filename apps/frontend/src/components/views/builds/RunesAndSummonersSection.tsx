@@ -348,20 +348,15 @@ export function RunesAndSummonersSection(props: Props) {
 
     return (
         <Show when={hasContent()}>
-            <div
-                class={cn(
-                    "rounded-xl bg-[#101218] border border-white/[0.06] min-w-0",
-                    !props.expanded && "h-full flex items-center",
-                )}
-            >
+            <div class="rounded-xl bg-[#101218] border border-white/[0.06] min-w-0">
                 <Show
                     when={props.expanded}
                     fallback={
-                        /* Collapsed In-Game Summary Chip */
-                        <div class="w-full px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap min-w-0">
-                            <div class="flex flex-col gap-1.5 min-w-0">
-                                <div class="flex items-center gap-2">
-                                    <span class="text-xs font-medium text-zinc-400">
+                        /* Collapsed In-Game Summary Chip (compact single-row) */
+                        <div class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap xl:flex-nowrap min-w-0">
+                            <div class="flex items-center gap-2.5 flex-wrap xl:flex-nowrap min-w-0">
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <span class="text-xs font-medium text-zinc-400 whitespace-nowrap">
                                         Runes &amp; Spells
                                     </span>
                                     <Show when={props.isInGame}>
@@ -379,10 +374,11 @@ export function RunesAndSummonersSection(props: Props) {
                                         </Show>
                                     </Show>
                                 </div>
-                                <div class="flex items-center gap-3 flex-wrap min-w-0">
+
+                                <div class="flex items-center gap-2.5 min-w-0">
                                     <Show when={collapsedRunePage()}>
                                         {(entry) => (
-                                            <div class="flex items-center gap-2 min-w-0">
+                                            <div class="flex items-center gap-1.5 min-w-0">
                                                 <div class="relative flex items-center shrink-0">
                                                     <DdragonAssetIcon
                                                         src={
@@ -412,7 +408,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                             )
                                                         }
                                                         fallbackLabel="K"
-                                                        sizeClass="w-8 h-8 rounded-full border border-amber-400/50 bg-[#090A0E]"
+                                                        sizeClass="w-7 h-7 rounded-full border border-amber-400/50 bg-[#090A0E]"
                                                     />
                                                     <Show
                                                         when={collapsedSubTree()}
@@ -439,7 +435,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                                     0,
                                                                     1,
                                                                 )}
-                                                                sizeClass="w-4 h-4 rounded-full border border-white/20 bg-[#090A0E] -ml-1.5 mt-4 p-0.5"
+                                                                sizeClass="w-3.5 h-3.5 rounded-full border border-white/20 bg-[#090A0E] -ml-1.5 mt-3.5 p-0.5"
                                                             />
                                                         )}
                                                     </Show>
@@ -447,20 +443,20 @@ export function RunesAndSummonersSection(props: Props) {
                                                 <Show
                                                     when={entry().matched}
                                                     fallback={
-                                                        <div class="text-xs leading-tight min-w-0">
-                                                            <div class="font-medium text-zinc-200 truncate max-w-[110px]">
+                                                        <div class="text-[11px] leading-tight min-w-0">
+                                                            <div class="font-medium text-zinc-200 truncate max-w-[82px]">
                                                                 {collapsedKeystone()
                                                                     ?.name ??
-                                                                    "Custom Runes"}
+                                                                    "Custom"}
                                                             </div>
-                                                            <div class="text-[11px] text-emerald-300/80">
+                                                            <div class="text-[10px] text-emerald-300/80">
                                                                 This Match
                                                             </div>
                                                         </div>
                                                     }
                                                 >
                                                     {(stats) => (
-                                                        <div class="text-xs leading-tight tabular-nums">
+                                                        <div class="text-[11px] leading-tight tabular-nums whitespace-nowrap">
                                                             <div
                                                                 class={cn(
                                                                     "font-semibold",
@@ -475,7 +471,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         .winrate,
                                                                 )}
                                                             </div>
-                                                            <div class="text-[11px] text-zinc-400">
+                                                            <div class="text-[10px] text-zinc-400">
                                                                 {formatPct(
                                                                     stats()
                                                                         .pickrate,
@@ -494,13 +490,13 @@ export function RunesAndSummonersSection(props: Props) {
                                             collapsedSpellsInfo()
                                         }
                                     >
-                                        <span class="w-px h-6 bg-white/[0.08] shrink-0" />
+                                        <span class="w-px h-5 bg-white/[0.08] shrink-0" />
                                     </Show>
 
                                     <Show when={collapsedSpellsInfo()}>
                                         {(sumInfo) => (
-                                            <div class="flex items-center gap-2 min-w-0">
-                                                <div class="flex items-center gap-1">
+                                            <div class="flex items-center gap-1.5 min-w-0">
+                                                <div class="flex items-center gap-1 shrink-0">
                                                     <For
                                                         each={
                                                             sumInfo().spellIds
@@ -539,18 +535,18 @@ export function RunesAndSummonersSection(props: Props) {
                                                 <Show
                                                     when={sumInfo().matched}
                                                     fallback={
-                                                        <div class="text-xs leading-tight">
+                                                        <div class="text-[11px] leading-tight whitespace-nowrap">
                                                             <div class="font-medium text-emerald-300/90">
-                                                                Live Spells
+                                                                Live
                                                             </div>
-                                                            <div class="text-[11px] text-zinc-400">
+                                                            <div class="text-[10px] text-zinc-400">
                                                                 This Match
                                                             </div>
                                                         </div>
                                                     }
                                                 >
                                                     {(stats) => (
-                                                        <div class="text-xs leading-tight tabular-nums">
+                                                        <div class="text-[11px] leading-tight tabular-nums whitespace-nowrap">
                                                             <div
                                                                 class={cn(
                                                                     "font-semibold",
@@ -565,7 +561,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                                         .winrate,
                                                                 )}
                                                             </div>
-                                                            <div class="text-[11px] text-zinc-400">
+                                                            <div class="text-[10px] text-zinc-400">
                                                                 {formatPct(
                                                                     stats()
                                                                         .pickrate,
@@ -583,7 +579,7 @@ export function RunesAndSummonersSection(props: Props) {
                             <button
                                 type="button"
                                 onClick={() => props.onExpandedChange(true)}
-                                class="h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors shrink-0 ml-auto"
+                                class="h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors shrink-0 whitespace-nowrap ml-auto"
                             >
                                 Expand &#9662;
                             </button>

@@ -160,7 +160,7 @@ export function MatchBriefCard() {
             {/* Header */}
             <div
                 class={cn(
-                    "px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0",
+                    "px-4 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0",
                     !collapsed() && "border-b border-white/[0.06]",
                 )}
             >
@@ -234,7 +234,7 @@ export function MatchBriefCard() {
             <Show when={!collapsed()}>
                 <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.06]">
                     {/* Segment 1: Calm Team Diagnosis */}
-                    <div class="px-4 py-3 flex flex-col justify-center gap-1.5 min-w-0">
+                    <div class="px-4 py-2.5 flex flex-col justify-center gap-1 min-w-0">
                         <span class="text-[11px] font-medium text-zinc-400">
                             Opponent Composition
                         </span>
@@ -306,7 +306,7 @@ export function MatchBriefCard() {
                     </div>
 
                     {/* Segment 2: Enemy Damage Profile */}
-                    <div class="px-4 py-3 flex flex-col justify-center gap-2 min-w-0">
+                    <div class="px-4 py-2.5 flex flex-col justify-center gap-1.5 min-w-0">
                         <Show
                             when={
                                 enemyDamageSummary() &&
@@ -408,7 +408,7 @@ export function MatchBriefCard() {
                                                 </span>
                                             </div>
                                         </div>
-                                        <div class="h-[68px] w-full min-w-0">
+                                        <div class="h-[62px] w-full min-w-0">
                                             <ScalingChart
                                                 curve={curve()}
                                                 compact

@@ -593,7 +593,7 @@ export function BuildsView(props: BuildsViewProps) {
                         setSearchQuery(e.currentTarget.value);
                         setSearchOpen(true);
                     }}
-                    class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none w-32 sm:w-40 min-w-0"
+                    class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none w-28 sm:w-36 xl:w-44 min-w-0"
                 />
                 <Show when={searchQuery() || lookupChampId()}>
                     <button
@@ -643,7 +643,10 @@ export function BuildsView(props: BuildsViewProps) {
 
     return (
         <div
-            class="max-w-[1260px] mx-auto w-full px-5 py-4 space-y-4 min-w-0"
+            class={cn(
+                "mx-auto w-full px-5 py-3 space-y-3 min-w-0",
+                phase() === "in_game" ? "max-w-[1360px]" : "max-w-[1260px]",
+            )}
             onClick={(e) => {
                 if (
                     !(e.target as HTMLElement).closest(
@@ -662,8 +665,8 @@ export function BuildsView(props: BuildsViewProps) {
                     phase() === "in_game"
                 }
             >
-                <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-2.5 py-1.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap lg:flex-nowrap min-w-0">
                         <Show
                             when={allyPicks().length > 0}
                             fallback={
@@ -694,7 +697,7 @@ export function BuildsView(props: BuildsViewProps) {
                                                 selectBuildAlly(pick.champId);
                                             }}
                                             class={cn(
-                                                "h-8 inline-flex items-center gap-2 pl-1.5 pr-2.5 rounded-lg border transition-colors",
+                                                "h-7 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border transition-colors min-w-0",
                                                 isSelected()
                                                     ? "bg-[#1F2430] border-blue-500/45 text-zinc-100"
                                                     : "bg-[#171A23] border-white/[0.06] text-zinc-300 hover:bg-[#1F2430] hover:border-white/[0.12]",
@@ -705,10 +708,10 @@ export function BuildsView(props: BuildsViewProps) {
                                                     src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/champion/${pick.alias}.png`}
                                                     alt={pick.displayName}
                                                     loading="lazy"
-                                                    class="w-6 h-6 rounded object-cover scale-[1.08] shrink-0"
+                                                    class="w-5 h-5 rounded object-cover scale-[1.08] shrink-0"
                                                 />
                                             </Show>
-                                            <span class="text-xs font-medium whitespace-nowrap">
+                                            <span class="text-xs font-medium whitespace-nowrap truncate">
                                                 {pick.displayName}
                                             </span>
                                             <Show when={pick.isSelf}>
@@ -717,7 +720,7 @@ export function BuildsView(props: BuildsViewProps) {
                                                     title="You"
                                                 />
                                             </Show>
-                                            <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#0C0E14] text-zinc-400 leading-none">
+                                            <span class="text-[10px] font-medium px-1 py-0.5 rounded bg-[#0C0E14] text-zinc-400 leading-none shrink-0">
                                                 {pick.role !== null
                                                     ? SHORT_ROLE_LABELS[
                                                           pick.role
@@ -732,7 +735,7 @@ export function BuildsView(props: BuildsViewProps) {
                     </div>
 
                     {/* Right-side Build Context (External Lookup chip, Role Switcher, Sample, 30D Data, PNG, Lookup Search, Show Teams) */}
-                    <div class="flex flex-wrap items-center gap-2 ml-auto shrink-0">
+                    <div class="flex flex-wrap lg:flex-nowrap items-center gap-1.5 xl:gap-2 ml-auto shrink-0">
                         <Show when={displayedTarget()}>
                             {(target) => (
                                 <div class="flex items-center gap-2 min-w-0">
@@ -810,7 +813,7 @@ export function BuildsView(props: BuildsViewProps) {
                                         {(res) => (
                                             <div class="flex items-center gap-1.5 shrink-0">
                                                 <span
-                                                    class="text-xs text-zinc-400 tabular-nums px-1 cursor-default"
+                                                    class="text-xs text-zinc-400 tabular-nums px-1 whitespace-nowrap cursor-default"
                                                     // @ts-ignore
                                                     use:tooltip={{
                                                         content: () =>
@@ -819,14 +822,17 @@ export function BuildsView(props: BuildsViewProps) {
                                                 >
                                                     {formatCompactGames(
                                                         res().snapshot.games,
-                                                    )}{" "}
-                                                    games
+                                                    )}
+                                                    <span class="hidden xl:inline">
+                                                        {" "}
+                                                        games
+                                                    </span>
                                                 </span>
 
                                                 <Show when={res().used30DayData}>
                                                     <span
                                                         data-tooltip-delay="100"
-                                                        class="px-2 py-1 rounded-md text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none cursor-default"
+                                                        class="px-2 py-1 rounded-md text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none whitespace-nowrap shrink-0 cursor-default"
                                                         // @ts-ignore
                                                         use:tooltip={{
                                                             placement: "top",
