@@ -18,6 +18,7 @@ import {
 } from "@tanstack/solid-query-persist-client";
 import { del, get, set } from "idb-keyval";
 import { DraftViewProvider } from "./contexts/DraftViewContext";
+import { GameModeProvider } from "./contexts/GameModeContext";
 import { UserProvider } from "./contexts/UserContext";
 import { DraftSuggestionsProvider } from "./contexts/DraftSuggestionsContext";
 import { DraftHistoryProvider } from "./contexts/DraftHistoryContext";
@@ -74,30 +75,32 @@ render(
                     <DatasetProvider>
                         <TooltipProvider>
                             <DraftViewProvider>
-                                <DraftFiltersProvider>
-                                    <DraftProvider>
-                                        <DraftAnalysisProvider>
-                                            <DraftSuggestionsProvider>
-                                                <DraftHistoryProvider>
-                                                    <LolClientProvider>
-                                                                <LiveGameProvider>
-                                                                    <UpdaterProvider>
-                                                                        <App />
-                                                                        <Toaster
-                                                                            position="bottom-right"
-                                                                            toastOptions={{
-                                                                                duration:
-                                                                                    Infinity,
-                                                                            }}
-                                                                        />
-                                                                    </UpdaterProvider>
-                                                                </LiveGameProvider>
-                                                    </LolClientProvider>
-                                                </DraftHistoryProvider>
-                                            </DraftSuggestionsProvider>
-                                        </DraftAnalysisProvider>
-                                    </DraftProvider>
-                                </DraftFiltersProvider>
+                                <GameModeProvider>
+                                    <DraftFiltersProvider>
+                                        <DraftProvider>
+                                            <DraftAnalysisProvider>
+                                                <DraftSuggestionsProvider>
+                                                    <DraftHistoryProvider>
+                                                        <LolClientProvider>
+                                                                    <LiveGameProvider>
+                                                                        <UpdaterProvider>
+                                                                            <App />
+                                                                            <Toaster
+                                                                                position="bottom-right"
+                                                                                toastOptions={{
+                                                                                    duration:
+                                                                                        Infinity,
+                                                                                }}
+                                                                            />
+                                                                        </UpdaterProvider>
+                                                                    </LiveGameProvider>
+                                                        </LolClientProvider>
+                                                    </DraftHistoryProvider>
+                                                </DraftSuggestionsProvider>
+                                            </DraftAnalysisProvider>
+                                        </DraftProvider>
+                                    </DraftFiltersProvider>
+                                </GameModeProvider>
                             </DraftViewProvider>
                         </TooltipProvider>
                     </DatasetProvider>

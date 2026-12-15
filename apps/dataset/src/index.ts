@@ -13,7 +13,17 @@ import type {
     RuneData,
     RunePathData,
 } from "@draftgap/core/src/models/dataset/RuneData";
-import { assertValidDatasetForPublish, storeDataset } from "./storage/storage";
+import {
+    MIN_VALID_CHAMPIONS,
+    assertValidDatasetForPublish,
+    storeDataset,
+} from "./storage/storage";
+import {
+    buildAramItemBuildsDataset,
+    getAramDataset,
+    storeAramDataset,
+    storeAramItemBuilds,
+} from "./aram";
 import {
     getVersions,
     getChampions,
@@ -116,22 +126,95 @@ export function resolveOutputDir(
     return resolve(baseCwd, rawDir);
 }
 
+export function parseCliOptions(args = process.argv.slice(2)) {
+    const aramOnly = args.includes("--aram-only");
+    const dryRun = args.includes("--dry-run");
+
+    const readFlagValue = (name: string) => {
+        const idx = args.indexOf(name);
+        if (idx !== -1 && args[idx + 1] && !args[idx + 1]!.startsWith("--")) {
+            return args[idx + 1];
+        }
+        const eq = args.find((arg) => arg.startsWith(`${name}=`));
+        return eq ? eq.slice(name.length + 1) : undefined;
+    };
+
+    const rawLimit = readFlagValue("--limit");
+    const parsedLimit = rawLimit ? Number(rawLimit) : undefined;
+    const limit =
+        parsedLimit !== undefined &&
+        Number.isInteger(parsedLimit) &&
+        parsedLimit > 0
+            ? parsedLimit
+            : undefined;
+
+    const rawChamps = readFlagValue("--champions");
+    const champions = rawChamps
+        ? rawChamps
+              .split(",")
+              .map((s) => s.trim().toLowerCase())
+              .filter(Boolean)
+        : undefined;
+
+    return {
+        aramOnly,
+        dryRun,
+        limit,
+        champions,
+    };
+}
+
+export function filterChampionsForCli<T extends { id: string; key: string; name: string }>(
+    allChampions: readonly T[],
+    cli: ReturnType<typeof parseCliOptions>,
+): T[] {
+    let filtered = [...allChampions];
+    if (cli.champions && cli.champions.length > 0) {
+        const wanted = new Set(cli.champions);
+        filtered = filtered.filter(
+            (c) =>
+                wanted.has(c.id.toLowerCase()) ||
+                wanted.has(c.name.toLowerCase()) ||
+                wanted.has(c.key.toLowerCase()),
+        );
+    }
+    if (cli.limit !== undefined) {
+        filtered = filtered.slice(0, cli.limit);
+    }
+    return filtered;
+}
+
 async function main() {
     const outputDir = resolveOutputDir();
+    const cli = parseCliOptions();
+
+    const expectedFiles = cli.aramOnly
+        ? [
+              "aram-dataset.json",
+              "aram-dataset-30-days.json",
+              "aram-item-builds.json",
+              "static-game-data.json",
+          ]
+        : [
+              "current-patch.json",
+              "30-days.json",
+              "item-builds.json",
+              "aram-dataset.json",
+              "aram-dataset-30-days.json",
+              "aram-item-builds.json",
+              "static-game-data.json",
+          ];
+
     if (outputDir) {
         console.log("Local output directory:", outputDir);
         console.log(
             "Target dataset files:",
-            join(outputDir, `v${DATASET_VERSION}`, "current-patch.json"),
-            ",",
-            join(outputDir, `v${DATASET_VERSION}`, "30-days.json"),
-            "and",
-            join(outputDir, `v${DATASET_VERSION}`, "static-game-data.json"),
-            ",",
-            join(outputDir, `v${DATASET_VERSION}`, "item-builds.json"),
+            expectedFiles
+                .map((file) => join(outputDir, `v${DATASET_VERSION}`, file))
+                .join(", "),
         );
     }
-    if (process.argv.includes("--dry-run")) {
+    if (cli.dryRun) {
         return;
     }
 
@@ -163,70 +246,131 @@ async function main() {
         },
     }));
 
-    const {
-        dataset: datasetCurrentPatch,
-        skillOrders: currentSkillOrders,
-        roleSnapshots: currentRoleSnapshots,
-    } = await getDataset(
-        currentVersion,
-        champions,
+    const targetChampions = filterChampionsForCli(champions, cli);
+    if (targetChampions.length === 0) {
+        throw new Error("No champions matched CLI filter");
+    }
+
+    const isFilteredRun =
+        cli.limit !== undefined || (cli.champions?.length ?? 0) > 0;
+    const minChampions = isFilteredRun
+        ? Math.min(MIN_VALID_CHAMPIONS, targetChampions.length)
+        : MIN_VALID_CHAMPIONS;
+
+    let datasetCurrentPatch: Dataset | undefined;
+    let dataset30days: Dataset | undefined;
+    let itemBuilds: ReturnType<typeof buildItemBuildsDataset> | undefined;
+    let mergedSkillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>> = {};
+
+    if (!cli.aramOnly) {
+        const {
+            dataset: currDataset,
+            skillOrders: currentSkillOrders,
+            roleSnapshots: currentRoleSnapshots,
+        } = await getDataset(
+            currentVersion,
+            targetChampions,
+            runes,
+            items,
+            summonerSpells,
+        );
+        const {
+            dataset: thirtyDataset,
+            skillOrders: thirtyDaySkillOrders,
+            roleSnapshots: thirtyDayRoleSnapshots,
+        } = await getDataset(
+            "30",
+            targetChampions,
+            runes,
+            items,
+            summonerSpells,
+            (champKey, roleKey) =>
+                needsThirtyDayBuildSnapshot(
+                    currentRoleSnapshots[champKey]?.[roleKey],
+                ),
+        );
+
+        deleteDatasetMatchupSynergyData(currDataset);
+
+        assertValidDatasetForPublish(currDataset, "current-patch", minChampions);
+        assertValidDatasetForPublish(thirtyDataset, "30-days", minChampions);
+
+        itemBuilds = buildItemBuildsDataset({
+            ddragonVersion: currentVersion,
+            currentSnapshots: currentRoleSnapshots,
+            thirtyDaySnapshots: thirtyDayRoleSnapshots,
+        });
+
+        mergedSkillOrders = mergeSkillOrders(
+            currentSkillOrders,
+            thirtyDaySkillOrders,
+        );
+        datasetCurrentPatch = currDataset;
+        dataset30days = thirtyDataset;
+    }
+
+    const aramCurrent = await getAramDataset({
+        version: currentVersion,
+        champions: targetChampions,
         runes,
         items,
         summonerSpells,
-    );
-    const {
-        dataset: dataset30days,
-        skillOrders: thirtyDaySkillOrders,
-        roleSnapshots: thirtyDayRoleSnapshots,
-    } = await getDataset("30", champions, runes, items, summonerSpells, (champKey, roleKey) =>
-        needsThirtyDayBuildSnapshot(currentRoleSnapshots[champKey]?.[roleKey]),
-    );
-
-    deleteDatasetMatchupSynergyData(datasetCurrentPatch);
-
-    assertValidDatasetForPublish(datasetCurrentPatch, "current-patch");
-    assertValidDatasetForPublish(dataset30days, "30-days");
-
-    const itemBuilds = buildItemBuildsDataset({
+    });
+    const aram30 = await getAramDataset({
+        version: "30",
+        champions: targetChampions,
+        runes,
+        items,
+        summonerSpells,
+    });
+    const aramItemBuilds = buildAramItemBuildsDataset({
         ddragonVersion: currentVersion,
-        currentSnapshots: currentRoleSnapshots,
-        thirtyDaySnapshots: thirtyDayRoleSnapshots,
+        currentSnapshots: aramCurrent.snapshots,
+        thirtyDaySnapshots: aram30.snapshots,
     });
 
-    const mergedSkillOrders = mergeSkillOrders(
-        currentSkillOrders,
-        thirtyDaySkillOrders,
-    );
+    // Generate static-game-data AFTER both SR and ARAM item builds so itemMeta covers Map 11 + Map 12 references
     const staticGameData = await generateStaticGameData({
         version: currentVersion,
         championsFull,
         items,
         skillOrders: mergedSkillOrders,
         itemBuilds,
+        aramItemBuilds,
         runes,
         summonerSpells,
     });
 
-    await storeDataset(datasetCurrentPatch, {
-        name: "current-patch",
+    if (datasetCurrentPatch && dataset30days && itemBuilds) {
+        await storeDataset(datasetCurrentPatch, {
+            name: "current-patch",
+            outputDir,
+            minChampions,
+        });
+        await storeDataset(dataset30days, {
+            name: "30-days",
+            outputDir,
+            minChampions,
+        });
+        await storeItemBuilds(itemBuilds, { outputDir, minChampions });
+    }
+
+    await storeAramDataset(aramCurrent.dataset, {
+        filename: "aram-dataset.json",
         outputDir,
+        minChampions,
     });
-    await storeDataset(dataset30days, { name: "30-days", outputDir });
+    await storeAramDataset(aram30.dataset, {
+        filename: "aram-dataset-30-days.json",
+        outputDir,
+        minChampions,
+    });
+    await storeAramItemBuilds(aramItemBuilds, { outputDir, minChampions });
     await storeStaticGameData(staticGameData, { outputDir });
-    await storeItemBuilds(itemBuilds, { outputDir });
 
     if (outputDir) {
-        for (const name of [
-            "current-patch",
-            "30-days",
-            "static-game-data",
-            "item-builds",
-        ]) {
-            const filePath = join(
-                outputDir,
-                `v${DATASET_VERSION}`,
-                `${name}.json`,
-            );
+        for (const filename of expectedFiles) {
+            const filePath = join(outputDir, `v${DATASET_VERSION}`, filename);
             if (!existsSync(filePath) || statSync(filePath).size === 0) {
                 throw new Error(
                     `Missing or empty dataset output file: ${filePath}`,

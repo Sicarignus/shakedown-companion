@@ -29,6 +29,12 @@ import {
 import { winrateToRating } from "@draftgap/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftHistory } from "../../../contexts/DraftHistoryContext";
+import { useGameMode } from "../../../contexts/GameModeContext";
+import type { AppDraftHistoryEntry } from "../../../types/Aram";
+import {
+    computeSimpleWinLossStats,
+    getHistoryEntryMode,
+} from "../../../utils/historyMode";
 import { useMedia } from "../../../hooks/useMedia";
 import { tooltip } from "../../../directives/tooltip";
 import { formatPatch } from "../../../utils/strings";
@@ -530,11 +536,148 @@ function HistoryCard(props: {
     );
 }
 
+function AramTeamChipRow(props: {
+    slots: DraftHistorySlot[];
+    team: "ally" | "opponent";
+    localChampionKey?: string;
+}) {
+    const { dataset, aramDataset } = useDataset();
+    const isAlly = () => props.team === "ally";
+
+    return (
+        <div class="flex flex-wrap items-center gap-2">
+            <div
+                class={cn(
+                    "w-[52px] shrink-0 flex items-center gap-1.5 text-xs font-medium",
+                    isAlly() ? "text-blue-400" : "text-red-400",
+                )}
+            >
+                <span
+                    class={cn(
+                        "w-1.5 h-3 rounded-full shrink-0",
+                        isAlly() ? "bg-blue-500" : "bg-red-500",
+                    )}
+                />
+                <span>{isAlly() ? "Ally" : "Opp"}</span>
+            </div>
+
+            <div class="flex-1 flex flex-wrap gap-1.5">
+                <For each={props.slots}>
+                    {(slot) => {
+                        const champ = () =>
+                            aramDataset()?.championData[slot.championKey] ??
+                            dataset()?.championData[slot.championKey];
+                        const isSelf = () =>
+                            isAlly() &&
+                            props.localChampionKey !== undefined &&
+                            props.localChampionKey === slot.championKey;
+
+                        return (
+                            <div
+                                class={cn(
+                                    "inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 bg-[#0C0E14]/80 border min-w-0",
+                                    isSelf()
+                                        ? "border-sky-400/45 bg-[#121B2B]"
+                                        : "border-white/[0.06]",
+                                )}
+                            >
+                                <ChampionIcon
+                                    championKey={slot.championKey}
+                                    size={24}
+                                    class="rounded shrink-0"
+                                />
+                                <span class="text-xs font-medium text-zinc-200 truncate">
+                                    {champ()?.name ?? slot.championKey}
+                                </span>
+                                <Show when={isSelf()}>
+                                    <span class="text-[10px] font-medium text-sky-300 shrink-0">
+                                        You
+                                    </span>
+                                </Show>
+                            </div>
+                        );
+                    }}
+                </For>
+            </div>
+        </div>
+    );
+}
+
+function AramHistoryCard(props: {
+    entry: AppDraftHistoryEntry;
+    onToggleResult: () => void;
+    onDelete: () => void;
+}) {
+    return (
+        <article
+            class={cn(
+                "bg-[#101218] border border-white/[0.06] rounded-xl overflow-hidden px-4 py-3.5 flex flex-col gap-3",
+                resultLeftBorderClass(props.entry.result),
+            )}
+        >
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        class={cn(
+                            "px-2.5 py-0.5 rounded-md border text-xs font-medium transition-colors",
+                            resultBadgeClasses(props.entry.result),
+                        )}
+                        onClick={() => props.onToggleResult()}
+                        // @ts-ignore
+                        use:tooltip={{
+                            content:
+                                "Click to toggle match result (Win / Loss / Unmarked)",
+                        }}
+                    >
+                        {resultBadgeLabel(props.entry.result)}
+                    </button>
+                    <span class="text-xs text-zinc-400 tabular-nums">
+                        {formatEntryTimestamp(props.entry.createdAt)}
+                    </span>
+                    <Show when={props.entry.patch}>
+                        <span class="px-2 py-0.5 rounded bg-[#171A23] border border-white/[0.06] text-[11px] text-zinc-300 tabular-nums">
+                            Patch {formatPatch(props.entry.patch)}
+                        </span>
+                    </Show>
+                    <span class="px-2 py-0.5 rounded bg-[#142033] border border-sky-400/30 text-[11px] font-medium text-sky-200">
+                        ARAM
+                    </span>
+                </div>
+
+                <button
+                    type="button"
+                    aria-label="Delete ARAM match entry"
+                    class="w-8 h-8 rounded-lg bg-[#171A23] border border-white/[0.08] text-zinc-400 hover:text-rose-300 hover:border-rose-500/35 hover:bg-rose-500/10 inline-flex items-center justify-center transition-colors"
+                    onClick={() => props.onDelete()}
+                    // @ts-ignore
+                    use:tooltip={{ content: "Delete entry" }}
+                >
+                    <Icon path={trash} class="w-3.5 h-3.5" />
+                </button>
+            </div>
+
+            <div class="flex flex-col gap-2">
+                <AramTeamChipRow
+                    slots={props.entry.allyTeam}
+                    team="ally"
+                    localChampionKey={props.entry.localChampionKey}
+                />
+                <AramTeamChipRow
+                    slots={props.entry.opponentTeam}
+                    team="opponent"
+                />
+            </div>
+        </article>
+    );
+}
+
 export default function DraftHistoryView() {
     const { dataset, dataset30Days } = useDataset();
+    const { effectiveMode } = useGameMode();
     const { isDesktop } = useMedia();
     const {
-        entries,
+        filteredEntries,
         toggleEntryResult,
         updateEntrySlotRole,
         deleteEntry,
@@ -545,7 +688,13 @@ export default function DraftHistoryView() {
     const [confirmClearOpen, setConfirmClearOpen] = createSignal(false);
     const [busyEntryId, setBusyEntryId] = createSignal<string | undefined>();
 
-    const stats = createMemo(() => computeDraftHistoryStats(entries()));
+    const isAramMode = () => effectiveMode() === "aram";
+    const activeHistoryMode = () => (isAramMode() ? "aram" : "sr");
+
+    const srStats = createMemo(() => computeDraftHistoryStats(filteredEntries()));
+    const aramStats = createMemo(() =>
+        computeSimpleWinLossStats(filteredEntries()),
+    );
 
     const handleCopyPng = async (entry: DraftHistoryEntry): Promise<boolean> => {
         const currDataset = dataset();
@@ -590,50 +739,83 @@ export default function DraftHistoryView() {
                 <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
                     <div>
                         <h2 class="text-base font-semibold leading-none text-zinc-100">
-                            Draft History
+                            {isAramMode() ? "ARAM History" : "Draft History"}
                         </h2>
                         <p class="text-xs text-zinc-400 mt-1">
-                            {entries().length} saved{" "}
-                            {entries().length === 1 ? "draft" : "drafts"}
+                            {filteredEntries().length} saved{" "}
+                            {isAramMode()
+                                ? filteredEntries().length === 1
+                                    ? "match"
+                                    : "matches"
+                                : filteredEntries().length === 1
+                                  ? "draft"
+                                  : "drafts"}
                             {" · "}
                             Auto-saves locked 5v5 matches
                         </p>
                     </div>
 
-                    <Show when={stats().overall.totalDecided > 0}>
+                    <Show
+                        when={
+                            isAramMode()
+                                ? aramStats().totalDecided > 0
+                                : srStats().overall.totalDecided > 0
+                        }
+                    >
                         <div class="flex flex-wrap items-center divide-x divide-white/[0.06] text-xs tabular-nums -mx-3">
                             <span class="px-3 text-zinc-200 font-medium">
-                                {stats().overall.wins}W –{" "}
-                                {stats().overall.losses}L{" "}
+                                {isAramMode()
+                                    ? aramStats().wins
+                                    : srStats().overall.wins}
+                                W –{" "}
+                                {isAramMode()
+                                    ? aramStats().losses
+                                    : srStats().overall.losses}
+                                L{" "}
                                 <span class="text-zinc-400">
-                                    · {stats().overall.winratePct.toFixed(0)}%
+                                    ·{" "}
+                                    {(isAramMode()
+                                        ? aramStats().winratePct
+                                        : srStats().overall.winratePct
+                                    ).toFixed(0)}
+                                    %
                                 </span>
                             </span>
 
-                            <Show when={stats().aboveOrEqual50.totalDecided > 0}>
+                            <Show
+                                when={
+                                    !isAramMode() &&
+                                    srStats().aboveOrEqual50.totalDecided > 0
+                                }
+                            >
                                 <span class="px-3 text-zinc-300">
                                     <span class="text-blue-400">
                                         Favored &gt;50%:
                                     </span>{" "}
-                                    {stats().aboveOrEqual50.wins}W–
-                                    {stats().aboveOrEqual50.losses}L
+                                    {srStats().aboveOrEqual50.wins}W–
+                                    {srStats().aboveOrEqual50.losses}L
                                 </span>
                             </Show>
 
-                            <Show when={stats().below50.totalDecided > 0}>
+                            <Show
+                                when={
+                                    !isAramMode() &&
+                                    srStats().below50.totalDecided > 0
+                                }
+                            >
                                 <span class="px-3 text-zinc-300">
                                     <span class="text-red-400">
                                         Underdog &lt;50%:
                                     </span>{" "}
-                                    {stats().below50.wins}W–
-                                    {stats().below50.losses}L
+                                    {srStats().below50.wins}W–
+                                    {srStats().below50.losses}L
                                 </span>
                             </Show>
                         </div>
                     </Show>
                 </div>
 
-                <Show when={entries().length > 0}>
+                <Show when={filteredEntries().length > 0}>
                     <button
                         type="button"
                         class="h-8 px-3 rounded-lg bg-[#171A23] border border-white/[0.08] text-xs font-medium text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 hover:border-rose-500/30 transition-colors"
@@ -647,9 +829,14 @@ export default function DraftHistoryView() {
             <Dialog open={confirmClearOpen()} onOpenChange={setConfirmClearOpen}>
                 <DialogContent class="max-w-[420px]">
                     <DialogHeader>
-                        <DialogTitle>Clear Draft History</DialogTitle>
+                        <DialogTitle>
+                            {isAramMode()
+                                ? "Clear ARAM History"
+                                : "Clear Draft History"}
+                        </DialogTitle>
                         <DialogDescription>
-                            Remove all {entries().length} saved draft entries
+                            Remove all {filteredEntries().length} saved{" "}
+                            {isAramMode() ? "ARAM" : "Summoner's Rift"} entries
                             from local storage? This cannot be undone.
                         </DialogDescription>
                     </DialogHeader>
@@ -666,7 +853,7 @@ export default function DraftHistoryView() {
                             class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white transition-colors"
                             onClick={() => {
                                 setConfirmClearOpen(false);
-                                void clearAllHistory();
+                                void clearAllHistory(activeHistoryMode());
                             }}
                         >
                             Delete All
@@ -676,46 +863,77 @@ export default function DraftHistoryView() {
             </Dialog>
 
             <Show
-                when={entries().length > 0}
+                when={filteredEntries().length > 0}
                 fallback={
                     <div class="bg-[#101218] border border-white/[0.06] rounded-xl px-6 py-12 text-center">
                         <div class="text-sm font-semibold text-zinc-200">
-                            No saved drafts yet
+                            {isAramMode()
+                                ? "No saved ARAM matches yet"
+                                : "No saved drafts yet"}
                         </div>
                         <p class="text-xs text-zinc-400 max-w-md mx-auto mt-1.5 leading-relaxed">
-                            Completed 5v5 Champ Select drafts save automatically
-                            when a match starts (and update Win/Loss when it
-                            ends). You can also click{" "}
-                            <span class="text-zinc-200 font-medium">
-                                Save Draft
-                            </span>{" "}
-                            in Analysis anytime.
+                            <Show
+                                when={isAramMode()}
+                                fallback={
+                                    <>
+                                        Completed 5v5 Champ Select drafts save
+                                        automatically when a match starts (and
+                                        update Win/Loss when it ends). You can
+                                        also click{" "}
+                                        <span class="text-zinc-200 font-medium">
+                                            Save Draft
+                                        </span>{" "}
+                                        in Analysis anytime.
+                                    </>
+                                }
+                            >
+                                Completed 5v5 Classic ARAM matches save
+                                automatically when the match starts and update
+                                Win/Loss locally at end of game.
+                            </Show>
                         </p>
                     </div>
                 }
             >
                 <div class="flex flex-col gap-3">
-                    <For each={entries()}>
+                    <For each={filteredEntries()}>
                         {(entry) => (
-                            <HistoryCard
-                                entry={entry}
-                                busy={busyEntryId() === entry.id}
-                                onToggleResult={() =>
-                                    void toggleEntryResult(entry.id)
+                            <Show
+                                when={getHistoryEntryMode(entry) === "aram"}
+                                fallback={
+                                    <HistoryCard
+                                        entry={entry}
+                                        busy={busyEntryId() === entry.id}
+                                        onToggleResult={() =>
+                                            void toggleEntryResult(entry.id)
+                                        }
+                                        onChangeRole={(team, slotIdx, role) =>
+                                            void updateEntrySlotRole(
+                                                entry.id,
+                                                team,
+                                                slotIdx,
+                                                role,
+                                            )
+                                        }
+                                        onLoad={() =>
+                                            loadEntryIntoAnalysis(entry)
+                                        }
+                                        onCopyPng={() => handleCopyPng(entry)}
+                                        onSavePng={() => handleSavePng(entry)}
+                                        onDelete={() =>
+                                            void deleteEntry(entry.id)
+                                        }
+                                    />
                                 }
-                                onChangeRole={(team, slotIdx, role) =>
-                                    void updateEntrySlotRole(
-                                        entry.id,
-                                        team,
-                                        slotIdx,
-                                        role,
-                                    )
-                                }
-                                onLoad={() => loadEntryIntoAnalysis(entry)}
-                                onCopyPng={() => handleCopyPng(entry)}
-                                onSavePng={() => handleSavePng(entry)}
-                                onDelete={() => void deleteEntry(entry.id)}
-                            />
+                            >
+                                <AramHistoryCard
+                                    entry={entry}
+                                    onToggleResult={() =>
+                                        void toggleEntryResult(entry.id)
+                                    }
+                                    onDelete={() => void deleteEntry(entry.id)}
+                                />
+                            </Show>
                         )}
                     </For>
                 </div>

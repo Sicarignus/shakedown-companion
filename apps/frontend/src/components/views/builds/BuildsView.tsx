@@ -21,10 +21,15 @@ import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useDraftView } from "../../../contexts/DraftViewContext";
+import { useGameMode } from "../../../contexts/GameModeContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
 import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
 import { tooltip } from "../../../directives/tooltip";
 import { useMedia } from "../../../hooks/useMedia";
+import {
+    listSortedAramChampions,
+    resolveAramBuild,
+} from "../../../utils/aramBench";
 import { copyBuildCardPng, saveBuildCardPng } from "../../../utils/buildCardCanvas";
 import {
     type BuildSelectionTarget,
@@ -78,8 +83,18 @@ type BuildsViewProps = {
 };
 
 export function BuildsView(props: BuildsViewProps) {
-    const { dataset, staticGameData, itemBuilds } = useDataset();
+    const {
+        dataset,
+        staticGameData,
+        itemBuilds,
+        aramDataset,
+        aramDataset30Days,
+        aramItemBuilds,
+        isAramLoading,
+    } = useDataset();
+    const { effectiveMode } = useGameMode();
     const { isDesktop } = useMedia();
+    const isAramMode = () => effectiveMode() === "aram";
     const {
         allyTeam,
         opponentTeam,
@@ -134,16 +149,23 @@ export function BuildsView(props: BuildsViewProps) {
         );
     });
 
+    const activeChampMap = () =>
+        isAramMode()
+            ? (aramDataset()?.championData ??
+              aramDataset30Days()?.championData ??
+              dataset()?.championData)
+            : dataset()?.championData;
+
     // Returns primitive string|undefined so live polls for the same champion do not re-trigger downstream effects.
     const selfChampKeyFromSnapshot = createMemo(() => {
         const snap = snapshot();
-        const currDataset = dataset();
-        if (snap.phase === "not_in_game" || !currDataset) return undefined;
+        const champData = activeChampMap();
+        if (snap.phase === "not_in_game" || !champData) return undefined;
         const selfPlayer = snap.players.find((p) =>
             matchesActiveRiotId(p, snap.activePlayerRiotId),
         );
         return selfPlayer
-            ? resolveDatasetChampionKey(selfPlayer, currDataset.championData)
+            ? resolveDatasetChampionKey(selfPlayer, champData)
             : undefined;
     });
 
@@ -156,7 +178,9 @@ export function BuildsView(props: BuildsViewProps) {
 
     const ddragonVersion = () =>
         staticGameData()?.ddragonVersion ??
-        itemBuilds()?.ddragonVersion ??
+        (isAramMode()
+            ? (aramItemBuilds()?.ddragonVersion ?? aramDataset()?.version)
+            : itemBuilds()?.ddragonVersion) ??
         dataset()?.version ??
         "";
 
@@ -164,17 +188,16 @@ export function BuildsView(props: BuildsViewProps) {
     const liveRoleByChampKey = createMemo(
         () => {
             const snap = snapshot();
-            const currDataset = dataset();
+            const champData = activeChampMap();
             const map = new Map<string, Role>();
-            if (snap.phase === "not_in_game" || !currDataset) return map;
+            if (isAramMode() || snap.phase === "not_in_game" || !champData) {
+                return map;
+            }
             for (const p of snap.players) {
                 if (snap.activePlayerTeam && p.team !== snap.activePlayerTeam) {
                     continue;
                 }
-                const key = resolveDatasetChampionKey(
-                    p,
-                    currDataset.championData,
-                );
+                const key = resolveDatasetChampionKey(p, champData);
                 const role = mapRiotPositionToRole(p.position);
                 if (key && role !== undefined) {
                     map.set(key, role);
@@ -195,9 +218,9 @@ export function BuildsView(props: BuildsViewProps) {
     );
 
     const allyPicks = createMemo<AllyBuildPick[]>(() => {
-        const currDataset = dataset();
+        const champData = activeChampMap();
         const staticData = staticGameData();
-        if (!currDataset) return [];
+        if (!champData) return [];
 
         const localIdx = localSlotIndex();
         const snapSelfChamp = selfChampKeyFromSnapshot();
@@ -208,7 +231,7 @@ export function BuildsView(props: BuildsViewProps) {
         for (let i = 0; i < allyTeam.length; i++) {
             const pick = allyTeam[i];
             if (!pick?.championKey) continue;
-            const champ = currDataset.championData[pick.championKey];
+            const champ = champData[pick.championKey];
             if (!champ) continue;
             const staticChamp = staticData?.champions[pick.championKey];
 
@@ -217,11 +240,12 @@ export function BuildsView(props: BuildsViewProps) {
                 champId: pick.championKey,
                 alias: staticChamp?.alias ?? champ.id,
                 displayName: champ.name,
-                role:
-                    pick.role ??
-                    pick.lcuRole ??
-                    liveRoles.get(pick.championKey) ??
-                    null,
+                role: isAramMode()
+                    ? null
+                    : (pick.role ??
+                      pick.lcuRole ??
+                      liveRoles.get(pick.championKey) ??
+                      null),
                 hovered: pick.hovered,
                 isSelf:
                     localIdx === i ||
@@ -234,7 +258,7 @@ export function BuildsView(props: BuildsViewProps) {
             });
         }
 
-        if (isLive) {
+        if (isLive && !isAramMode()) {
             picks.sort((a, b) => (a.role ?? 99) - (b.role ?? 99));
         }
 
@@ -267,14 +291,30 @@ export function BuildsView(props: BuildsViewProps) {
     });
 
     const allChampionsSorted = createMemo(() => {
-        const currDataset = dataset();
-        if (!currDataset) return [];
         const staticData = staticGameData();
-        return Object.values(currDataset.championData)
+        if (isAramMode()) {
+            const aramSorted = listSortedAramChampions(
+                aramDataset(),
+                aramDataset30Days(),
+            );
+            if (aramSorted.length > 0) {
+                return aramSorted.map((champ) => ({
+                    champId: champ.championKey,
+                    alias: staticData?.champions[champ.championKey]?.alias ?? champ.id,
+                    displayName: champ.name,
+                    winrate: champ.winrate as number | undefined,
+                }));
+            }
+        }
+
+        const champData = activeChampMap();
+        if (!champData) return [];
+        return Object.values(champData)
             .map((champ) => ({
                 champId: champ.key,
                 alias: staticData?.champions[champ.key]?.alias ?? champ.id,
                 displayName: champ.name,
+                winrate: undefined as number | undefined,
             }))
             .sort((a, b) => a.displayName.localeCompare(b.displayName));
     });
@@ -283,11 +323,11 @@ export function BuildsView(props: BuildsViewProps) {
         const raw = searchQuery().trim();
         const all = allChampionsSorted();
         if (!raw) return all;
-        const currDataset = dataset();
+        const champData = activeChampMap();
         const normQuery = raw.replaceAll(/[^a-zA-Z0-9]/g, "").toLowerCase();
         return all.filter((c) => {
-            const champData = currDataset?.championData[c.champId];
-            if (champData && championMatchesSearch(champData, raw)) {
+            const matchedChamp = champData?.[c.champId];
+            if (matchedChamp && championMatchesSearch(matchedChamp, raw)) {
                 return true;
             }
             if (!normQuery) return true;
@@ -306,10 +346,10 @@ export function BuildsView(props: BuildsViewProps) {
     // Pure identity target: NEVER depends on live inventoryIds or polling ticks.
     const displayedTarget = createMemo(() => {
         const lookupId = lookupChampId();
-        const currDataset = dataset();
+        const champData = activeChampMap();
         const staticData = staticGameData();
-        if (lookupId && currDataset?.championData[lookupId]) {
-            const champ = currDataset.championData[lookupId]!;
+        if (lookupId && champData?.[lookupId]) {
+            const champ = champData[lookupId]!;
             const staticChamp = staticData?.champions[lookupId];
             return {
                 champId: lookupId,
@@ -344,7 +384,7 @@ export function BuildsView(props: BuildsViewProps) {
                 champId: activeChampId(),
                 isSelf: Boolean(displayedTarget()?.isSelf),
                 snap: snapshot(),
-                championData: dataset()?.championData,
+                championData: activeChampMap(),
             }),
         [],
         { equals: areNumberArraysEqual },
@@ -357,6 +397,7 @@ export function BuildsView(props: BuildsViewProps) {
     });
 
     const requestedRole = createMemo<Role | null>(() => {
+        if (isAramMode()) return null;
         const champId = activeChampId();
         if (!champId) return null;
         return (
@@ -368,14 +409,23 @@ export function BuildsView(props: BuildsViewProps) {
 
     const resolvedBuild = createMemo(() => {
         const champId = activeChampId();
+        if (!champId) return null;
+
+        if (isAramMode()) {
+            return resolveAramBuild(aramItemBuilds()?.builds, champId, {
+                use30DayStabilize: true,
+            });
+        }
+
         const builds = itemBuilds()?.builds;
-        if (!champId || !builds) return null;
+        if (!builds) return null;
         return resolveRoleBuild(builds, champId, requestedRole(), {
             use30DayStabilize: true,
         });
     });
 
     const availableRoles = createMemo(() => {
+        if (isAramMode()) return [] as Role[];
         const champId = activeChampId();
         const builds = itemBuilds()?.builds;
         if (!champId || !builds) return [] as Role[];
@@ -383,6 +433,7 @@ export function BuildsView(props: BuildsViewProps) {
     });
 
     const displayedRole = createMemo<Role | null>(() => {
+        if (isAramMode()) return null;
         const res = resolvedBuild();
         if (res) {
             const parsed = Number(res.role) as Role;
@@ -405,10 +456,11 @@ export function BuildsView(props: BuildsViewProps) {
         isViewingLocalPlayerInGame() ? activePlayerSummonerSpellIds() : null,
     );
 
-    // Strictly reset rune page & summoner selection ONLY when primitive championKey or role changes.
+    // Strictly reset rune page & summoner selection ONLY when primitive championKey or role/mode changes.
     createEffect(
         on(
-            () => `${activeChampId() ?? "none"}:${displayedRole() ?? "none"}`,
+            () =>
+                `${effectiveMode()}:${activeChampId() ?? "none"}:${displayedRole() ?? "none"}`,
             () => {
                 setSelectedRunePage(0);
                 setSelectedSummoner(0);
@@ -439,7 +491,7 @@ export function BuildsView(props: BuildsViewProps) {
 
         if (!hasActionableLiveRuneIdentity(liveRunes)) return;
 
-        const sig = `${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
+        const sig = `${effectiveMode()}:${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
         if (initializedLiveRuneSig === sig) return;
 
         initializedLiveRuneSig = sig;
@@ -458,7 +510,7 @@ export function BuildsView(props: BuildsViewProps) {
         const res = resolvedBuild();
         if (!liveSpells || liveSpells.length === 0 || !res) return;
 
-        const sig = `${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
+        const sig = `${effectiveMode()}:${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
         if (initializedLiveSpellSig === sig) return;
 
         initializedLiveSpellSig = sig;
@@ -500,15 +552,21 @@ export function BuildsView(props: BuildsViewProps) {
     const buildCardExportInput = () => {
         const target = displayedTarget();
         const res = resolvedBuild();
-        const currDataset = dataset();
         const staticData = staticGameData();
-        if (!target || !res || !currDataset) return undefined;
+        const activePatch = isAramMode()
+            ? (aramDataset()?.version ?? dataset()?.version ?? ddragonVersion())
+            : dataset()?.version;
+        if (!target || !res || !activePatch) return undefined;
 
         const r = displayedRole();
-        const fallbackOrders = staticData?.skillOrders[target.champId];
+        const fallbackOrders = isAramMode()
+            ? undefined
+            : staticData?.skillOrders[target.champId];
         const fallbackSkillOrder =
             (r !== null ? fallbackOrders?.[String(r)] : undefined) ??
-            (fallbackOrders ? Object.values(fallbackOrders).find(Boolean) : undefined);
+            (fallbackOrders
+                ? Object.values(fallbackOrders).find(Boolean)
+                : undefined);
 
         const runeSel = selectedRunePage();
         const sumSel = selectedSummoner();
@@ -539,7 +597,8 @@ export function BuildsView(props: BuildsViewProps) {
             champAlias: target.alias,
             champName: target.displayName,
             role: r,
-            patch: currDataset.version,
+            modeLabel: isAramMode() ? "ARAM" : undefined,
+            patch: activePatch,
             ddragonVersion: ddragonVersion(),
             resolvedBuild: res,
             staticGameData: staticData,
@@ -720,13 +779,15 @@ export function BuildsView(props: BuildsViewProps) {
                                                     title="You"
                                                 />
                                             </Show>
-                                            <span class="text-[10px] font-medium px-1 py-0.5 rounded bg-[#0C0E14] text-zinc-400 leading-none shrink-0">
-                                                {pick.role !== null
-                                                    ? SHORT_ROLE_LABELS[
-                                                          pick.role
-                                                      ]
-                                                    : "Flex"}
-                                            </span>
+                                            <Show when={!isAramMode()}>
+                                                <span class="text-[10px] font-medium px-1 py-0.5 rounded bg-[#0C0E14] text-zinc-400 leading-none shrink-0">
+                                                    {pick.role !== null
+                                                        ? SHORT_ROLE_LABELS[
+                                                              pick.role
+                                                          ]
+                                                        : "Flex"}
+                                                </span>
+                                            </Show>
                                         </button>
                                     );
                                 }}
@@ -756,57 +817,77 @@ export function BuildsView(props: BuildsViewProps) {
                                         </div>
                                     </Show>
 
-                                    {/* Compact Role Switcher */}
+                                    {/* Compact Mode / Role Switcher */}
                                     <Show
-                                        when={availableRoles().length > 1}
+                                        when={!isAramMode()}
                                         fallback={
-                                            <Show
-                                                when={displayedRole() !== null}
-                                            >
-                                                <span class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-[#171A23] border border-white/[0.08] text-xs font-medium text-blue-300 shrink-0">
-                                                    <RoleIcon
-                                                        role={displayedRole()!}
-                                                        class="w-3.5 h-3.5"
-                                                    />
-                                                    {
-                                                        SHORT_ROLE_LABELS[
-                                                            displayedRole()!
-                                                        ]
-                                                    }
-                                                </span>
-                                            </Show>
+                                            <span class="h-8 inline-flex items-center px-2.5 rounded-lg bg-[#142033] border border-sky-400/35 text-xs font-medium text-sky-200 shrink-0">
+                                                ARAM
+                                            </span>
                                         }
                                     >
-                                        <select
-                                            aria-label="Select build role"
-                                            value={
-                                                displayedRole() !== null
-                                                    ? String(displayedRole())
-                                                    : ""
-                                            }
-                                            onChange={(e) => {
-                                                const val = Number(
-                                                    e.currentTarget.value,
-                                                ) as Role;
-                                                if (ROLES.includes(val)) {
-                                                    setTargetRoleOverride(val);
-                                                }
-                                            }}
-                                            class="h-8 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] px-2.5 text-xs font-medium text-blue-300 focus:outline-none cursor-pointer shrink-0"
-                                        >
-                                            <For each={availableRoles()}>
-                                                {(r) => (
-                                                    <option
-                                                        value={String(r)}
-                                                        selected={
-                                                            displayedRole() === r
+                                        <Show
+                                            when={availableRoles().length > 1}
+                                            fallback={
+                                                <Show
+                                                    when={
+                                                        displayedRole() !== null
+                                                    }
+                                                >
+                                                    <span class="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-[#171A23] border border-white/[0.08] text-xs font-medium text-blue-300 shrink-0">
+                                                        <RoleIcon
+                                                            role={displayedRole()!}
+                                                            class="w-3.5 h-3.5"
+                                                        />
+                                                        {
+                                                            SHORT_ROLE_LABELS[
+                                                                displayedRole()!
+                                                            ]
                                                         }
-                                                    >
-                                                        {SHORT_ROLE_LABELS[r]}
-                                                    </option>
-                                                )}
-                                            </For>
-                                        </select>
+                                                    </span>
+                                                </Show>
+                                            }
+                                        >
+                                            <select
+                                                aria-label="Select build role"
+                                                value={
+                                                    displayedRole() !== null
+                                                        ? String(
+                                                              displayedRole(),
+                                                          )
+                                                        : ""
+                                                }
+                                                onChange={(e) => {
+                                                    const val = Number(
+                                                        e.currentTarget.value,
+                                                    ) as Role;
+                                                    if (ROLES.includes(val)) {
+                                                        setTargetRoleOverride(
+                                                            val,
+                                                        );
+                                                    }
+                                                }}
+                                                class="h-8 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] px-2.5 text-xs font-medium text-blue-300 focus:outline-none cursor-pointer shrink-0"
+                                            >
+                                                <For each={availableRoles()}>
+                                                    {(r) => (
+                                                        <option
+                                                            value={String(r)}
+                                                            selected={
+                                                                displayedRole() ===
+                                                                r
+                                                            }
+                                                        >
+                                                            {
+                                                                SHORT_ROLE_LABELS[
+                                                                    r
+                                                                ]
+                                                            }
+                                                        </option>
+                                                    )}
+                                                </For>
+                                            </select>
+                                        </Show>
                                     </Show>
 
                                     <Show when={resolvedBuild()}>
@@ -872,7 +953,7 @@ export function BuildsView(props: BuildsViewProps) {
                             {renderChampionLookupDropdown()}
                         </div>
 
-                        <Show when={phase() === "in_game"}>
+                        <Show when={!isAramMode() && phase() === "in_game"}>
                             <button
                                 type="button"
                                 onClick={handleToggleShowTeams}
@@ -905,12 +986,14 @@ export function BuildsView(props: BuildsViewProps) {
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div>
                                 <h2 class="text-base font-semibold text-zinc-100">
-                                    Champion Builds &amp; Runes
+                                    {isAramMode()
+                                        ? "Classic ARAM Builds & Runes"
+                                        : "Champion Builds & Runes"}
                                 </h2>
                                 <p class="mt-0.5 text-xs text-zinc-400">
-                                    Search or select any champion to inspect
-                                    runes, spells, skill orders, and live item
-                                    paths.
+                                    {isAramMode()
+                                        ? "Search or select any champion to inspect ARAM starters, Guardian items, Snowball, runes, and skill orders."
+                                        : "Search or select any champion to inspect runes, spells, skill orders, and live item paths."}
                                 </p>
                             </div>
 
@@ -997,6 +1080,18 @@ export function BuildsView(props: BuildsViewProps) {
                                             <span class="text-[11px] font-medium text-zinc-200 truncate w-full text-center">
                                                 {champ.displayName}
                                             </span>
+                                            <Show
+                                                when={
+                                                    champ.winrate !== undefined
+                                                }
+                                            >
+                                                <span class="text-[10px] font-medium text-zinc-400 tabular-nums leading-none">
+                                                    {(
+                                                        champ.winrate! * 100
+                                                    ).toFixed(1)}
+                                                    %
+                                                </span>
+                                            </Show>
                                         </button>
                                     )}
                                 </For>
@@ -1018,6 +1113,14 @@ export function BuildsView(props: BuildsViewProps) {
                         equippedRunes={equippedLiveRunes()}
                         equippedSummonerSpellIds={equippedLiveSpells()}
                         inventoryIds={activeInventoryIds()}
+                        isAram={isAramMode()}
+                        disableStaticSkillFallback={isAramMode()}
+                        buildsDatasetAvailable={
+                            isAramMode()
+                                ? Boolean(aramItemBuilds())
+                                : Boolean(itemBuilds())
+                        }
+                        buildsLoading={isAramMode() ? isAramLoading() : false}
                     />
                 )}
             </Show>

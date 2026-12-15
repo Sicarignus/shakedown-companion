@@ -101,6 +101,34 @@ export function isSupportQuestItem(
     return false;
 }
 
+export type ItemMapId = "11" | "12";
+
+export type BuildExtractionOptions = {
+    mapId?: ItemMapId;
+    includeSupportUpgrades?: boolean;
+    allowSupportSlotShift?: boolean;
+    allowedSpellModes?: readonly string[];
+};
+
+export const ARAM_BUILD_EXTRACTION_OPTIONS: Required<BuildExtractionOptions> = {
+    mapId: "12",
+    includeSupportUpgrades: false,
+    allowSupportSlotShift: false,
+    allowedSpellModes: ["CLASSIC", "ARAM"],
+};
+
+export function isItemAvailableOnMap(
+    item: RiotItem | undefined,
+    mapId: ItemMapId = "11",
+) {
+    if (!item) return false;
+    if (!item.maps) return true;
+    if (mapId === "11") {
+        return item.maps["11"] !== false;
+    }
+    return item.maps["12"] === true;
+}
+
 export function isBootsItem(item: RiotItem | undefined) {
     return Boolean(item?.tags?.includes("Boots"));
 }
@@ -109,11 +137,12 @@ export function isCompletedCoreItem(
     itemId: string,
     item: RiotItem | undefined,
     extraSupportIds?: ReadonlySet<string>,
+    mapId: ItemMapId = "11",
 ) {
     if (!item) return false;
     if (isBootsItem(item)) return false;
     if (isSupportQuestItem(itemId, item, extraSupportIds)) return false;
-    if (item.maps?.["11"] === false) return false;
+    if (!isItemAvailableOnMap(item, mapId)) return false;
     return (item.gold?.total ?? 0) >= MIN_CORE_ITEM_GOLD;
 }
 
@@ -146,6 +175,7 @@ function parseSlotItemEntries(
     rows: Array<number[]> | undefined,
     ddragonItems: Record<string, RiotItem>,
     extraSupportIds: ReadonlySet<string>,
+    mapId: ItemMapId = "11",
 ) {
     const valid: ItemStatEntry[] = [];
     let questPr = 0;
@@ -165,7 +195,7 @@ function parseSlotItemEntries(
             continue;
         }
 
-        if (!isCompletedCoreItem(itemId, item, extraSupportIds)) continue;
+        if (!isCompletedCoreItem(itemId, item, extraSupportIds, mapId)) continue;
 
         valid.push({
             itemId,
@@ -191,6 +221,7 @@ function extractStarters(
     qwik: QwikLolalyticsData,
     ddragonItems: Record<string, RiotItem>,
     totalGames: number,
+    mapId: ItemMapId = "11",
 ) {
     const parsedBySig = new Map<string, StarterBuildEntry>();
 
@@ -198,7 +229,11 @@ function extractStarters(
         const rawIds = String(row[0] ?? "")
             .split("_")
             .map((part) => part.trim())
-            .filter((part) => part.length > 0 && ddragonItems[part] !== undefined);
+            .filter(
+                (part) =>
+                    part.length > 0 &&
+                    isItemAvailableOnMap(ddragonItems[part], mapId),
+            );
         if (rawIds.length === 0) continue;
 
         const wrPct = Number(row[1] ?? 0);
@@ -230,7 +265,7 @@ function extractStarters(
         if (pickStart?.set?.length && pickStart.n > 0) {
             const ids = pickStart.set
                 .map((id) => String(id))
-                .filter((id) => ddragonItems[id] !== undefined);
+                .filter((id) => isItemAvailableOnMap(ddragonItems[id], mapId));
             if (ids.length > 0) {
                 parsed.push({
                     itemIds: ids,
@@ -266,6 +301,7 @@ function extractBoots(
     qwik: QwikLolalyticsData,
     ddragonItems: Record<string, RiotItem>,
     totalGames: number,
+    mapId: ItemMapId = "11",
 ) {
     const valid: ItemStatEntry[] = [];
     const isSmallRole = totalGames < 400;
@@ -277,7 +313,12 @@ function extractBoots(
         if (!Number.isFinite(idNum) || idNum <= 0) continue;
         const itemId = String(Math.trunc(idNum));
         const item = ddragonItems[itemId];
-        if (!item || !isBootsItem(item) || (item.gold?.total ?? 0) < MIN_BOOTS_GOLD) {
+        if (
+            !item ||
+            !isBootsItem(item) ||
+            !isItemAvailableOnMap(item, mapId) ||
+            (item.gold?.total ?? 0) < MIN_BOOTS_GOLD
+        ) {
             continue;
         }
 
@@ -573,6 +614,7 @@ function extractEmpiricalCoreCandidates(
     buildItemSet: LolalyticsBuildItemSetResponse | undefined,
     ddragonItems: Record<string, RiotItem>,
     extraSupportIds: ReadonlySet<string>,
+    mapId: ItemMapId = "11",
 ) {
     const itemSets = buildItemSet?.itemSets;
     if (!itemSets) {
@@ -631,6 +673,7 @@ function extractEmpiricalCoreCandidates(
                         normalized,
                         ddragonItems[normalized],
                         extraSupportIds,
+                        mapId,
                     )
                 ) {
                     continue;
@@ -700,6 +743,7 @@ function extractCoreBuilds(
     extraSupportIds: ReadonlySet<string>,
     totalGames: number,
     buildItemSet?: LolalyticsBuildItemSetResponse,
+    mapId: ItemMapId = "11",
 ) {
     const isSmallRole = totalGames < 500;
     const minPathGames = isSmallRole ? 15 : 25;
@@ -708,6 +752,7 @@ function extractCoreBuilds(
         buildItemSet,
         ddragonItems,
         extraSupportIds,
+        mapId,
     );
     const hasViableEmpirical = empirical.candidates.some(
         (c) => c.games >= minPathGames,
@@ -746,6 +791,7 @@ function extractCoreBuilds(
                         normalized,
                         ddragonItems[normalized],
                         extraSupportIds,
+                        mapId,
                     )
                 ) {
                     continue;
@@ -1147,6 +1193,7 @@ function extractSituationalItems(
     ddragonItems: Record<string, RiotItem>,
     extraSupportIds: ReadonlySet<string>,
     totalGames: number,
+    mapId: ItemMapId = "11",
 ) {
     const merged = new Map<
         string,
@@ -1207,7 +1254,14 @@ function extractSituationalItems(
             ) {
                 continue;
             }
-            if (!isCompletedCoreItem(itemId, ddragonItems[itemId], extraSupportIds)) {
+            if (
+                !isCompletedCoreItem(
+                    itemId,
+                    ddragonItems[itemId],
+                    extraSupportIds,
+                    mapId,
+                )
+            ) {
                 continue;
             }
             const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
@@ -1675,12 +1729,18 @@ export function extractSummonerPairs(
     qwik: QwikLolalyticsData,
     summonerSpells: Record<string, RiotSummonerSpell> = {},
     totalGames: number,
+    allowedSpellModes: readonly string[] = ["CLASSIC"],
 ): SummonerPairEntry[] {
     if (totalGames <= 0) return [];
 
     const validSpellKeys = new Set<string>();
     for (const spell of Object.values(summonerSpells)) {
-        if (spell.modes && !spell.modes.includes("CLASSIC")) continue;
+        if (
+            spell.modes &&
+            !spell.modes.some((mode) => allowedSpellModes.includes(mode))
+        ) {
+            continue;
+        }
         validSpellKeys.add(String(spell.key));
     }
     const validateKey = (id: string) =>
@@ -1760,29 +1820,38 @@ export function extractRoleBuildSnapshot(
     runes: readonly RiotRunePath[] = [],
     summonerSpells: Record<string, RiotSummonerSpell> = {},
     buildItemSet?: LolalyticsBuildItemSetResponse,
+    options?: BuildExtractionOptions,
 ): RoleBuildSnapshot | undefined {
     const totalGames = Math.max(0, Math.round(Number(qwik.header?.n ?? 0)));
     if (totalGames <= 0) return undefined;
 
+    const mapId = options?.mapId ?? "11";
+    const includeSupportUpgrades = options?.includeSupportUpgrades ?? true;
+    const allowSupportSlotShift = options?.allowSupportSlotShift ?? true;
+    const allowedSpellModes = options?.allowedSpellModes ?? ["CLASSIC"];
+
     const extraSupportIds = new Set<string>();
-    for (const row of qwik.supportItem ?? []) {
-        const idNum = Number(row[0]);
-        const prPct = Number(row[2] ?? 0);
-        if (Number.isFinite(idNum) && idNum > 0 && prPct >= 0.5) {
-            extraSupportIds.add(String(Math.trunc(idNum)));
+    if (includeSupportUpgrades) {
+        for (const row of qwik.supportItem ?? []) {
+            const idNum = Number(row[0]);
+            const prPct = Number(row[2] ?? 0);
+            if (Number.isFinite(idNum) && idNum > 0 && prPct >= 0.5) {
+                extraSupportIds.add(String(Math.trunc(idNum)));
+            }
         }
     }
 
-    const s1 = parseSlotItemEntries(qwik.item1, ddragonItems, extraSupportIds);
-    const s2 = parseSlotItemEntries(qwik.item2, ddragonItems, extraSupportIds);
-    const s3 = parseSlotItemEntries(qwik.item3, ddragonItems, extraSupportIds);
-    const s4 = parseSlotItemEntries(qwik.item4, ddragonItems, extraSupportIds);
-    const s5 = parseSlotItemEntries(qwik.item5, ddragonItems, extraSupportIds);
+    const s1 = parseSlotItemEntries(qwik.item1, ddragonItems, extraSupportIds, mapId);
+    const s2 = parseSlotItemEntries(qwik.item2, ddragonItems, extraSupportIds, mapId);
+    const s3 = parseSlotItemEntries(qwik.item3, ddragonItems, extraSupportIds, mapId);
+    const s4 = parseSlotItemEntries(qwik.item4, ddragonItems, extraSupportIds, mapId);
+    const s5 = parseSlotItemEntries(qwik.item5, ddragonItems, extraSupportIds, mapId);
 
     const validPr1 = s1.valid.reduce((sum, e) => sum + e.pickrate, 0);
     const validPr2 = s2.valid.reduce((sum, e) => sum + e.pickrate, 0);
     const shiftSupportSlot =
-        s1.questPr >= 0.25 || (validPr1 < 0.15 && validPr2 >= 0.25);
+        allowSupportSlotShift &&
+        (s1.questPr >= 0.25 || (validPr1 < 0.15 && validPr2 >= 0.25));
 
     const core1List = shiftSupportSlot ? s2.valid : s1.valid;
     const core2List = shiftSupportSlot ? s3.valid : s2.valid;
@@ -1790,9 +1859,11 @@ export function extractRoleBuildSnapshot(
     const sitAList = s4.valid;
     const sitBList = s5.valid;
 
-    const starters = extractStarters(qwik, ddragonItems, totalGames);
-    const boots = extractBoots(qwik, ddragonItems, totalGames);
-    const supportUpgrades = extractSupportUpgrades(qwik, ddragonItems, totalGames);
+    const starters = extractStarters(qwik, ddragonItems, totalGames, mapId);
+    const boots = extractBoots(qwik, ddragonItems, totalGames, mapId);
+    const supportUpgrades = includeSupportUpgrades
+        ? extractSupportUpgrades(qwik, ddragonItems, totalGames)
+        : [];
     const earlySkillOrder = extractEarlySkillOrder(qwik);
     const skillMaxOrders = extractSkillMaxOrders(qwik);
     const coreBuilds = extractCoreBuilds(
@@ -1804,6 +1875,7 @@ export function extractRoleBuildSnapshot(
         extraSupportIds,
         totalGames,
         buildItemSet,
+        mapId,
     );
 
     const primaryIds = new Set(
@@ -1817,9 +1889,15 @@ export function extractRoleBuildSnapshot(
         ddragonItems,
         extraSupportIds,
         totalGames,
+        mapId,
     );
     const runePages = extractRunePages(qwik, runes, totalGames);
-    const summoners = extractSummonerPairs(qwik, summonerSpells, totalGames);
+    const summoners = extractSummonerPairs(
+        qwik,
+        summonerSpells,
+        totalGames,
+        allowedSpellModes,
+    );
 
     const snapshot: RoleBuildSnapshot = {
         games: totalGames,
@@ -1856,6 +1934,36 @@ export function needsThirtyDayBuildSnapshot(
     );
 }
 
+export function mergeBuildEntrySnapshots(
+    current: RoleBuildSnapshot | undefined,
+    thirty: RoleBuildSnapshot | undefined,
+    minPatchGames = STABILIZE_MIN_PATCH_GAMES,
+): RoleItemBuildData | undefined {
+    const hasUsableCurrent =
+        current !== undefined &&
+        current.games >= MIN_PATCH_SNAPSHOT_GAMES &&
+        current.coreBuilds.length > 0;
+
+    const needsThirty = needsThirtyDayBuildSnapshot(current, minPatchGames);
+
+    const hasUsableThirty =
+        thirty !== undefined &&
+        thirty.games >= FALLBACK_MIN_ROLE_GAMES &&
+        thirty.coreBuilds.length > 0;
+
+    if (!hasUsableCurrent && !hasUsableThirty) return undefined;
+
+    const entry: RoleItemBuildData = {};
+    if (hasUsableCurrent) {
+        entry.currentPatch = current;
+    }
+    if (needsThirty && hasUsableThirty) {
+        entry.thirtyDays = thirty;
+    }
+
+    return entry.currentPatch || entry.thirtyDays ? entry : undefined;
+}
+
 export function mergeRoleItemBuilds(
     currentSnapshots: Record<string, Partial<Record<string, RoleBuildSnapshot>>>,
     thirtyDaySnapshots: Record<string, Partial<Record<string, RoleBuildSnapshot>>>,
@@ -1878,32 +1986,12 @@ export function mergeRoleItemBuilds(
         const champMerged: Partial<Record<string, RoleItemBuildData>> = {};
 
         for (const roleKey of allRoles) {
-            const current = currentRoles?.[roleKey];
-            const thirty = thirtyRoles?.[roleKey];
-
-            const hasUsableCurrent =
-                current !== undefined &&
-                current.games >= MIN_PATCH_SNAPSHOT_GAMES &&
-                current.coreBuilds.length > 0;
-
-            const needsThirty = needsThirtyDayBuildSnapshot(current, minPatchGames);
-
-            const hasUsableThirty =
-                thirty !== undefined &&
-                thirty.games >= FALLBACK_MIN_ROLE_GAMES &&
-                thirty.coreBuilds.length > 0;
-
-            if (!hasUsableCurrent && !hasUsableThirty) continue;
-
-            const roleEntry: RoleItemBuildData = {};
-            if (hasUsableCurrent) {
-                roleEntry.currentPatch = current;
-            }
-            if (needsThirty && hasUsableThirty) {
-                roleEntry.thirtyDays = thirty;
-            }
-
-            if (roleEntry.currentPatch || roleEntry.thirtyDays) {
+            const roleEntry = mergeBuildEntrySnapshots(
+                currentRoles?.[roleKey],
+                thirtyRoles?.[roleKey],
+                minPatchGames,
+            );
+            if (roleEntry) {
                 champMerged[roleKey] = roleEntry;
             }
         }
@@ -1934,20 +2022,26 @@ export function buildItemBuildsDataset({
     };
 }
 
-export function assertValidItemBuildsDataset(data: ItemBuildsDataset) {
+export function assertValidItemBuildsDataset(
+    data: ItemBuildsDataset,
+    minChampions = 120,
+) {
     const champCount = Object.keys(data.builds).length;
-    if (!data.ddragonVersion || champCount < 120) {
+    if (!data.ddragonVersion || champCount < minChampions) {
         throw new Error(
-            `item-builds sanity check failed: version="${data.ddragonVersion}", champions=${champCount} (expected >= 120)`,
+            `item-builds sanity check failed: version="${data.ddragonVersion}", champions=${champCount} (expected >= ${minChampions})`,
         );
     }
 }
 
 export async function storeItemBuilds(
     data: ItemBuildsDataset,
-    { outputDir }: { outputDir?: string },
+    {
+        outputDir,
+        minChampions = 120,
+    }: { outputDir?: string; minChampions?: number },
 ) {
-    assertValidItemBuildsDataset(data);
+    assertValidItemBuildsDataset(data, minChampions);
 
     const serializedBody = JSON.stringify(data);
     const byteLength = Buffer.byteLength(serializedBody, "utf8");

@@ -1,12 +1,13 @@
 import {
     batch,
     createContext,
+    createMemo,
     createSignal,
     JSX,
     onCleanup,
     useContext,
 } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 import {
     getChampSelectSession,
     getCurrentSummoner,
@@ -26,16 +27,22 @@ import {
 } from "@draftgap/core/src/draft/history";
 import { Role } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
+import type { LolChampSelectBenchChampion } from "../types/Aram";
 import {
     LolChampSelectChampSelectPlayerSelection,
     LolChampSelectChampSelectSession,
     LolGameflowSession,
     LolSummonerSummoner,
 } from "../types/Lcu";
+import { resolveAramGameflowTeams } from "../utils/aramSync";
+import { resolveGameModeState } from "../utils/gameMode";
+import { getHistoryEntryMode } from "../utils/historyMode";
 import { buildGameflowRoleSignature } from "../utils/matchPhase";
+import { useDataset } from "./DatasetContext";
 import { isSlotLocked, useDraft } from "./DraftContext";
 import { useDraftFilters } from "./DraftFiltersContext";
 import { useDraftHistory } from "./DraftHistoryContext";
+import { useGameMode } from "./GameModeContext";
 import { useMedia } from "../hooks/useMedia";
 
 const createChampSelectSession = (): LolChampSelectChampSelectSession => ({
@@ -50,6 +57,7 @@ const createChampSelectSession = (): LolChampSelectChampSelectSession => ({
         theirTeamBans: [],
     },
     benchChampionIds: [],
+    benchChampions: [],
     benchEnabled: false,
     boostableSkinCount: 0,
     chatDetails: {
@@ -94,6 +102,8 @@ export type ClientState = (typeof ClientState)[keyof typeof ClientState];
 
 export const createLolClientContext = () => {
     const { isDesktop } = useMedia();
+    const { dataset, aramDataset } = useDataset();
+    const { setLcuModeMeta, liveModeState, manualMode } = useGameMode();
     const {
         syncLcuSlot,
         getNextPick,
@@ -107,6 +117,7 @@ export const createLolClientContext = () => {
         setOwnedChampions,
         selection,
         selectNextPick,
+        autoSelfChampionKey,
         setAutoSelfChampionKey,
     } = useDraft();
     const { roleFilter, setRoleFilter, isRoleFilterAuto } = useDraftFilters();
@@ -167,9 +178,31 @@ export const createLolClientContext = () => {
     let lastEogResolvedKey: string | undefined;
     let lastHistoryReconcileAt = 0;
 
+    const benchEnabled = () =>
+        clientState() === ClientState.InChampSelect &&
+        Boolean(champSelectSession.benchEnabled);
+
+    const benchChampions = createMemo<LolChampSelectBenchChampion[]>(() =>
+        clientState() === ClientState.InChampSelect
+            ? (champSelectSession.benchChampions ?? [])
+            : [],
+    );
+
+    const localPlayerSlotIndex = createMemo(() => {
+        if (clientState() !== ClientState.InChampSelect) return -1;
+        return champSelectSession.myTeam.findIndex(
+            (playerSel) =>
+                playerSel.cellId === champSelectSession.localPlayerCellId ||
+                (hasCurrentSummoner() &&
+                    currentSummoner.summonerId > 0 &&
+                    currentSummoner.summonerId === playerSel.summonerId),
+        );
+    });
+
     const updateChampSelectSession = (
         session: LolChampSelectChampSelectSession,
         firstTime = false,
+        isAramMode = false,
     ) => {
         const flatActions = session.actions.flat();
         const hasAnyPickActions = flatActions.some((a) => a.type === "pick");
@@ -390,81 +423,84 @@ export const createLolClientContext = () => {
 
             // Clear stale role filters immediately when an ally locks that role
             // (or when the local player locks after an auto-focused role tab)
-            const activeRoleFilter = roleFilter();
-            if (
-                (activeRoleFilter !== undefined &&
-                    newlyLockedAllyRoles.has(activeRoleFilter)) ||
-                (localPlayerJustLocked && isRoleFilterAuto())
-            ) {
-                setRoleFilter(undefined);
-            }
-
-            // Auto-focus the local player's assigned role once when their active pick turn begins
-            if (
-                activeAllyPick &&
-                activeAllyPick.actorCellId === session.localPlayerCellId &&
-                activeAllyPick.id !== lastAutoFocusedPickActionId
-            ) {
-                lastAutoFocusedPickActionId = activeAllyPick.id;
-                const localIndex = session.myTeam.findIndex(
-                    (s) => s.cellId === session.localPlayerCellId,
-                );
-                const localSlot =
-                    localIndex !== -1 ? allyTeam[localIndex] : undefined;
+            if (!isAramMode) {
+                const activeRoleFilter = roleFilter();
                 if (
-                    localSlot &&
-                    !isSlotLocked(localSlot) &&
-                    localSlot.role !== undefined &&
-                    roleFilter() === undefined
+                    (activeRoleFilter !== undefined &&
+                        newlyLockedAllyRoles.has(activeRoleFilter)) ||
+                    (localPlayerJustLocked && isRoleFilterAuto())
                 ) {
-                    setRoleFilter(localSlot.role, { auto: true });
+                    setRoleFilter(undefined);
                 }
-            }
 
-            // Move selection to the next pick once all ally bans are done
-            const allyBansRemaining = flatActions.some(
-                (a) => a.type === "ban" && a.isAllyAction && !a.completed,
-            );
-            if (
-                !currentBan &&
-                !allyBansRemaining &&
-                lastSelectedBanActionId !== undefined
-            ) {
-                lastSelectedBanActionId = undefined;
-                draftChanged = true;
-            }
-
-            if (currentBan) {
-                if (currentBan.id !== lastSelectedBanActionId) {
-                    lastSelectedBanActionId = currentBan.id;
-                    select("ally", undefined, {
-                        type: "ban",
-                        resetFilters: false,
-                    });
+                // Auto-focus the local player's assigned role once when their active pick turn begins
+                if (
+                    activeAllyPick &&
+                    activeAllyPick.actorCellId === session.localPlayerCellId &&
+                    activeAllyPick.id !== lastAutoFocusedPickActionId
+                ) {
+                    lastAutoFocusedPickActionId = activeAllyPick.id;
+                    const localIndex = session.myTeam.findIndex(
+                        (s) => s.cellId === session.localPlayerCellId,
+                    );
+                    const localSlot =
+                        localIndex !== -1 ? allyTeam[localIndex] : undefined;
+                    if (
+                        localSlot &&
+                        !isSlotLocked(localSlot) &&
+                        localSlot.role !== undefined &&
+                        roleFilter() === undefined
+                    ) {
+                        setRoleFilter(localSlot.role, { auto: true });
+                    }
                 }
-            } else if (
-                selection.type === "ban" &&
-                !flatActions.some((a) => a.type === "ban" && !a.completed)
-            ) {
-                // All bans are placed, move from banning to picking
-                selectNextPick("ally", { resetFilters: false });
-            } else if (activeAllyPick && draftChanged) {
-                const index = session.myTeam.findIndex(
-                    (s) => s.cellId === activeAllyPick.actorCellId,
+
+                // Move selection to the next pick once all ally bans are done
+                const allyBansRemaining = flatActions.some(
+                    (a) =>
+                        a.type === "ban" && a.isAllyAction && !a.completed,
                 );
-                if (index !== -1) {
-                    select("ally", index, { resetFilters: false });
+                if (
+                    !currentBan &&
+                    !allyBansRemaining &&
+                    lastSelectedBanActionId !== undefined
+                ) {
+                    lastSelectedBanActionId = undefined;
+                    draftChanged = true;
                 }
-            } else if (
-                selection.type === "pick" &&
-                selection.team === "ally" &&
-                isSlotLocked(allyTeam[selection.index])
-            ) {
-                // Never leave selection stranded on a newly locked ally slot
-                // (e.g. right after locking before the opponent's turn).
-                const nextOpenAlly = getNextPick("ally");
-                if (nextOpenAlly !== -1) {
-                    select("ally", nextOpenAlly, { resetFilters: false });
+
+                if (currentBan) {
+                    if (currentBan.id !== lastSelectedBanActionId) {
+                        lastSelectedBanActionId = currentBan.id;
+                        select("ally", undefined, {
+                            type: "ban",
+                            resetFilters: false,
+                        });
+                    }
+                } else if (
+                    selection.type === "ban" &&
+                    !flatActions.some((a) => a.type === "ban" && !a.completed)
+                ) {
+                    // All bans are placed, move from banning to picking
+                    selectNextPick("ally", { resetFilters: false });
+                } else if (activeAllyPick && draftChanged) {
+                    const index = session.myTeam.findIndex(
+                        (s) => s.cellId === activeAllyPick.actorCellId,
+                    );
+                    if (index !== -1) {
+                        select("ally", index, { resetFilters: false });
+                    }
+                } else if (
+                    selection.type === "pick" &&
+                    selection.team === "ally" &&
+                    isSlotLocked(allyTeam[selection.index])
+                ) {
+                    // Never leave selection stranded on a newly locked ally slot
+                    // (e.g. right after locking before the opponent's turn).
+                    const nextOpenAlly = getNextPick("ally");
+                    if (nextOpenAlly !== -1) {
+                        select("ally", nextOpenAlly, { resetFilters: false });
+                    }
                 }
             }
 
@@ -497,7 +533,7 @@ export const createLolClientContext = () => {
                 });
             setAllAlliesLocked(nextAllAlliesLocked);
             setAutoSelfChampionKey(nextAutoSelfChampionKey);
-            setChampSelectSession(session);
+            setChampSelectSession(reconcile(session));
         });
     };
 
@@ -547,6 +583,14 @@ export const createLolClientContext = () => {
                 ]);
                 if (generation !== pollGeneration) return;
 
+                const nextLcuModeMeta = gameflow?.modeMeta ?? null;
+                setLcuModeMeta(nextLcuModeMeta);
+                const pollMode = resolveGameModeState({
+                    lcuModeMeta: nextLcuModeMeta,
+                    liveSnapshot: liveModeState(),
+                    manualMode: manualMode(),
+                }).effectiveMode;
+
                 const phase = gameflow?.phase;
                 const flowGameId = gameflow?.gameData?.gameId ?? 0;
                 const summonerIdentity = hasCurrentSummoner()
@@ -556,9 +600,21 @@ export const createLolClientContext = () => {
                       }
                     : undefined;
 
-                if (session == null) {
+                if (pollMode === "unsupported") {
                     if (prevClientState === ClientState.InChampSelect) {
                         setOwnedChampions(new Set<string>());
+                        setChampSelectSession(reconcile(createChampSelectSession()));
+                    }
+                    awaitingMatchStartCapture = false;
+                    awaitingGameIdAttach = false;
+                    activeChampSelectGameId = 0;
+                    setLocalPlayerLocked(false);
+                    setAllAlliesLocked(false);
+                    setClientState(ClientState.MainMenu);
+                } else if (session == null) {
+                    if (prevClientState === ClientState.InChampSelect) {
+                        setOwnedChampions(new Set<string>());
+                        setChampSelectSession(reconcile(createChampSelectSession()));
                     }
 
                     setLocalPlayerLocked(false);
@@ -599,32 +655,102 @@ export const createLolClientContext = () => {
                                 .map((p) => p.championKey)
                                 .filter((k): k is string => k !== undefined),
                         );
-                        const smiteInfo = extractGameflowSmiteInfo(
-                            gameflow,
-                            allyKeys,
-                            enemyKeys,
-                            summonerIdentity,
-                        );
 
-                        if (awaitingMatchStartCapture) {
-                            awaitingMatchStartCapture = false;
-                            if (isCompleteLocked5v5(allyTeam, opponentTeam)) {
-                                void saveAutoDraft(resolvedGameId, smiteInfo);
-                                awaitingGameIdAttach =
-                                    resolvedGameId === undefined;
+                        if (pollMode === "aram") {
+                            const flowAramTeams = resolveAramGameflowTeams({
+                                gameflow,
+                                summonerIdentity,
+                                allyDraftKeys: allyKeys,
+                                opponentDraftKeys: enemyKeys,
+                                knownChampionData:
+                                    aramDataset()?.championData ??
+                                    dataset()?.championData,
+                            });
+                            const saveAllyKeys =
+                                flowAramTeams.allyKeys.length === 5
+                                    ? flowAramTeams.allyKeys
+                                    : [...allyKeys];
+                            const saveEnemyKeys =
+                                flowAramTeams.opponentKeys.length === 5
+                                    ? flowAramTeams.opponentKeys
+                                    : [...enemyKeys];
+                            const localChampionKey =
+                                flowAramTeams.localChampionKey ??
+                                autoSelfChampionKey();
+
+                            if (
+                                saveAllyKeys.length === 5 &&
+                                saveEnemyKeys.length === 5
+                            ) {
+                                if (awaitingMatchStartCapture) {
+                                    awaitingMatchStartCapture = false;
+                                    void saveAutoDraft(
+                                        resolvedGameId,
+                                        undefined,
+                                        {
+                                            mode: "aram",
+                                            allyChampionKeys: saveAllyKeys,
+                                            opponentChampionKeys: saveEnemyKeys,
+                                            localChampionKey,
+                                        },
+                                    );
+                                    awaitingGameIdAttach =
+                                        resolvedGameId === undefined;
+                                } else if (
+                                    awaitingGameIdAttach &&
+                                    resolvedGameId !== undefined
+                                ) {
+                                    awaitingGameIdAttach = false;
+                                    void saveAutoDraft(
+                                        resolvedGameId,
+                                        undefined,
+                                        {
+                                            mode: "aram",
+                                            allyChampionKeys: saveAllyKeys,
+                                            opponentChampionKeys: saveEnemyKeys,
+                                            localChampionKey,
+                                        },
+                                    );
+                                }
                             }
-                        } else if (
-                            awaitingGameIdAttach &&
-                            resolvedGameId !== undefined
-                        ) {
-                            awaitingGameIdAttach = false;
-                            if (isCompleteLocked5v5(allyTeam, opponentTeam)) {
-                                void saveAutoDraft(resolvedGameId, smiteInfo);
+                        } else {
+                            const smiteInfo = extractGameflowSmiteInfo(
+                                gameflow,
+                                allyKeys,
+                                enemyKeys,
+                                summonerIdentity,
+                            );
+
+                            if (awaitingMatchStartCapture) {
+                                awaitingMatchStartCapture = false;
+                                if (
+                                    isCompleteLocked5v5(allyTeam, opponentTeam)
+                                ) {
+                                    void saveAutoDraft(
+                                        resolvedGameId,
+                                        smiteInfo,
+                                    );
+                                    awaitingGameIdAttach =
+                                        resolvedGameId === undefined;
+                                }
+                            } else if (
+                                awaitingGameIdAttach &&
+                                resolvedGameId !== undefined
+                            ) {
+                                awaitingGameIdAttach = false;
+                                if (
+                                    isCompleteLocked5v5(allyTeam, opponentTeam)
+                                ) {
+                                    void saveAutoDraft(
+                                        resolvedGameId,
+                                        smiteInfo,
+                                    );
+                                }
                             }
                         }
                     }
 
-                    // Resolve match outcome cleanly from EOG stats block + match details once available
+                    // Resolve match outcome cleanly from EOG stats block; ARAM never polls match-history details
                     const isEogPhase =
                         phase === "PreEndOfGame" ||
                         phase === "WaitingForStats" ||
@@ -637,7 +763,13 @@ export const createLolClientContext = () => {
                                 getEntriesNeedingPostGameRoles(),
                             ]);
                             if (generation !== pollGeneration) return;
-                            if (pending.length > 0 || needRoles.length > 0) {
+                            const hasPendingForCurrentMode = pending.some(
+                                (e) => getHistoryEntryMode(e) === pollMode,
+                            );
+                            if (
+                                hasPendingForCurrentMode ||
+                                (pollMode === "sr" && needRoles.length > 0)
+                            ) {
                                 const eog = await getEogStatsBlock().catch(
                                     () => null,
                                 );
@@ -648,35 +780,52 @@ export const createLolClientContext = () => {
                                 );
                                 if (outcome) {
                                     lastEogResolvedKey = eogKey;
-                                    const details = await getMatchDetails(
-                                        outcome.gameId,
-                                    ).catch(() => null);
-                                    if (generation !== pollGeneration) return;
-                                    const postGamePlayers =
-                                        extractPostGamePlayers(eog, details);
-                                    const explicitCount =
-                                        postGamePlayers.filter(
-                                            (p) =>
-                                                mapRiotPositionToRole(
-                                                    p.detectedTeamPosition ??
-                                                        p.teamPosition ??
-                                                        p.individualPosition,
-                                                ) !== undefined,
-                                        ).length;
-                                    await resolveMatchResult(
-                                        outcome.gameId,
-                                        outcome.result,
-                                        postGamePlayers,
-                                        summonerIdentity,
-                                        details !== null || explicitCount >= 8,
+                                    const matchingAram = pending.some(
+                                        (e) =>
+                                            e.gameId === outcome.gameId &&
+                                            getHistoryEntryMode(e) === "aram",
                                     );
+                                    if (pollMode === "aram" || matchingAram) {
+                                        await resolveMatchResult(
+                                            outcome.gameId,
+                                            outcome.result,
+                                        );
+                                    } else {
+                                        const details = await getMatchDetails(
+                                            outcome.gameId,
+                                        ).catch(() => null);
+                                        if (generation !== pollGeneration) return;
+                                        const postGamePlayers =
+                                            extractPostGamePlayers(
+                                                eog,
+                                                details,
+                                            );
+                                        const explicitCount =
+                                            postGamePlayers.filter(
+                                                (p) =>
+                                                    mapRiotPositionToRole(
+                                                        p.detectedTeamPosition ??
+                                                            p.teamPosition ??
+                                                            p.individualPosition,
+                                                    ) !== undefined,
+                                            ).length;
+                                        await resolveMatchResult(
+                                            outcome.gameId,
+                                            outcome.result,
+                                            postGamePlayers,
+                                            summonerIdentity,
+                                            details !== null ||
+                                                explicitCount >= 8,
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Fallback: reconcile pending gameIds & unverified post-game roles via match history
+                    // Fallback: reconcile pending gameIds & unverified post-game roles via match history (SR ONLY)
                     const shouldReconcileHistory =
+                        pollMode === "sr" &&
                         phase !== "GameStart" &&
                         phase !== "InProgress" &&
                         phase !== "Reconnect" &&
@@ -691,16 +840,23 @@ export const createLolClientContext = () => {
                         lastHistoryReconcileAt = Date.now();
                         const pending = await getPendingEntries();
                         if (generation !== pollGeneration) return;
+                        const srPending = pending.filter(
+                            (e) =>
+                                getHistoryEntryMode(e) === "sr" &&
+                                e.gameId !== undefined,
+                        );
 
-                        if (pending.some((e) => e.gameId !== undefined)) {
+                        if (srPending.length > 0) {
                             const history = await getMatchHistory().catch(
                                 () => null,
                             );
                             if (generation !== pollGeneration) return;
                             const pendingGameIds = new Set(
-                                pending
+                                srPending
                                     .map((e) => e.gameId)
-                                    .filter((id): id is number => id !== undefined),
+                                    .filter(
+                                        (id): id is number => id !== undefined,
+                                    ),
                             );
                             const outcomes = extractMatchHistoryOutcomes(
                                 history,
@@ -728,7 +884,8 @@ export const createLolClientContext = () => {
                         }
 
                         // Backfill roles cleanly if EOG settled result before /games/{gameId} indexed
-                        const stillNeedRoles = await getEntriesNeedingPostGameRoles();
+                        const stillNeedRoles =
+                            await getEntriesNeedingPostGameRoles();
                         if (generation !== pollGeneration) return;
                         for (const entry of stillNeedRoles.slice(0, 5)) {
                             if (!entry.gameId) continue;
@@ -776,7 +933,11 @@ export const createLolClientContext = () => {
                         }
                         awaitingMatchStartCapture = true;
 
-                        updateChampSelectSession(session, isNewChampSelect);
+                        updateChampSelectSession(
+                            session,
+                            isNewChampSelect,
+                            pollMode === "aram",
+                        );
                         setClientState(ClientState.InChampSelect);
                     });
                 }
@@ -784,8 +945,16 @@ export const createLolClientContext = () => {
                 setGameflowPhase(phase);
                 setGameflowSession((prev) => {
                     const next = gameflow ?? null;
-                    return buildGameflowRoleSignature(prev) ===
-                        buildGameflowRoleSignature(next)
+                    const sameModeMeta =
+                        prev?.modeMeta?.resolvedMode ===
+                            next?.modeMeta?.resolvedMode &&
+                        prev?.modeMeta?.queueId === next?.modeMeta?.queueId &&
+                        prev?.modeMeta?.rawGameMode ===
+                            next?.modeMeta?.rawGameMode &&
+                        prev?.modeMeta?.mapId === next?.modeMeta?.mapId;
+                    return sameModeMeta &&
+                        buildGameflowRoleSignature(prev) ===
+                            buildGameflowRoleSignature(next)
                         ? prev
                         : next;
                 });
@@ -795,6 +964,7 @@ export const createLolClientContext = () => {
                 setClientState(ClientState.NotFound);
                 setGameflowPhase(undefined);
                 setGameflowSession(null);
+                setLcuModeMeta(null);
                 setClientError(String(e));
             }
 
@@ -818,6 +988,7 @@ export const createLolClientContext = () => {
         setAllAlliesLocked(false);
         setGameflowPhase(undefined);
         setGameflowSession(null);
+        setLcuModeMeta(null);
         setClientState(ClientState.Disabled);
     };
 
@@ -829,6 +1000,9 @@ export const createLolClientContext = () => {
     return {
         clientState,
         champSelectSession,
+        benchEnabled,
+        benchChampions,
+        localPlayerSlotIndex,
         localPlayerLocked,
         allAlliesLocked,
         gameflowPhase,

@@ -32,8 +32,8 @@ export type QwikLolalyticsData = {
     skillOrder: Array<Array<number | string>>;
     earlyItem: Array<number[]>;
     startSet: Array<Array<number | string>>;
-    enemy_h: string[];
-    enemy: Enemy;
+    enemy_h?: string[];
+    enemy?: Enemy;
     response: Response;
 };
 
@@ -226,16 +226,20 @@ export type Sums = {
     wr: number;
 };
 
-function getDataId(objs: any) {
-    return objs
-        .findIndex(
-            (obj: any) =>
-                obj != undefined &&
-                obj["analysed"] !== undefined &&
-                obj["avgWr"] !== undefined &&
-                obj["enemy"] !== undefined,
-        )
-        .toString(36);
+function getDataId(objs: any, requireEnemy = true) {
+    const idx = objs.findIndex(
+        (obj: any) =>
+            obj != undefined &&
+            obj["analysed"] !== undefined &&
+            obj["avgWr"] !== undefined &&
+            (requireEnemy
+                ? obj["enemy"] !== undefined
+                : obj["enemy"] !== undefined || obj["header"] !== undefined),
+    );
+    if (idx < 0) {
+        throw new Error("Could not locate Qwik root payload");
+    }
+    return idx.toString(36);
 }
 
 function parseObj(objs: any[], id: string): any {
@@ -266,19 +270,39 @@ function parseObj(objs: any[], id: string): any {
     return obj;
 }
 
-function extractData(text: string): QwikLolalyticsData {
+export function extractQwikData(
+    text: string,
+    options?: { requireEnemy?: boolean },
+): QwikLolalyticsData {
     const regex =
         /<script\s+type=["']qwik\/json["'][^>]*>([\s\S]*?)<\/script>/i;
     const match = text.match(regex);
-    if (!match) {
+    if (!match?.[1]) {
         throw new Error("No match found");
     }
 
     const innerText = match[1]; // The inner content
     const json = JSON.parse(innerText);
-    const parsedData = parseObj(json.objs, getDataId(json.objs));
+    const parsedData = parseObj(
+        json.objs,
+        getDataId(json.objs, options?.requireEnemy ?? true),
+    );
 
     return parsedData;
+}
+
+function normalizeLolalyticsSlug(championId: string) {
+    const lower = championId.toLowerCase();
+    return lower === "monkeyking" ? "wukong" : lower;
+}
+
+function normalizeLolalyticsPatch(patch: string) {
+    // convert patch from ex. 12.21.1 to 12.21 (keeps "30" intact)
+    return patch.split(".").slice(0, 2).join(".");
+}
+
+function sleep(ms: number) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function getLolalyticsQwikChampion(
@@ -288,19 +312,12 @@ export async function getLolalyticsQwikChampion(
     matchupId?: string,
     matchupRole?: LolalyticsRole,
 ) {
-    championId = championId.toLowerCase();
-    if (championId === "monkeyking") {
-        championId = "wukong";
-    }
+    championId = normalizeLolalyticsSlug(championId);
     if (matchupId) {
-        matchupId = matchupId.toLowerCase();
-    }
-    if (matchupId === "monkeyking") {
-        matchupId = "wukong";
+        matchupId = normalizeLolalyticsSlug(matchupId);
     }
 
-    // convert patch from ex. 12.21.1 to 12.21
-    patch = patch.split(".").slice(0, 2).join(".");
+    patch = normalizeLolalyticsPatch(patch);
 
     const queryParams = new URLSearchParams();
     queryParams.append("tier", "emerald_plus");
@@ -328,7 +345,63 @@ export async function getLolalyticsQwikChampion(
         throw new Error("No text for lolalytics champion " + championId);
     }
 
-    const data = extractData(text);
+    return extractQwikData(text, { requireEnemy: true });
+}
 
-    return data;
+export async function getLolalyticsQwikAramChampion(
+    patch: string,
+    championId: string,
+): Promise<QwikLolalyticsData | undefined> {
+    const slug = normalizeLolalyticsSlug(championId);
+    const normalizedPatch = normalizeLolalyticsPatch(patch);
+
+    const queryParams = new URLSearchParams();
+    queryParams.append("tier", "emerald_plus");
+    queryParams.append("region", "all");
+    queryParams.append("patch", normalizedPatch);
+
+    const url = `https://lolalytics.com/lol/${slug}/aram/build/?${queryParams.toString()}`;
+    const maxAttempts = 4;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+            const res = await fetch(url, {
+                signal: AbortSignal.timeout(12_000),
+            });
+
+            if (res.status === 404) {
+                return undefined;
+            }
+
+            if (!res.ok) {
+                const retryable = res.status === 429 || res.status >= 500;
+                if (retryable && attempt < maxAttempts - 1) {
+                    const jitter = Math.random() * 200;
+                    await sleep(300 * 2 ** attempt + jitter);
+                    continue;
+                }
+                throw new Error(
+                    `Failed to fetch lolalytics ARAM champion ${url} ${res.status}`,
+                );
+            }
+
+            const text = await res.text();
+            if (!text) {
+                throw new Error(
+                    `No text for lolalytics ARAM champion ${championId}`,
+                );
+            }
+
+            return extractQwikData(text, { requireEnemy: false });
+        } catch (err) {
+            if (attempt < maxAttempts - 1) {
+                const jitter = Math.random() * 200;
+                await sleep(300 * 2 ** attempt + jitter);
+                continue;
+            }
+            throw err;
+        }
+    }
+
+    return undefined;
 }

@@ -15,7 +15,7 @@ concurrency:
 jobs:
   update-datasets:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -40,15 +40,44 @@ jobs:
           bun -e '
             import { readFileSync } from "node:fs";
             import { validateDatasetPayload } from "./packages/core/src/dataset/dataset-loader.ts";
+            import {
+              assertValidAramDatasetForPublish,
+              assertValidAramItemBuildsDataset,
+            } from "./apps/dataset/src/aram.ts";
+
+            const baseDir = `${process.env.GITHUB_WORKSPACE}/datasets-out/v5`;
             for (const name of ["current-patch", "30-days"]) {
-              const filePath = `${process.env.GITHUB_WORKSPACE}/datasets-out/v5/${name}.json`;
-              const raw = readFileSync(filePath, "utf8");
-              const parsed = JSON.parse(raw);
+              const filePath = `${baseDir}/${name}.json`;
+              const parsed = JSON.parse(readFileSync(filePath, "utf8"));
               if (!validateDatasetPayload(parsed, 120)) {
                 throw new Error(`Sanity validation failed for ${filePath}`);
               }
               console.log(`${name}.json OK: version=${parsed.version}, date=${parsed.date}, champs=${Object.keys(parsed.championData).length}`);
             }
+
+            const aramCurrent = JSON.parse(readFileSync(`${baseDir}/aram-dataset.json`, "utf8"));
+            assertValidAramDatasetForPublish(aramCurrent, "aram-dataset", 120);
+            console.log(`aram-dataset.json OK: version=${aramCurrent.version}, date=${aramCurrent.date}, champs=${Object.keys(aramCurrent.championData).length}`);
+
+            const aram30 = JSON.parse(readFileSync(`${baseDir}/aram-dataset-30-days.json`, "utf8"));
+            assertValidAramDatasetForPublish(aram30, "aram-dataset-30-days", 120);
+            if (aram30.version !== "30") {
+              throw new Error(`Expected aram-dataset-30-days version="30", got "${aram30.version}"`);
+            }
+            console.log(`aram-dataset-30-days.json OK: version=${aram30.version}, date=${aram30.date}, champs=${Object.keys(aram30.championData).length}`);
+
+            const aramBuilds = JSON.parse(readFileSync(`${baseDir}/aram-item-builds.json`, "utf8"));
+            assertValidAramItemBuildsDataset(aramBuilds, 120);
+            console.log(`aram-item-builds.json OK: version=${aramBuilds.ddragonVersion}, champs=${Object.keys(aramBuilds.builds).length}`);
+
+            const staticData = JSON.parse(readFileSync(`${baseDir}/static-game-data.json`, "utf8"));
+            if (!staticData.summonerSpells?.["32"]) {
+              throw new Error("Missing Snowball/Mark (32) in static-game-data.json summonerSpells");
+            }
+            if (!staticData.itemMeta?.["3112"]) {
+              throw new Error("Missing itemMeta[3112] (Guardian Orb) in static-game-data.json");
+            }
+            console.log(`static-game-data.json OK: spells=${Object.keys(staticData.summonerSpells).length}, itemMeta=${Object.keys(staticData.itemMeta).length}`);
           '
 
       - name: Publish clean orphan commit to datasets branch
@@ -57,8 +86,13 @@ jobs:
           rm -rf "$PUBLISH_DIR"
           mkdir -p "$PUBLISH_DIR"
           cp -r "${GITHUB_WORKSPACE}/datasets-out/v5" "$PUBLISH_DIR/v5"
+          test -s "$PUBLISH_DIR/v5/current-patch.json"
+          test -s "$PUBLISH_DIR/v5/30-days.json"
           test -s "$PUBLISH_DIR/v5/static-game-data.json"
           test -s "$PUBLISH_DIR/v5/item-builds.json"
+          test -s "$PUBLISH_DIR/v5/aram-dataset.json"
+          test -s "$PUBLISH_DIR/v5/aram-dataset-30-days.json"
+          test -s "$PUBLISH_DIR/v5/aram-item-builds.json"
 
           cd "$PUBLISH_DIR"
           git init -b datasets

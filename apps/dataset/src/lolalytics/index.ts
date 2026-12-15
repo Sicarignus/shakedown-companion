@@ -158,7 +158,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
                         : 0,
                     matchup: Object.fromEntries(
                         LOLALYTICS_ROLES.map((role) => {
-                            const data = championData.enemy[role];
+                            const data = championData.enemy?.[role];
                             if (!data) {
                                 console.warn(
                                     `Missing enemy matchup data for ${champion.id} (${role})`,

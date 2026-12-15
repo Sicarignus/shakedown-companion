@@ -15,6 +15,7 @@ import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATASET_VERSION } from "@draftgap/core/src/models/dataset/Dataset";
+import type { AramItemBuildsDataset } from "./aram";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type {
     RiotChampionFull,
@@ -387,7 +388,13 @@ export function resolveOrnnBaseItemId(
     for (const [candidateId, candidateItem] of Object.entries(allItems)) {
         if (candidateId === id) continue;
         if (isOrnnMasterworkItem(candidateId, candidateItem)) continue;
-        if (candidateItem.maps?.["11"] === false) continue;
+        if (
+            candidateItem.maps &&
+            candidateItem.maps["11"] !== true &&
+            candidateItem.maps["12"] !== true
+        ) {
+            continue;
+        }
         if (candidateItem.name.trim().toLowerCase() === targetName) {
             return candidateId;
         }
@@ -418,15 +425,26 @@ function collectSnapshotItemIds(
     }
 }
 
-function collectReferencedBuildItemIds(itemBuilds?: ItemBuildsDataset) {
+function collectReferencedBuildItemIds(
+    itemBuilds?: ItemBuildsDataset,
+    aramItemBuilds?: AramItemBuildsDataset,
+) {
     const ids = new Set<string>();
-    if (!itemBuilds) return ids;
+    if (itemBuilds) {
+        for (const champRoles of Object.values(itemBuilds.builds)) {
+            for (const roleBuild of Object.values(champRoles ?? {})) {
+                if (!roleBuild) continue;
+                collectSnapshotItemIds(roleBuild.currentPatch, ids);
+                collectSnapshotItemIds(roleBuild.thirtyDays, ids);
+            }
+        }
+    }
 
-    for (const champRoles of Object.values(itemBuilds.builds)) {
-        for (const roleBuild of Object.values(champRoles ?? {})) {
-            if (!roleBuild) continue;
-            collectSnapshotItemIds(roleBuild.currentPatch, ids);
-            collectSnapshotItemIds(roleBuild.thirtyDays, ids);
+    if (aramItemBuilds) {
+        for (const champBuild of Object.values(aramItemBuilds.builds)) {
+            if (!champBuild) continue;
+            collectSnapshotItemIds(champBuild.currentPatch, ids);
+            collectSnapshotItemIds(champBuild.thirtyDays, ids);
         }
     }
 
@@ -437,17 +455,19 @@ export function buildItemMetaMap(
     ddragonItems: Record<string, RiotItem>,
     itemHasteMap: Record<string, StaticItemHasteData>,
     itemBuilds?: ItemBuildsDataset,
+    aramItemBuilds?: AramItemBuildsDataset,
 ) {
     const itemMeta: Record<string, StaticItemMeta> = {};
     const queue: string[] = [
-        ...collectReferencedBuildItemIds(itemBuilds),
+        ...collectReferencedBuildItemIds(itemBuilds, aramItemBuilds),
         ...Object.keys(itemHasteMap),
     ];
 
     for (const [id, item] of Object.entries(ddragonItems)) {
         if (
             isOrnnMasterworkItem(id, item) ||
-            (item.maps?.["11"] === true && (item.gold?.total ?? 0) > 0)
+            ((item.maps?.["11"] === true || item.maps?.["12"] === true) &&
+                (item.gold?.total ?? 0) > 0)
         ) {
             queue.push(id);
         }
@@ -729,7 +749,13 @@ export function buildSummonerSpellsMap(
 ) {
     const result: Record<string, StaticSummonerSpell> = {};
     for (const [rawId, spell] of Object.entries(summonerSpells)) {
-        if (spell.modes && !spell.modes.includes("CLASSIC")) continue;
+        if (
+            spell.modes &&
+            !spell.modes.includes("CLASSIC") &&
+            !spell.modes.includes("ARAM")
+        ) {
+            continue;
+        }
         const numericKey = String(spell.key).trim();
         if (!numericKey) continue;
         const spellId = spell.id ?? rawId;
@@ -762,6 +788,7 @@ export function buildStaticGameData({
     cdragonById,
     skillOrders,
     itemBuilds,
+    aramItemBuilds,
     runes = [],
     summonerSpells = {},
     cdragonPerks,
@@ -773,6 +800,7 @@ export function buildStaticGameData({
     cdragonById: Record<string, CDragonChampion | undefined>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
     itemBuilds?: ItemBuildsDataset;
+    aramItemBuilds?: AramItemBuildsDataset;
     runes?: readonly RiotRunePath[];
     summonerSpells?: Record<string, RiotSummonerSpell>;
     cdragonPerks?: readonly CDragonPerkEntry[];
@@ -830,7 +858,12 @@ export function buildStaticGameData({
     }
 
     const itemHasteMap = buildItemHasteMap(items);
-    const itemMeta = buildItemMetaMap(items, itemHasteMap, itemBuilds);
+    const itemMeta = buildItemMetaMap(
+        items,
+        itemHasteMap,
+        itemBuilds,
+        aramItemBuilds,
+    );
     const runeTrees = buildRuneTreesMap(runes);
     const statShards = buildStatShardsMap(cdragonPerks);
     const runeMeta = buildRuneMetaMap(runes, statShards);
@@ -858,6 +891,7 @@ export async function generateStaticGameData({
     items,
     skillOrders,
     itemBuilds,
+    aramItemBuilds,
     runes = [],
     summonerSpells = {},
 }: {
@@ -866,6 +900,7 @@ export async function generateStaticGameData({
     items: Record<string, RiotItem>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
     itemBuilds?: ItemBuildsDataset;
+    aramItemBuilds?: AramItemBuildsDataset;
     runes?: readonly RiotRunePath[];
     summonerSpells?: Record<string, RiotSummonerSpell>;
 }) {
@@ -891,6 +926,7 @@ export async function generateStaticGameData({
         cdragonById,
         skillOrders,
         itemBuilds,
+        aramItemBuilds,
         runes,
         summonerSpells,
         cdragonPerks,

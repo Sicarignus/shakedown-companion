@@ -108,7 +108,7 @@ export function resolveSnapshotInventoryIds(params: {
         LiveGameSnapshot,
         "phase" | "activePlayerTeam" | "activePlayerRiotId" | "players"
     >;
-    championData: Record<string, ChampionData> | undefined;
+    championData: Record<string, Pick<ChampionData, "id" | "name">> | undefined;
 }): number[] {
     const { champId, isSelf, snap, championData } = params;
     if (!champId || snap.phase !== "in_game" || !championData) {

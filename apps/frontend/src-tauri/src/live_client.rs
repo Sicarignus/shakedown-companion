@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::game_mode::{classify_game_mode, AppGameMode};
+
 const LIVE_CLIENT_URL: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(1500);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(3000);
@@ -73,6 +75,9 @@ pub struct LiveGameEvent {
 pub struct LiveGameSnapshot {
     pub phase: LiveGamePhase,
     pub game_time: f64,
+    pub game_mode: Option<String>,
+    pub map_number: Option<u32>,
+    pub detected_mode: Option<AppGameMode>,
     pub active_player_team: Option<String>,
     pub active_player_riot_id: Option<String>,
     pub active_player_runes: Option<LiveRunes>,
@@ -85,6 +90,9 @@ impl LiveGameSnapshot {
         Self {
             phase: LiveGamePhase::NotInGame,
             game_time: 0.0,
+            game_mode: None,
+            map_number: None,
+            detected_mode: None,
             active_player_team: None,
             active_player_riot_id: None,
             active_player_runes: None,
@@ -239,6 +247,10 @@ struct RawLiveEvent {
 struct RawGameData {
     #[serde(rename = "gameTime")]
     game_time: f64,
+    #[serde(rename = "gameMode")]
+    game_mode: Option<String>,
+    #[serde(rename = "mapNumber")]
+    map_number: Option<u32>,
 }
 
 struct LiveGameInner {
@@ -582,7 +594,19 @@ pub(crate) fn parse_all_game_data(
         })
         .unwrap_or_default();
 
-    let game_time = raw.game_data.map(|gd| gd.game_time).unwrap_or(0.0);
+    let (game_time, game_mode, map_number) = match raw.game_data {
+        Some(gd) => (
+            gd.game_time,
+            gd.game_mode
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            gd.map_number.filter(|&n| n > 0),
+        ),
+        None => (0.0, None, None),
+    };
+    let detected_mode = Some(classify_game_mode(None, game_mode.as_deref(), map_number));
     let has_game_start = events.iter().any(|ev| ev.event_name == "GameStart");
     let phase = if game_time > 0.1 || has_game_start {
         LiveGamePhase::InGame
@@ -593,6 +617,9 @@ pub(crate) fn parse_all_game_data(
     let snapshot = LiveGameSnapshot {
         phase,
         game_time,
+        game_mode,
+        map_number,
+        detected_mode,
         active_player_team,
         active_player_riot_id,
         active_player_runes,
@@ -758,8 +785,15 @@ mod tests {
     #[test]
     fn serializes_snapshot_with_expected_camel_case_and_snake_case_contract() {
         let snapshot = LiveGameSnapshot::not_in_game();
+        assert_eq!(snapshot.detected_mode, None);
+        assert_eq!(snapshot.game_mode, None);
+        assert_eq!(snapshot.map_number, None);
+
         let serialized = serde_json::to_string(&snapshot).unwrap();
         assert!(serialized.contains("\"phase\":\"not_in_game\""));
+        assert!(serialized.contains("\"gameMode\":null"));
+        assert!(serialized.contains("\"mapNumber\":null"));
+        assert!(serialized.contains("\"detectedMode\":null"));
         assert!(serialized.contains("\"activePlayerTeam\":null"));
         assert!(serialized.contains("\"activePlayerRunes\":null"));
     }
@@ -922,5 +956,59 @@ mod tests {
         let running_json = sample_live_json(0.15, false);
         let running_snap = parse_all_game_data(&running_json).unwrap();
         assert_eq!(running_snap.phase, LiveGamePhase::InGame);
+        assert_eq!(running_snap.game_mode, None);
+        assert_eq!(running_snap.map_number, None);
+        assert_eq!(running_snap.detected_mode, Some(AppGameMode::Unsupported));
+    }
+
+    #[test]
+    fn detects_game_mode_from_live_client_game_data() {
+        let aram_json = r#"{
+            "activePlayer": { "riotId": "Howling#EUW" },
+            "allPlayers": [],
+            "events": { "Events": [] },
+            "gameData": { "gameTime": 12.5, "gameMode": "ARAM", "mapNumber": 12 }
+        }"#;
+        let aram_snap = parse_all_game_data(aram_json).unwrap();
+        assert_eq!(aram_snap.phase, LiveGamePhase::InGame);
+        assert_eq!(aram_snap.game_mode.as_deref(), Some("ARAM"));
+        assert_eq!(aram_snap.map_number, Some(12));
+        assert_eq!(aram_snap.detected_mode, Some(AppGameMode::Aram));
+        let aram_serialized = serde_json::to_string(&aram_snap).unwrap();
+        assert!(aram_serialized.contains("\"gameMode\":\"ARAM\""));
+        assert!(aram_serialized.contains("\"mapNumber\":12"));
+        assert!(aram_serialized.contains("\"detectedMode\":\"aram\""));
+
+        let sr_json = r#"{
+            "activePlayer": { "riotId": "Rift#EUW" },
+            "allPlayers": [],
+            "events": { "Events": [] },
+            "gameData": { "gameTime": 0.0, "gameMode": "CLASSIC", "mapNumber": 11 }
+        }"#;
+        let sr_snap = parse_all_game_data(sr_json).unwrap();
+        assert_eq!(sr_snap.phase, LiveGamePhase::Loading);
+        assert_eq!(sr_snap.detected_mode, Some(AppGameMode::Sr));
+
+        let pt_json = r#"{
+            "activePlayer": { "riotId": "Lab#EUW" },
+            "allPlayers": [],
+            "events": { "Events": [] },
+            "gameData": { "gameTime": 5.0, "gameMode": "PRACTICETOOL", "mapNumber": 11 }
+        }"#;
+        let pt_snap = parse_all_game_data(pt_json).unwrap();
+        assert_eq!(pt_snap.detected_mode, Some(AppGameMode::Sr));
+
+        let kiwi_json = r#"{
+            "activePlayer": { "riotId": "Mayhem#EUW" },
+            "allPlayers": [],
+            "events": { "Events": [] },
+            "gameData": { "gameTime": 45.0, "gameMode": "KIWI", "mapNumber": 12 }
+        }"#;
+        let kiwi_snap = parse_all_game_data(kiwi_json).unwrap();
+        assert_eq!(kiwi_snap.game_mode.as_deref(), Some("KIWI"));
+        assert_eq!(kiwi_snap.map_number, Some(12));
+        assert_eq!(kiwi_snap.detected_mode, Some(AppGameMode::Unsupported));
+        let kiwi_serialized = serde_json::to_string(&kiwi_snap).unwrap();
+        assert!(kiwi_serialized.contains("\"detectedMode\":\"unsupported\""));
     }
 }

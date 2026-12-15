@@ -1,3 +1,7 @@
+import type {
+    AramDataset,
+    AramItemBuildsDataset,
+} from "../types/Aram";
 import {
     JSXElement,
     createContext,
@@ -41,6 +45,41 @@ function isValidStaticGameData(data: unknown): data is StaticGameData {
 function isValidItemBuildsDataset(data: unknown): data is ItemBuildsDataset {
     if (!data || typeof data !== "object") return false;
     const candidate = data as Partial<ItemBuildsDataset>;
+    return (
+        typeof candidate.ddragonVersion === "string" &&
+        candidate.ddragonVersion.trim() !== "" &&
+        Boolean(candidate.builds && typeof candidate.builds === "object")
+    );
+}
+
+function isValidAramDataset(data: unknown): data is AramDataset {
+    if (!data || typeof data !== "object") return false;
+    const candidate = data as Partial<AramDataset>;
+    if (
+        typeof candidate.version !== "string" ||
+        candidate.version.trim() === ""
+    ) {
+        return false;
+    }
+    if (
+        typeof candidate.date !== "string" ||
+        Number.isNaN(Date.parse(candidate.date))
+    ) {
+        return false;
+    }
+    if (!candidate.championData || typeof candidate.championData !== "object") {
+        return false;
+    }
+    return Object.values(candidate.championData).some(
+        (champ) => typeof champ?.games === "number" && champ.games > 0,
+    );
+}
+
+function isValidAramItemBuildsDataset(
+    data: unknown,
+): data is AramItemBuildsDataset {
+    if (!data || typeof data !== "object") return false;
+    const candidate = data as Partial<AramItemBuildsDataset>;
     return (
         typeof candidate.ddragonVersion === "string" &&
         candidate.ddragonVersion.trim() !== "" &&
@@ -108,6 +147,14 @@ class StaticGameDataRef {
 
 class ItemBuildsRef {
     constructor(readonly value: ItemBuildsDataset) {}
+}
+
+class AramDatasetRef {
+    constructor(readonly value: AramDataset) {}
+}
+
+class AramItemBuildsRef {
+    constructor(readonly value: AramItemBuildsDataset) {}
 }
 
 function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
@@ -202,12 +249,35 @@ function normalizeItemBuildsDataset(data: ItemBuildsDataset): ItemBuildsDataset 
     };
 }
 
+function normalizeAramItemBuildsDataset(
+    data: AramItemBuildsDataset,
+): AramItemBuildsDataset {
+    const normalizedBuilds: AramItemBuildsDataset["builds"] = {};
+    for (const [champId, rawEntry] of Object.entries(data.builds ?? {})) {
+        const normalized = normalizeRoleBuildEntry(rawEntry);
+        if (normalized) {
+            normalizedBuilds[champId] = normalized;
+        }
+    }
+
+    return {
+        updatedAt: data.updatedAt,
+        ddragonVersion: data.ddragonVersion,
+        mode: "aram",
+        builds: normalizedBuilds,
+    };
+}
+
 // Module-level so the reference is stable and Solid Query memoizes the result.
 const selectDatasetRef = (dataset: Dataset) => new DatasetRef(dataset);
 const selectStaticGameDataRef = (data: StaticGameData) =>
     new StaticGameDataRef(data);
 const selectItemBuildsRef = (data: ItemBuildsDataset) =>
     new ItemBuildsRef(normalizeItemBuildsDataset(data));
+const selectAramDatasetRef = (dataset: AramDataset) =>
+    new AramDatasetRef(dataset);
+const selectAramItemBuildsRef = (data: AramItemBuildsDataset) =>
+    new AramItemBuildsRef(normalizeAramItemBuildsDataset(data));
 
 function createDatasetQuery(name: DatasetName) {
     return createQuery(() => ({
@@ -251,16 +321,58 @@ function createItemBuildsQuery() {
     }));
 }
 
+function createAramDatasetQuery(
+    keySuffix: "current-patch" | "30-days",
+    filename: "aram-dataset.json" | "aram-dataset-30-days.json",
+) {
+    return createQuery(() => ({
+        queryKey: ["dataset", DATASET_VERSION, "aram", keySuffix, "v1"],
+        queryFn: () =>
+            fetchAuxJsonWithFallback(filename, isValidAramDataset),
+        select: selectAramDatasetRef,
+        gcTime: Infinity,
+        refetchOnWindowFocus: false,
+        retry: 0,
+    }));
+}
+
+function createAramItemBuildsQuery() {
+    return createQuery(() => ({
+        queryKey: ["dataset", DATASET_VERSION, "aram-item-builds", "v1"],
+        queryFn: () =>
+            fetchAuxJsonWithFallback(
+                "aram-item-builds.json",
+                isValidAramItemBuildsDataset,
+            ),
+        select: selectAramItemBuildsRef,
+        gcTime: Infinity,
+        refetchOnWindowFocus: false,
+        retry: 0,
+    }));
+}
+
 function createDatasetContext() {
     const datasetQuery = createDatasetQuery("current-patch");
     const dataset30DaysQuery = createDatasetQuery("30-days");
     const staticGameDataQuery = createStaticGameDataQuery();
     const itemBuildsQuery = createItemBuildsQuery();
+    const aramDatasetQuery = createAramDatasetQuery(
+        "current-patch",
+        "aram-dataset.json",
+    );
+    const aramDataset30DaysQuery = createAramDatasetQuery(
+        "30-days",
+        "aram-dataset-30-days.json",
+    );
+    const aramItemBuildsQuery = createAramItemBuildsQuery();
 
     const dataset = () => datasetQuery.data?.value;
     const dataset30Days = () => dataset30DaysQuery.data?.value;
     const staticGameData = () => staticGameDataQuery.data?.value;
     const itemBuilds = () => itemBuildsQuery.data?.value;
+    const aramDataset = () => aramDatasetQuery.data?.value;
+    const aramDataset30Days = () => aramDataset30DaysQuery.data?.value;
+    const aramItemBuilds = () => aramItemBuildsQuery.data?.value;
 
     const isError = () =>
         (datasetQuery.isError && !datasetQuery.data) ||
@@ -269,6 +381,16 @@ function createDatasetContext() {
     const isLoaded = () =>
         dataset() !== undefined && dataset30Days() !== undefined;
 
+    const isAramError = () =>
+        (aramDatasetQuery.isError && !aramDatasetQuery.data) ||
+        (aramDataset30DaysQuery.isError && !aramDataset30DaysQuery.data) ||
+        (aramItemBuildsQuery.isError && !aramItemBuildsQuery.data);
+
+    const isAramLoading = () =>
+        (aramDatasetQuery.isPending && !aramDatasetQuery.data) ||
+        (aramDataset30DaysQuery.isPending && !aramDataset30DaysQuery.data) ||
+        (aramItemBuildsQuery.isPending && !aramItemBuildsQuery.data);
+
     return {
         dataset,
         dataset30Days,
@@ -276,6 +398,11 @@ function createDatasetContext() {
         itemBuilds,
         isLoaded,
         isError,
+        aramDataset,
+        aramDataset30Days,
+        aramItemBuilds,
+        isAramLoading,
+        isAramError,
     };
 }
 

@@ -10,9 +10,13 @@ import { createStore, reconcile } from "solid-js/store";
 import { Role } from "@draftgap/core/src/models/Role";
 import { Team } from "@draftgap/core/src/models/Team";
 import type { DraftHistoryEntry } from "@draftgap/core/src/draft/history";
+import type { AppDraftHistoryEntry } from "../types/Aram";
+import { findSlotClashTargets } from "../utils/aramSync";
+import { getHistoryEntryMode } from "../utils/historyMode";
 import { useDraftView } from "./DraftViewContext";
 import { useDataset } from "./DatasetContext";
 import { useDraftFilters } from "./DraftFiltersContext";
+import { useGameMode } from "./GameModeContext";
 
 export type TeamPick = {
     championKey: string | undefined;
@@ -62,9 +66,14 @@ const toTeamBans = (championKeys: (string | undefined)[] = []) =>
     Array.from({ length: 5 }, (_, i) => championKeys[i]);
 
 export function createDraftContext() {
-    const { dataset } = useDataset();
+    const { dataset, aramDataset } = useDataset();
     const { setCurrentDraftView, currentDraftView } = useDraftView();
     const { resetDraftFilters } = useDraftFilters();
+    const { effectiveMode } = useGameMode();
+
+    const isKnownChampion = (championKey: string) =>
+        dataset()?.championData[championKey] !== undefined ||
+        aramDataset()?.championData[championKey] !== undefined;
 
     const [allyTeam, setAllyTeam] = createStore<TeamPicks>([
         emptyPick(),
@@ -181,16 +190,16 @@ export function createDraftContext() {
     }
 
     function fixClashes(team: Team, championKey: string, index: number) {
-        for (const [slotTeam, teamPicks] of [
-            ["ally", allyTeam] as const,
-            ["opponent", opponentTeam] as const,
-        ]) {
-            for (let i = 0; i < teamPicks.length; i++) {
-                if (slotTeam === team && i === index) continue;
-                if (teamPicks[i].championKey === championKey) {
-                    resetChampion(slotTeam, i, { preserveLcuRole: true });
-                }
-            }
+        const clashTargets = findSlotClashTargets({
+            allyTeam,
+            opponentTeam,
+            team,
+            championKey,
+            index,
+            allowCrossTeamMirrors: effectiveMode() === "aram",
+        });
+        for (const target of clashTargets) {
+            resetChampion(target.team, target.index, { preserveLcuRole: true });
         }
     }
 
@@ -227,10 +236,7 @@ export function createDraftContext() {
         } = {},
     ) {
         batch(() => {
-            if (
-                championKey &&
-                dataset()?.championData[championKey] === undefined
-            ) {
+            if (championKey && !isKnownChampion(championKey)) {
                 return;
             }
 
@@ -279,6 +285,7 @@ export function createDraftContext() {
             }
 
             if (
+                effectiveMode() === "sr" &&
                 draftFinished() &&
                 updateView &&
                 currentDraftView().type === "draft"
@@ -303,10 +310,7 @@ export function createDraftContext() {
         if (team === "opponent") return;
 
         batch(() => {
-            if (
-                championKey &&
-                dataset()?.championData[championKey] === undefined
-            ) {
+            if (championKey && !isKnownChampion(championKey)) {
                 return;
             }
 
@@ -344,10 +348,7 @@ export function createDraftContext() {
         },
     ) {
         batch(() => {
-            if (
-                championKey &&
-                dataset()?.championData[championKey] === undefined
-            ) {
+            if (championKey && !isKnownChampion(championKey)) {
                 return;
             }
 
@@ -402,6 +403,7 @@ export function createDraftContext() {
             });
 
             if (
+                effectiveMode() === "sr" &&
                 isLocked &&
                 updateView &&
                 draftFinished() &&
@@ -578,7 +580,10 @@ export function createDraftContext() {
         });
     };
 
-    const loadDraftFromHistory = (entry: DraftHistoryEntry) => {
+    const loadDraftFromHistory = (
+        entry: DraftHistoryEntry | AppDraftHistoryEntry,
+    ) => {
+        if (getHistoryEntryMode(entry) !== "sr") return;
         const toTeamPicks = (
             slots: DraftHistoryEntry["allyTeam"],
         ): TeamPicks => [

@@ -4,6 +4,7 @@ import type {
     LiveGameSnapshot as CoreLiveGameSnapshot,
     LivePlayerData as CoreLivePlayerData,
 } from "@draftgap/core/src/builds/types";
+import type { AppGameMode } from "../types/Aram";
 
 export type LiveRunes = {
     keystoneId?: number | null;
@@ -25,6 +26,9 @@ export type LivePlayerData = CoreLivePlayerData & {
 };
 
 export type LiveGameSnapshot = Omit<CoreLiveGameSnapshot, "players"> & {
+    gameMode?: string | null;
+    mapNumber?: number | null;
+    detectedMode?: AppGameMode | null;
     activePlayerRunes?: LiveRunes | null;
     players: LivePlayerData[];
 };

@@ -44,11 +44,59 @@ export async function getDataset({ name }: { name: string }) {
     return JSON.parse(body) as Dataset;
 }
 
+export async function storeJsonArtifact({
+    filename,
+    serializedBody,
+    outputDir,
+    label,
+}: {
+    filename: string;
+    serializedBody: string;
+    outputDir?: string;
+    label?: string;
+}) {
+    const byteLength = Buffer.byteLength(serializedBody, "utf8");
+    const displayLabel = label ?? filename;
+
+    if (outputDir) {
+        const versionDir = join(outputDir, `v${DATASET_VERSION}`);
+        mkdirSync(versionDir, { recursive: true });
+        const filePath = join(versionDir, filename);
+        writeFileSync(filePath, serializedBody, "utf8");
+        if (!existsSync(filePath) || statSync(filePath).size === 0) {
+            throw new Error(
+                `Failed to write ${displayLabel} file at ${filePath}`,
+            );
+        }
+        console.log(
+            `Wrote ${displayLabel} ${filePath} of size ${bytesToHumanReadable(byteLength)}`,
+        );
+        return filePath;
+    }
+
+    const params = {
+        Bucket: process.env.S3_BUCKET || "draftgap",
+        Key: `datasets/v${DATASET_VERSION}/${filename}`,
+        Body: serializedBody,
+        ContentType: "application/json",
+    } satisfies PutObjectCommandInput;
+    await getS3Client().send(new PutObjectCommand(params));
+
+    console.log(
+        `Stored ${displayLabel} ${params.Bucket}/${params.Key} of size ${bytesToHumanReadable(byteLength)}`,
+    );
+    return undefined;
+}
+
 export async function storeDataset(
     dataset: Dataset,
-    { name, outputDir }: { name: string; outputDir?: string },
+    {
+        name,
+        outputDir,
+        minChampions = MIN_VALID_CHAMPIONS,
+    }: { name: string; outputDir?: string; minChampions?: number },
 ) {
-    assertValidDatasetForPublish(dataset, name);
+    assertValidDatasetForPublish(dataset, name, minChampions);
 
     const serializedBody = JSON.stringify(dataset);
     const byteLength = Buffer.byteLength(serializedBody, "utf8");

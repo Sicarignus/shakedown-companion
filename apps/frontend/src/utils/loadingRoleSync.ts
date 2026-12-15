@@ -18,7 +18,7 @@ function normalizeAlphaNumeric(value: string) {
 
 export function resolveDatasetChampionKey(
     player: LivePlayerData,
-    championData: Record<string, ChampionData>,
+    championData: Record<string, Pick<ChampionData, "id" | "name">>,
 ) {
     const strippedRaw = player.rawChampionName
         .replace(RAW_CHAMPION_PREFIX, "")

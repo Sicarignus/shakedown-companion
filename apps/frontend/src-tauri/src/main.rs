@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+mod game_mode;
 mod live_client;
 
 use std::process::{Command, Stdio};
@@ -151,6 +152,7 @@ pub(crate) async fn fetch_lcu_response(
     // 403: transient endpoints can be forbidden when not in that client state
     let is_optional_endpoint = path.starts_with("lol-champ-select/")
         || path.starts_with("lol-gameflow/")
+        || path.starts_with("lol-lobby/")
         || path.starts_with("lol-end-of-game/")
         || path.starts_with("lol-match-history/");
 
@@ -184,7 +186,8 @@ pub(crate) async fn fetch_lcu_response(
 async fn get_champ_select_session(
     state: tauri::State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    get_lcu_response(&state, "lol-champ-select/v1/session").await
+    let session = get_lcu_response(&state, "lol-champ-select/v1/session").await?;
+    Ok(game_mode::normalize_champ_select_session(session))
 }
 
 #[tauri::command]
@@ -199,7 +202,17 @@ async fn get_pickable_champion_ids(state: tauri::State<'_, AppState>) -> Result<
 
 #[tauri::command]
 async fn get_gameflow_session(state: tauri::State<'_, AppState>) -> Result<Value, String> {
-    get_lcu_response(&state, "lol-gameflow/v1/session").await
+    let session = get_lcu_response(&state, "lol-gameflow/v1/session").await?;
+    let lobby = if game_mode::needs_lobby_fallback(&session) {
+        get_lcu_response(&state, "lol-lobby/v2/lobby").await.ok()
+    } else {
+        None
+    };
+
+    Ok(game_mode::enrich_gameflow_session(
+        session,
+        lobby.as_ref(),
+    ))
 }
 
 #[tauri::command]

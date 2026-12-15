@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+    ARAM_BUILD_EXTRACTION_OPTIONS,
     extractEarlySkillOrder,
     extractRoleBuildSnapshot,
     extractSkillMaxOrders,
@@ -1222,5 +1223,65 @@ describe("item-builds extraction", () => {
             { order: ["R", "W", "Q"], games: 2318, pickrate: 0.1788, winrate: 0.497 },
             { order: ["R", "E", "Q"], games: 1528, pickrate: 0.1179, winrate: 0.543 },
         ]);
+    });
+
+    it("keeps SR support-slot shift and Classic spell filtering isolated from ARAM options", () => {
+        const itemsWithMaps: Record<string, RiotItem> = {
+            ...mockDdragonItems,
+            "3865": { ...mockDdragonItems["3865"]!, maps: { "11": true, "12": false } },
+            "3869": { ...mockDdragonItems["3869"]!, maps: { "11": true, "12": false } },
+            "3112": { name: "Guardian's Orb", gold: { total: 950 }, maps: { "11": true, "12": true } },
+            "126697": { name: "Hubris", gold: { total: 2950 }, maps: { "11": false, "12": true } },
+        };
+        const spellsWithSnowball: Record<string, RiotSummonerSpell> = {
+            ...mockSums,
+            SummonerSnowball: { id: "SummonerSnowball", key: "32", name: "Mark", modes: ["ARAM"] },
+        };
+        const qwik = {
+            header: { n: 2000 },
+            startSet: [["3112_2003", 54.0, 40.0, 800]],
+            boots: [[3020, 52.0, 75.0, 1500]],
+            supportItem: [[3869, 53.0, 35.0, 700]],
+            builtBootSet3: [["126697_3020_3089", 56.0, 12.0, 240]],
+            item1: [
+                [3869, 53.0, 35.0, 700],
+                [126697, 55.0, 30.0, 600],
+                [6655, 52.0, 25.0, 500],
+            ],
+            item2: [
+                [3089, 54.0, 40.0, 800],
+                [4645, 53.0, 25.0, 500],
+            ],
+            item3: [
+                [3157, 55.0, 35.0, 700],
+                [4646, 52.0, 20.0, 400],
+            ],
+            item4: [[3135, 54.0, 20.0, 400]],
+            item5: [[3102, 55.0, 15.0, 300]],
+            spells: [
+                ["4_32", 55.0, 60.0, 1200],
+                ["4_14", 51.0, 30.0, 600],
+            ],
+        } as unknown as QwikLolalyticsData;
+
+        const srSnap = extractRoleBuildSnapshot(qwik, itemsWithMaps, mockRunes, spellsWithSnowball)!;
+        expect(srSnap.supportUpgrades?.map((u) => u.itemId)).toEqual(["3869"]);
+        expect(srSnap.summoners.map((s) => s.spellIds)).toEqual([["4", "14"]]);
+        expect(srSnap.coreBuilds.flatMap((c) => c.itemIds)).not.toContain("126697");
+
+        const aramSnap = extractRoleBuildSnapshot(
+            qwik,
+            itemsWithMaps,
+            mockRunes,
+            spellsWithSnowball,
+            undefined,
+            ARAM_BUILD_EXTRACTION_OPTIONS,
+        )!;
+        expect(aramSnap.supportUpgrades).toBeUndefined();
+        expect(aramSnap.summoners.map((s) => s.spellIds)).toEqual([
+            ["4", "32"],
+            ["4", "14"],
+        ]);
+        expect(aramSnap.coreBuilds.flatMap((c) => c.itemIds)).toContain("126697");
     });
 });

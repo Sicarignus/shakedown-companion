@@ -22,6 +22,7 @@ export type BuildCardRenderInput = {
     champAlias: string;
     champName: string;
     role: Role | null;
+    modeLabel?: string;
     patch: string;
     ddragonVersion: string;
     resolvedBuild: ResolvedRoleBuild;
@@ -296,10 +297,13 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
     let metaX = padX + 56;
     const metaY = 54;
 
-    if (input.role !== null) {
-        const rLabel = SHORT_ROLE_LABELS[input.role];
+    const pillLabel =
+        input.role !== null
+            ? SHORT_ROLE_LABELS[input.role]
+            : input.modeLabel;
+    if (pillLabel) {
         ctx.font = `600 10.5px ${FONT_SANS}`;
-        const rw = ctx.measureText(rLabel).width + 12;
+        const rw = ctx.measureText(pillLabel).width + 12;
         fillStrokeRoundedRect(
             ctx,
             metaX,
@@ -307,12 +311,14 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
             rw,
             18,
             4,
-            "#171A23",
-            "rgba(255, 255, 255, 0.1)",
+            input.role !== null ? "#171A23" : "#142033",
+            input.role !== null
+                ? "rgba(255, 255, 255, 0.1)"
+                : "rgba(56, 189, 248, 0.35)",
         );
-        ctx.fillStyle = "#93C5FD";
+        ctx.fillStyle = input.role !== null ? "#93C5FD" : "#BAE6FD";
         ctx.textAlign = "center";
-        ctx.fillText(rLabel, metaX + rw / 2, metaY + 0.5);
+        ctx.fillText(pillLabel, metaX + rw / 2, metaY + 0.5);
         metaX += rw + 10;
     }
 

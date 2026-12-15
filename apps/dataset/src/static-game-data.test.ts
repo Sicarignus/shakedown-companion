@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { AramItemBuildsDataset } from "./aram";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type { RiotChampionFull, RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
 import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
@@ -471,6 +472,13 @@ describe("static-game-data generation", () => {
                 modes: ["CLASSIC", "ARAM"],
                 image: { full: "SummonerFlash.png" },
             },
+            SummonerSnowball: {
+                id: "SummonerSnowball",
+                key: "32",
+                name: "Mark",
+                modes: ["KIWI", "ARAM"],
+                image: { full: "SummonerSnowball.png" },
+            },
             SummonerBarrier_Jade: {
                 id: "SummonerBarrier_Jade",
                 key: "721",
@@ -506,6 +514,12 @@ describe("static-game-data generation", () => {
             id: "SummonerFlash",
             name: "Flash",
             icon: "SummonerFlash.png",
+        });
+        expect(sums["32"]).toEqual({
+            key: "32",
+            id: "SummonerSnowball",
+            name: "Mark",
+            icon: "SummonerSnowball.png",
         });
         expect(sums["721"]).toBeUndefined();
     });
@@ -679,5 +693,86 @@ describe("static-game-data generation", () => {
         expect(abilityMeta["17"]?.spells[2]?.costBurn).toBeUndefined();
         expect(abilityMeta["17"]?.spells[2]?.rangeBurn).toBeUndefined();
         expect(abilityMeta["17"]?.spells[3]?.cooldownBurn).toBe("35/30/25");
+    });
+
+    it("includes Map-12 items (Guardian's Orb 3112, ARAM Hubris 126697) and aramItemBuilds references in itemMeta without polluting skillOrders", () => {
+        const items: Record<string, RiotItem> = {
+            "1052": {
+                name: "Amplifying Tome",
+                gold: { total: 400 },
+                maps: { "11": true, "12": true },
+                image: { full: "1052.png" },
+            },
+            "3112": {
+                name: "Guardian's Orb",
+                gold: { total: 950 },
+                maps: { "11": true, "12": true },
+                image: { full: "3112.png" },
+            },
+            "2051": {
+                name: "Guardian's Horn",
+                gold: { total: 950 },
+                maps: { "11": true, "12": true },
+                image: { full: "2051.png" },
+            },
+            "126697": {
+                name: "Hubris",
+                gold: { total: 2950 },
+                from: ["1052"],
+                maps: { "11": false, "12": true },
+                image: { full: "126697.png" },
+            },
+            "7099": {
+                name: "ARAM Ornn Upgrade",
+                gold: { total: 2950 },
+                requiredAlly: "Ornn",
+                maps: { "11": false, "12": true },
+                image: { full: "7099.png" },
+            },
+        };
+
+        const aramBuilds: AramItemBuildsDataset = {
+            updatedAt: "2026-12-15T12:00:00.000Z",
+            ddragonVersion: "16.24.1",
+            mode: "aram",
+            builds: {
+                "99": {
+                    currentPatch: {
+                        games: 1500,
+                        starters: [{ itemIds: ["3112"], games: 500, pickrate: 0.33, winrate: 0.54 }],
+                        boots: [],
+                        coreBuilds: [
+                            {
+                                label: "MOST_POPULAR",
+                                itemIds: ["126697", "126697", "126697"],
+                                games: 300,
+                                pickrate: 0.2,
+                                winrate: 0.55,
+                            },
+                        ],
+                        situational: [],
+                        earlySkillOrder: ["E", "Q", "W", "E", "E", "R"],
+                        skillMaxOrders: [{ order: ["E", "Q", "W"], games: 1000, pickrate: 0.67, winrate: 0.54 }],
+                        runePages: [],
+                        summoners: [{ spellIds: ["4", "32"], games: 900, pickrate: 0.6, winrate: 0.55 }],
+                    },
+                },
+            },
+        };
+
+        const staticData = buildStaticGameData({
+            ddragonVersion: "16.24.1",
+            championsFull: [],
+            items,
+            cdragonById: {},
+            skillOrders: { "99": { "2": ["Q", "E", "W"] } },
+            aramItemBuilds: aramBuilds,
+        });
+
+        expect(staticData.itemMeta["3112"]?.name).toBe("Guardian's Orb");
+        expect(staticData.itemMeta["2051"]?.name).toBe("Guardian's Horn");
+        expect(staticData.itemMeta["126697"]?.from).toEqual(["1052"]);
+        expect(staticData.itemMeta["1052"]?.name).toBe("Amplifying Tome");
+        expect(staticData.skillOrders["99"]).toEqual({ "2": ["Q", "E", "W"] });
     });
 });

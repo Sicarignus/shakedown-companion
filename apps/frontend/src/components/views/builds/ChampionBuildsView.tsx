@@ -29,6 +29,7 @@ import { tooltip } from "../../../directives/tooltip";
 import type { BuildSelectionTarget } from "../../../utils/liveBuildMatch";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";
+import { LoadingIcon } from "../../icons/LoadingIcon";
 import {
     AbilityRichTooltipContent,
     ItemRichTooltipContent,
@@ -249,10 +250,15 @@ type Props = {
     equippedRunes?: LiveRunes | null;
     equippedSummonerSpellIds?: readonly number[] | null;
     inventoryIds?: readonly number[];
+    isAram?: boolean;
+    disableStaticSkillFallback?: boolean;
+    buildsDatasetAvailable?: boolean;
+    buildsLoading?: boolean;
 };
 
 export function ChampionBuildsView(props: Props) {
-    const { dataset, staticGameData, itemBuilds } = useDataset();
+    const { dataset, staticGameData, itemBuilds, aramItemBuilds, aramDataset } =
+        useDataset();
 
     const [runesExpanded, setRunesExpanded] = createSignal(
         untrack(() => props.mode === "champ_select"),
@@ -270,13 +276,16 @@ export function ChampionBuildsView(props: Props) {
 
     const ddragonVersion = () =>
         staticGameData()?.ddragonVersion ??
-        itemBuilds()?.ddragonVersion ??
+        (props.isAram
+            ? (aramItemBuilds()?.ddragonVersion ?? aramDataset()?.version)
+            : itemBuilds()?.ddragonVersion) ??
         dataset()?.version ??
         "";
 
     const itemMeta = () => staticGameData()?.itemMeta ?? {};
 
     const skillOrder = createMemo(() => {
+        if (props.disableStaticSkillFallback) return undefined;
         const staticData = staticGameData();
         if (!props.champId || !staticData) return undefined;
         const orders = staticData.skillOrders[props.champId];
@@ -1203,19 +1212,38 @@ export function ChampionBuildsView(props: Props) {
         );
     };
 
+    const hasBuildsDataset = () =>
+        props.buildsDatasetAvailable !== undefined
+            ? props.buildsDatasetAvailable
+            : Boolean(itemBuilds());
+
     return (
         <section class="flex flex-col gap-3 min-w-0">
             <Show
-                when={itemBuilds()}
+                when={hasBuildsDataset()}
                 fallback={
-                    <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center">
-                        <p class="text-sm font-semibold text-zinc-200">
-                            Item Builds Unavailable
-                        </p>
-                        <p class="mt-1 text-xs text-zinc-400">
-                            Could not load item build statistics right now.
-                        </p>
-                    </div>
+                    <Show
+                        when={props.buildsLoading}
+                        fallback={
+                            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center">
+                                <p class="text-sm font-semibold text-zinc-200">
+                                    {props.isAram
+                                        ? "ARAM Item Builds Unavailable"
+                                        : "Item Builds Unavailable"}
+                                </p>
+                                <p class="mt-1 text-xs text-zinc-400">
+                                    {props.isAram
+                                        ? "Could not load Classic ARAM item build statistics right now."
+                                        : "Could not load item build statistics right now."}
+                                </p>
+                            </div>
+                        }
+                    >
+                        <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 flex flex-col items-center gap-2 text-zinc-400">
+                            <LoadingIcon class="animate-spin h-6 w-6" />
+                            <p class="text-xs">Loading ARAM item builds…</p>
+                        </div>
+                    </Show>
                 }
             >
                 <Show

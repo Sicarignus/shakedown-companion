@@ -9,8 +9,13 @@ import { winrateToRating } from "@draftgap/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
 import { useDraft } from "../../../contexts/DraftContext";
+import { useGameMode } from "../../../contexts/GameModeContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
 import { tooltip } from "../../../directives/tooltip";
+import {
+    computeAramTeamDamageBalance,
+    toEnemyTeamDamageSummary,
+} from "../../../utils/aramBench";
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
 import {
     type MatchCalloutTone,
@@ -43,12 +48,16 @@ function readCollapsedPreference() {
 }
 
 export function MatchBriefCard() {
-    const { dataset, dataset30Days, staticGameData } = useDataset();
+    const { dataset, dataset30Days, aramDataset, aramDataset30Days, staticGameData } =
+        useDataset();
+    const { effectiveMode } = useGameMode();
     const { snapshot } = useLiveGame();
     const { opponentTeam } = useDraft();
     const { allyTeamComp, opponentTeamComp, allyDraftAnalysis } =
         useDraftAnalysis();
     const [collapsed, setCollapsed] = createSignal(readCollapsedPreference());
+
+    const isAramMode = () => effectiveMode() === "aram";
 
     const toggleCollapsed = () => {
         const next = !collapsed();
@@ -64,8 +73,12 @@ export function MatchBriefCard() {
     };
 
     const enemyRoster = createMemo(() => {
-        const currDataset = dataset();
-        if (!currDataset) return [];
+        const champData = isAramMode()
+            ? (aramDataset()?.championData ??
+              aramDataset30Days()?.championData ??
+              dataset()?.championData)
+            : dataset()?.championData;
+        if (!champData) return [];
         const staticChamps = staticGameData()?.champions;
 
         const snap = snapshot();
@@ -79,17 +92,16 @@ export function MatchBriefCard() {
         if (snap.activePlayerTeam && snap.players.length > 0) {
             for (const p of snap.players) {
                 if (p.team === snap.activePlayerTeam) continue;
-                const key = resolveDatasetChampionKey(
-                    p,
-                    currDataset.championData,
-                );
+                const key = resolveDatasetChampionKey(p, champData);
                 if (!key) continue;
-                const champ = currDataset.championData[key];
+                const champ = champData[key];
                 const alias =
                     staticChamps?.[key]?.alias ?? champ?.id ?? p.championName;
                 inputs.push({
                     championKey: key,
-                    role: mapRiotPositionToRole(p.position) ?? null,
+                    role: isAramMode()
+                        ? null
+                        : (mapRiotPositionToRole(p.position) ?? null),
                     alias,
                     displayName: champ ? champ.name : p.championName,
                 });
@@ -99,11 +111,11 @@ export function MatchBriefCard() {
         if (inputs.length === 0) {
             for (const slot of opponentTeam) {
                 if (!slot.championKey || slot.hovered) continue;
-                const champ = currDataset.championData[slot.championKey];
+                const champ = champData[slot.championKey];
                 if (!champ) continue;
                 inputs.push({
                     championKey: slot.championKey,
-                    role: slot.role ?? null,
+                    role: isAramMode() ? null : (slot.role ?? null),
                     alias: staticChamps?.[slot.championKey]?.alias ?? champ.id,
                     displayName: champ.name,
                 });
@@ -114,9 +126,22 @@ export function MatchBriefCard() {
     });
 
     const enemyDamageSummary = createMemo(() => {
-        const currDataset = dataset();
         const roster = enemyRoster();
-        if (!currDataset || roster.length === 0) return undefined;
+        if (roster.length === 0) return undefined;
+
+        if (isAramMode()) {
+            const balance = computeAramTeamDamageBalance(
+                roster.map((r) => r.championKey),
+                aramDataset(),
+                aramDataset30Days(),
+            );
+            return balance.validChampions > 0
+                ? toEnemyTeamDamageSummary(balance)
+                : undefined;
+        }
+
+        const currDataset = dataset();
+        if (!currDataset) return undefined;
         return summarizeTeamDamageProfile(roster, currDataset, dataset30Days());
     });
 
@@ -126,13 +151,14 @@ export function MatchBriefCard() {
 
     const hasValid5v5Teams = createMemo(
         () =>
+            !isAramMode() &&
             allyTeamComp().size >= 3 &&
             opponentTeamComp().size >= 3 &&
             allyDraftAnalysis() !== undefined,
     );
 
     const scalingCurve = createMemo(() => {
-        if (!hasValid5v5Teams()) return undefined;
+        if (isAramMode() || !hasValid5v5Teams()) return undefined;
         return computeSmoothedScalingCurve(
             allyTeamComp(),
             opponentTeamComp(),
@@ -168,23 +194,33 @@ export function MatchBriefCard() {
                     <h2 class="text-sm font-semibold text-zinc-100 truncate">
                         Match Brief
                     </h2>
-                    <span
-                        data-tooltip-delay="100"
-                        class="px-2 py-0.5 rounded text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none cursor-default"
-                        // @ts-ignore
-                        use:tooltip={{
-                            placement: "top",
-                            content: () => (
-                                <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
-                                    Automatic 30D Blend applies sample-weighted
-                                    30-day stabilization for small
-                                    current-patch samples (&lt; 1,000 games).
-                                </span>
-                            ),
-                        }}
+                    <Show
+                        when={!isAramMode()}
+                        fallback={
+                            <span class="px-2 py-0.5 rounded bg-[#142033] border border-sky-400/35 text-[11px] font-medium text-sky-200 leading-none">
+                                ARAM
+                            </span>
+                        }
                     >
-                        30D Blend
-                    </span>
+                        <span
+                            data-tooltip-delay="100"
+                            class="px-2 py-0.5 rounded text-[11px] font-medium text-amber-300/85 bg-amber-400/10 border border-amber-400/20 leading-none cursor-default"
+                            // @ts-ignore
+                            use:tooltip={{
+                                placement: "top",
+                                content: () => (
+                                    <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
+                                        Automatic 30D Blend applies
+                                        sample-weighted 30-day stabilization for
+                                        small current-patch samples (&lt; 1,000
+                                        games).
+                                    </span>
+                                ),
+                            }}
+                        >
+                            30D Blend
+                        </span>
+                    </Show>
                 </div>
 
                 <div class="flex items-center gap-2 ml-auto shrink-0">
@@ -230,9 +266,14 @@ export function MatchBriefCard() {
                 </div>
             </div>
 
-            {/* 3-Segment Content */}
+            {/* Match Brief Content (3 segments in SR, 2 segments in ARAM) */}
             <Show when={!collapsed()}>
-                <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.06]">
+                <div
+                    class={cn(
+                        "grid grid-cols-1 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.06]",
+                        isAramMode() ? "lg:grid-cols-2" : "lg:grid-cols-3",
+                    )}
+                >
                     {/* Segment 1: Calm Team Diagnosis */}
                     <div class="px-4 py-2.5 flex flex-col justify-center gap-1 min-w-0">
                         <span class="text-[11px] font-medium text-zinc-400">
@@ -358,8 +399,9 @@ export function MatchBriefCard() {
                         </Show>
                     </div>
 
-                    {/* Segment 3: Mini Power Curve */}
-                    <div class="px-4 py-2.5 flex flex-col justify-center gap-1 min-w-0">
+                    {/* Segment 3: Mini Power Curve (SR only) */}
+                    <Show when={!isAramMode()}>
+                        <div class="px-4 py-2.5 flex flex-col justify-center gap-1 min-w-0">
                         <Show
                             when={scalingCurve()}
                             fallback={
@@ -418,7 +460,8 @@ export function MatchBriefCard() {
                                 );
                             }}
                         </Show>
-                    </div>
+                        </div>
+                    </Show>
                 </div>
             </Show>
         </section>

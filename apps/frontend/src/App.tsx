@@ -22,15 +22,19 @@ import { arrowPath, cog_6Tooth, questionMarkCircle } from "solid-heroicons/solid
 import AnalysisView from "./components/views/analysis/AnalysisView";
 import DraftHistoryView from "./components/views/history/DraftHistoryView";
 import { LolClientStatusBadge } from "./components/draft/LolClientStatusBadge";
+import { AramModeBadge } from "./components/draft/AramModeBadge";
 import { ClientState, useLolClient } from "./contexts/LolClientContext";
 import { FilterMenu } from "./components/draft/FilterMenu";
 import { formatDistance } from "date-fns";
 import { ViewTabs } from "./components/common/ViewTabs";
 import { UpdateBanner } from "./components/common/UpdateBanner";
 import { BuildsView } from "./components/views/builds/BuildsView";
+import { AramDraftView } from "./components/views/aram/AramDraftView";
+import { UnsupportedModeView } from "./components/views/unsupported/UnsupportedModeView";
 import { useDraftView } from "./contexts/DraftViewContext";
 import { useUser } from "./contexts/UserContext";
 import { useDataset } from "./contexts/DatasetContext";
+import { useGameMode } from "./contexts/GameModeContext";
 import { LoadingIcon } from "./components/icons/LoadingIcon";
 import { Dialog } from "./components/common/Dialog";
 import SettingsDialog from "./components/dialogs/SettingsDialog";
@@ -57,6 +61,10 @@ import {
     buildGameflowRoleSignature,
     computeGameflowLoadingRoleSyncPlan,
 } from "./utils/matchPhase";
+import {
+    computeAramGameflowTeamSyncPlan,
+    computeAramLiveTeamSyncPlan,
+} from "./utils/aramSync";
 import { tooltip } from "./directives/tooltip";
 import { useTooltip } from "./contexts/TooltipContext";
 // eslint-disable-next-line
@@ -71,7 +79,9 @@ const App: Component = () => {
         setShowTeamsInGame,
         toggleShowTeamsInGame,
     } = useDraftView();
-    const { dataset, dataset30Days, isLoaded, isError } = useDataset();
+    const { dataset, dataset30Days, aramDataset, isLoaded, isError } =
+        useDataset();
+    const { effectiveMode } = useGameMode();
     const { analysisPick, setAnalysisPick, showAnalysisPick } =
         useDraftAnalysis();
     const {
@@ -101,12 +111,23 @@ const App: Component = () => {
     const { hidePopover } = useTooltip();
 
     const isBanning = () => selection.type === "ban";
+    const isSrMode = () => effectiveMode() === "sr";
+    const isAramMode = () => effectiveMode() === "aram";
+    const isUnsupportedMode = () => effectiveMode() === "unsupported";
     const isDraftTab = () => currentDraftView().type === "draft";
     const isBuildsTab = () => currentDraftView().type === "builds";
     const isHistoryTab = () => currentDraftView().type === "history";
     const isInGame = () => phase() === "in_game";
     const shouldCollapseTeams = () =>
         isBuildsTab() && isInGame() && !showTeamsInGame();
+
+    createEffect(() => {
+        if (isAramMode() && currentDraftView().type === "analysis") {
+            setCurrentDraftView({
+                type: phase() === "not_in_game" ? "draft" : "builds",
+            });
+        }
+    });
 
     const hasDraftEntries = () =>
         allyTeam.some((p) => p.championKey !== undefined) ||
@@ -151,6 +172,10 @@ const App: Component = () => {
             prevAutoBuildsGameId = gameId;
         }
 
+        if (effectiveMode() !== "sr") {
+            return;
+        }
+
         if (
             currentPhase === "not_in_game" &&
             ownLocked &&
@@ -180,20 +205,57 @@ const App: Component = () => {
     let lastAppliedGameflowRoleSignature = "";
 
     const syncGameflowRolesIfNeeded = () => {
+        const mode = untrack(effectiveMode);
+        if (mode === "unsupported") return;
+
         const currentPhase = untrack(phase);
         const currFlow = untrack(gameflowSession);
         const sig = untrack(gameflowRoleSignature);
         const currDataset = untrack(dataset);
         const currFullDataset = untrack(dataset30Days);
+        const currAramDataset = untrack(aramDataset);
 
         if (
             (currentPhase !== "loading" && currentPhase !== "in_game") ||
             !currFlow ||
             !sig ||
-            !currDataset ||
-            !currFullDataset ||
             sig === lastAppliedGameflowRoleSignature
         ) {
+            return;
+        }
+
+        if (mode === "aram") {
+            const knownChampData =
+                currAramDataset?.championData ?? currDataset?.championData;
+            if (!knownChampData) return;
+
+            const aramPlan = computeAramGameflowTeamSyncPlan({
+                gameflow: currFlow,
+                summonerIdentity: untrack(hasCurrentSummoner)
+                    ? {
+                          summonerId: currentSummoner.summonerId,
+                          puuid: currentSummoner.puuid,
+                      }
+                    : undefined,
+                knownChampionData: knownChampData,
+                allyTeam,
+                opponentTeam,
+            });
+
+            lastAppliedGameflowRoleSignature = sig;
+
+            if (aramPlan.hydrateTeams) {
+                clearLoadedEntry();
+                hydrateLiveTeams(
+                    aramPlan.hydrateTeams.ally,
+                    aramPlan.hydrateTeams.opponent,
+                    { clearBans: true },
+                );
+            }
+            return;
+        }
+
+        if (!currDataset || !currFullDataset) {
             return;
         }
 
@@ -237,17 +299,23 @@ const App: Component = () => {
     };
 
     createEffect(() => {
+        const mode = effectiveMode();
         const currentPhase = phase();
         const sig = gameflowRoleSignature();
         const currDataset = dataset();
         const currFullDataset = dataset30Days();
+        const currAramDataset = aramDataset();
 
-        if (currentPhase === "not_in_game" || !sig) {
+        if (mode === "unsupported" || currentPhase === "not_in_game" || !sig) {
             lastAppliedGameflowRoleSignature = "";
             return;
         }
 
-        if (!currDataset || !currFullDataset) return;
+        if (mode === "aram") {
+            if (!currAramDataset && !currDataset) return;
+        } else if (!currDataset || !currFullDataset) {
+            return;
+        }
         syncGameflowRolesIfNeeded();
     });
 
@@ -257,25 +325,55 @@ const App: Component = () => {
     let lastAppliedPositionSignature = "";
 
     createEffect(() => {
+        const mode = effectiveMode();
         const currentPhase = phase();
         const sig = livePositionSignature();
         const currDataset = dataset();
         const currFullDataset = dataset30Days();
+        const currAramDataset = aramDataset();
 
-        if (currentPhase === "not_in_game" || !sig) {
+        if (mode === "unsupported" || currentPhase === "not_in_game" || !sig) {
             lastAppliedPositionSignature = "";
             return;
         }
 
-        if (
-            !currDataset ||
-            !currFullDataset ||
-            sig === lastAppliedPositionSignature
-        ) {
+        if (sig === lastAppliedPositionSignature) {
             return;
         }
 
         const currSnapshot = untrack(snapshot);
+
+        if (mode === "aram") {
+            const champLookup =
+                currAramDataset?.championData ?? currDataset?.championData;
+            if (!champLookup) return;
+
+            const aramPlan = untrack(() =>
+                computeAramLiveTeamSyncPlan({
+                    snapshot: currSnapshot,
+                    championData: champLookup,
+                    allyTeam,
+                    opponentTeam,
+                }),
+            );
+
+            lastAppliedPositionSignature = sig;
+
+            if (aramPlan.hydrateTeams) {
+                clearLoadedEntry();
+                hydrateLiveTeams(
+                    aramPlan.hydrateTeams.ally,
+                    aramPlan.hydrateTeams.opponent,
+                    { clearBans: true },
+                );
+            }
+            return;
+        }
+
+        if (!currDataset || !currFullDataset) {
+            return;
+        }
+
         const plan = untrack(() =>
             computeLoadingRoleSyncPlan(
                 currSnapshot,
@@ -317,6 +415,7 @@ const App: Component = () => {
     let matchEnteredInGameSeq: number | undefined;
 
     createEffect(() => {
+        const mode = effectiveMode();
         const currentPhase = phase();
         const csState = clientState();
         const flowPhase = gameflowPhase();
@@ -340,6 +439,10 @@ const App: Component = () => {
             return;
         }
 
+        if (mode === "unsupported") {
+            return;
+        }
+
         if (currentPhase === "in_game") {
             matchEnteredInGameSeq = matchSeq;
             autoSwitchedAnalysisMatchSeq = matchSeq;
@@ -359,9 +462,10 @@ const App: Component = () => {
         ) {
             autoSwitchedAnalysisMatchSeq = matchSeq;
             syncGameflowRolesIfNeeded();
+            const targetView = mode === "aram" ? "builds" : "analysis";
             const viewType = untrack(() => currentDraftView().type);
-            if (viewType !== "analysis") {
-                setCurrentDraftView({ type: "analysis" });
+            if (viewType !== targetView) {
+                setCurrentDraftView({ type: targetView });
             }
         }
     });
@@ -385,20 +489,35 @@ const App: Component = () => {
         }
     };
 
+    const activePatchDataset = () =>
+        isAramMode() && aramDataset() ? aramDataset() : dataset();
+
     const timeAgo = () =>
-        dataset()
-            ? formatDistance(new Date(dataset()!.date), new Date(), {
-                  addSuffix: true,
-              })
+        activePatchDataset()
+            ? formatDistance(
+                  new Date(activePatchDataset()!.date),
+                  new Date(),
+                  {
+                      addSuffix: true,
+                  },
+              )
             : "";
 
-    const viewTabs = () =>
-        [
+    const viewTabs = () => {
+        if (isAramMode()) {
+            return [
+                { label: "Draft", value: "draft" },
+                { label: "Builds", value: "builds" },
+                { label: "History", value: "history" },
+            ] as const;
+        }
+        return [
             { label: "Draft", value: "draft" },
             { label: "Builds", value: "builds" },
             { label: "Analysis", value: "analysis" },
             { label: "History", value: "history" },
         ] as const;
+    };
 
     return (
         <div
@@ -436,15 +555,17 @@ const App: Component = () => {
                 </div>
 
                 <div class="hidden md:flex justify-self-center">
-                    <ViewTabs
-                        tabs={viewTabs()}
-                        selected={currentDraftView().type}
-                        onChange={(type) => setCurrentDraftView({ type })}
-                    />
+                    <Show when={!isUnsupportedMode()}>
+                        <ViewTabs
+                            tabs={viewTabs()}
+                            selected={currentDraftView().type}
+                            onChange={(type) => setCurrentDraftView({ type })}
+                        />
+                    </Show>
                 </div>
 
                 <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 justify-self-end">
-                    <Show when={dataset()}>
+                    <Show when={activePatchDataset()}>
                         <span
                             class="hidden lg:inline-flex items-center text-xs text-zinc-400 tabular-nums whitespace-nowrap px-1 cursor-default"
                             // @ts-ignore
@@ -453,15 +574,16 @@ const App: Component = () => {
                                 placement: "bottom",
                             }}
                         >
-                            Patch {formatPatch(dataset()?.version)}
+                            Patch {formatPatch(activePatchDataset()?.version)}
                         </span>
                     </Show>
 
+                    <AramModeBadge />
                     <LolClientStatusBadge />
 
                     <button
                         type="button"
-                        disabled={!hasDraftEntries()}
+                        disabled={!hasDraftEntries() || isUnsupportedMode()}
                         class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] hover:border-white/[0.14] text-xs font-medium text-zinc-200 transition-colors disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
                         onClick={() => {
                             hidePopover();
@@ -516,13 +638,13 @@ const App: Component = () => {
 
             <UpdateBanner />
 
-            {/* Portrait & narrow window (< 1180px) compact horizontal team strip */}
-            <Show when={isMobileLayout() && !isHistoryTab()}>
+            {/* Portrait & narrow window (< 1180px) compact horizontal team strip (SR only) */}
+            <Show when={isSrMode() && isMobileLayout() && !isHistoryTab()}>
                 <MobileTeamStrip collapsed={shouldCollapseTeams()} />
             </Show>
 
             <main class="flex-1 min-h-0 flex overflow-hidden">
-                <Show when={!isMobileLayout() && !isHistoryTab()}>
+                <Show when={isSrMode() && !isMobileLayout() && !isHistoryTab()}>
                     <TeamSidebar
                         team="ally"
                         collapsed={shouldCollapseTeams()}
@@ -536,6 +658,46 @@ const App: Component = () => {
                     }}
                 >
                     <Switch>
+                        <Match when={isUnsupportedMode()}>
+                            <UnsupportedModeView />
+                        </Match>
+                        <Match when={isAramMode()}>
+                            <div class="flex flex-col flex-1 min-h-full">
+                                <Switch>
+                                    <Match
+                                        when={
+                                            currentDraftView().type === "builds"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto overflow-x-hidden">
+                                            <BuildsView
+                                                showTeamsInGame={
+                                                    showTeamsInGame
+                                                }
+                                                onToggleShowTeams={
+                                                    toggleShowTeamsInGame
+                                                }
+                                            />
+                                        </div>
+                                    </Match>
+                                    <Match
+                                        when={
+                                            currentDraftView().type ===
+                                            "history"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto">
+                                            <DraftHistoryView />
+                                        </div>
+                                    </Match>
+                                    <Match when={true}>
+                                        <div class="h-full overflow-y-auto">
+                                            <AramDraftView />
+                                        </div>
+                                    </Match>
+                                </Switch>
+                            </div>
+                        </Match>
                         <Match when={isError()}>
                             <div class="flex justify-center items-center h-full text-base font-medium text-rose-400">
                                 An unexpected error occurred. Please try again
@@ -640,7 +802,7 @@ const App: Component = () => {
                     </Switch>
                 </div>
 
-                <Show when={!isMobileLayout() && !isHistoryTab()}>
+                <Show when={isSrMode() && !isMobileLayout() && !isHistoryTab()}>
                     <TeamSidebar
                         team="opponent"
                         collapsed={shouldCollapseTeams()}
@@ -648,7 +810,7 @@ const App: Component = () => {
                 </Show>
             </main>
 
-            <Show when={isPhoneLayout()}>
+            <Show when={isPhoneLayout() && !isUnsupportedMode()}>
                 <nav class="bg-[#101218] border-t border-white/[0.06] flex shrink-0">
                     <For each={viewTabs()}>
                         {(tab) => (

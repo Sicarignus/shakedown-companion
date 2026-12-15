@@ -1,3 +1,5 @@
+import type { LcuModeMeta, LolChampSelectBenchChampion } from "./Aram";
+
 export type LolChampSelectChampSelectSession = {
     actions: LolChampSelectChampSelectAction[][];
     allowBattleBoost: boolean;
@@ -6,6 +8,7 @@ export type LolChampSelectChampSelectSession = {
     allowSkinSelection: boolean;
     bans: LolChampSelectChampSelectBans;
     benchChampionIds: number[];
+    benchChampions?: LolChampSelectBenchChampion[];
     benchEnabled: boolean;
     boostableSkinCount: number;
     chatDetails: LolChampSelectChampSelectChatRoomDetails;
@@ -136,9 +139,11 @@ export type LolGameflowSession = {
     phase?: string;
     gameData?: {
         gameId?: number;
+        isCustomGame?: boolean;
         teamOne?: LolGameflowPlayerSelection[];
         teamTwo?: LolGameflowPlayerSelection[];
     };
+    modeMeta?: LcuModeMeta;
 };
 
 // lol-end-of-game/v1/eog-stats-block

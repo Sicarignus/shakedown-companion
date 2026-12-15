@@ -21,11 +21,15 @@ import {
     normalizeActivePlayerRunes,
 } from "../utils/liveBuildMatch";
 import { resolveEffectiveMatchPhase } from "../utils/matchPhase";
+import { useGameMode } from "./GameModeContext";
 import { useLolClient } from "./LolClientContext";
 
 const EMPTY_LIVE_SNAPSHOT: LiveGameSnapshot = {
     phase: "not_in_game",
     gameTime: 0,
+    gameMode: null,
+    mapNumber: null,
+    detectedMode: null,
     activePlayerTeam: null,
     activePlayerRiotId: null,
     activePlayerRunes: null,
@@ -36,9 +40,20 @@ const EMPTY_LIVE_SNAPSHOT: LiveGameSnapshot = {
 function createLiveGameContext() {
     const { isDesktop } = useMedia();
     const { gameflowPhase } = useLolClient();
+    const { setLiveModeState } = useGameMode();
     const [snapshot, setSnapshot] = createSignal<LiveGameSnapshot>(
         EMPTY_LIVE_SNAPSHOT,
     );
+
+    const applySnapshot = (next: LiveGameSnapshot) => {
+        setSnapshot(next);
+        setLiveModeState({
+            phase: next.phase,
+            gameMode: next.gameMode ?? null,
+            mapNumber: next.mapNumber ?? null,
+            detectedMode: next.detectedMode ?? null,
+        });
+    };
 
     const liveApiPhase = createMemo(() => snapshot().phase);
 
@@ -77,7 +92,7 @@ function createLiveGameContext() {
         void listenLiveGameUpdates((next) => {
             if (disposed) return;
             receivedEvent = true;
-            setSnapshot(next);
+            applySnapshot(next);
         })
             .then((fn) => {
                 if (disposed) {
@@ -91,7 +106,7 @@ function createLiveGameContext() {
         void getLiveGameSnapshot()
             .then((initial) => {
                 if (disposed || receivedEvent) return;
-                setSnapshot(initial);
+                applySnapshot(initial);
             })
             .catch(() => undefined);
     });
