@@ -1,5 +1,5 @@
 {
-    "$schema": "../node_modules/@tauri-apps/cli/schema.json",
+    "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "build": {
         "beforeBuildCommand": "bun run build",
         "beforeDevCommand": "bun run dev",
@@ -12,7 +12,8 @@
     "bundle": {
         "active": true,
         "category": "DeveloperTool",
-        "copyright": "",
+        "publisher": "Shakedown",
+        "copyright": "Copyright © 2026 Shakedown Contributors",
         "targets": [
             "nsis"
         ],
@@ -22,6 +23,7 @@
             "icons/32x32.png",
             "icons/128x128.png",
             "icons/128x128@2x.png",
+            "icons/icon.icns",
             "icons/icon.ico"
         ],
         "windows": {
@@ -29,10 +31,11 @@
             "digestAlgorithm": "sha256",
             "timestampUrl": "",
             "nsis": {
-                "installMode": "currentUser"
+                "installMode": "currentUser",
+                "installerIcon": "icons/icon.ico"
             }
         },
-        "longDescription": "",
+        "longDescription": "Shakedown is a League of Legends desktop companion for live draft analysis, champion synergies, matchups, ARAM bench swaps, and real-time build, rune, and spell tracking.",
         "macOS": {
             "entitlements": null,
             "exceptionDomain": "",
@@ -41,7 +44,7 @@
             "signingIdentity": null
         },
         "resources": [],
-        "shortDescription": "",
+        "shortDescription": "League of Legends Drafting & Live Build Companion",
         "linux": {
             "deb": {
                 "depends": []
@@ -51,7 +54,7 @@
     "productName": "Shakedown",
     "mainBinaryName": "Shakedown",
     "version": "1.5.1",
-    "identifier": "com.draftgap",
+    "identifier": "com.shakedown.app",
     "plugins": {
         "updater": {
             "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQxNkEwQUU0NDVERkM1MDcKUldRSHhkOUY1QXBxMGJ3cVJ5RkdsdDFJUVlHNFlTbWV5MGZ5alBtZzlMeEJSblZOV1dHcG1Ec3UK",

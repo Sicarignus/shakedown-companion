@@ -7,7 +7,7 @@ import {
     exclamationTriangle,
 } from "solid-heroicons/solid";
 import { JSX } from "solid-js/jsx-runtime";
-import { Team } from "@draftgap/core/src/models/Team";
+import { Team } from "@shakedown/core/src/models/Team";
 import { tooltip } from "../../../directives/tooltip";
 import { RatingText } from "../../common/RatingText";
 import {

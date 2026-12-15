@@ -1,5 +1,5 @@
-import type { ResolvedRoleBuild, StaticGameData } from "@draftgap/core/src/builds/types";
-import type { Role } from "@draftgap/core/src/models/Role";
+import type { ResolvedRoleBuild, StaticGameData } from "@shakedown/core/src/builds/types";
+import type { Role } from "@shakedown/core/src/models/Role";
 import type { LiveRunes } from "../api/live-api";
 import type { BuildCardRenderInput } from "./buildCardCanvas";
 import {

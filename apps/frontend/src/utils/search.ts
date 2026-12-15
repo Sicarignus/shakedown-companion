@@ -1,4 +1,4 @@
-import { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
+import { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
 
 function normalizeSearch(str: string) {
     return str.replaceAll(/[^a-zA-Z0-9]/g, "").toLowerCase();

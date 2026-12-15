@@ -2,8 +2,8 @@ import { Show } from "solid-js";
 import {
     formatSignedDelta,
     type DraftInsights,
-} from "@draftgap/core/src/draft/analysis-view";
-import type { Team } from "@draftgap/core/src/models/Team";
+} from "@shakedown/core/src/draft/analysis-view";
+import type { Team } from "@shakedown/core/src/models/Team";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { cn } from "../../../utils/style";
 import { ChampionIcon } from "../../icons/ChampionIcon";

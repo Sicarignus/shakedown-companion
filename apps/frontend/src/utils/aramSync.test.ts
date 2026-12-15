@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
 import {

@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import type { RoleBuildSnapshot } from "@draftgap/core/src/builds";
+import type { RoleBuildSnapshot } from "@shakedown/core/src/builds";
 import type { AramChampionStats, AramDataset } from "../types/Aram";
 import {
     ARAM_MAX_SKEW_PENALTY,

@@ -2,8 +2,8 @@ import type {
     RunePageEntry,
     StaticGameData,
     SummonerPairEntry,
-} from "@draftgap/core/src/builds/types";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
+} from "@shakedown/core/src/builds/types";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
 import type { LiveGameSnapshot, LiveRunes } from "../api/live-api";
 import { resolveDatasetChampionKey } from "./loadingRoleSync";
 import { matchesActiveRiotId } from "./matchPhase";

@@ -5,6 +5,7 @@ import {
     createSignal,
     JSX,
     onCleanup,
+    untrack,
     useContext,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
@@ -24,9 +25,9 @@ import {
     extractPostGamePlayers,
     isCompleteLocked5v5,
     mapRiotPositionToRole,
-} from "@draftgap/core/src/draft/history";
-import { Role } from "@draftgap/core/src/models/Role";
-import { Team } from "@draftgap/core/src/models/Team";
+} from "@shakedown/core/src/draft/history";
+import { Role } from "@shakedown/core/src/models/Role";
+import { Team } from "@shakedown/core/src/models/Team";
 import type { LolChampSelectBenchChampion } from "../types/Aram";
 import {
     LolChampSelectChampSelectPlayerSelection,
@@ -38,13 +39,14 @@ import {
     resolveAramGameflowTeams,
     shouldClearDraftOnGameflowTransition,
 } from "../utils/aramSync";
-import { resolveGameModeState } from "../utils/gameMode";
+import { areLcuModeMetasEqual, resolveGameModeState } from "../utils/gameMode";
 import { getHistoryEntryMode } from "../utils/historyMode";
 import { buildGameflowRoleSignature } from "../utils/matchPhase";
 import { useDataset } from "./DatasetContext";
 import { isSlotLocked, useDraft } from "./DraftContext";
 import { useDraftFilters } from "./DraftFiltersContext";
 import { useDraftHistory } from "./DraftHistoryContext";
+import { useDraftView } from "./DraftViewContext";
 import { useGameMode } from "./GameModeContext";
 import { useMedia } from "../hooks/useMedia";
 
@@ -106,6 +108,7 @@ export type ClientState = (typeof ClientState)[keyof typeof ClientState];
 export const createLolClientContext = () => {
     const { isDesktop } = useMedia();
     const { dataset, aramDataset } = useDataset();
+    const { currentDraftView } = useDraftView();
     const {
         setLcuModeMeta,
         setChampSelectBenchEnabled,
@@ -490,12 +493,16 @@ export const createLolClientContext = () => {
                     draftChanged = true;
                 }
 
+                const shouldUpdateView =
+                    untrack(() => currentDraftView().type) === "draft";
+
                 if (currentBan) {
                     if (currentBan.id !== lastSelectedBanActionId) {
                         lastSelectedBanActionId = currentBan.id;
                         select("ally", undefined, {
                             type: "ban",
                             resetFilters: false,
+                            updateView: shouldUpdateView,
                         });
                     }
                 } else if (
@@ -503,13 +510,19 @@ export const createLolClientContext = () => {
                     !flatActions.some((a) => a.type === "ban" && !a.completed)
                 ) {
                     // All bans are placed, move from banning to picking
-                    selectNextPick("ally", { resetFilters: false });
+                    selectNextPick("ally", {
+                        resetFilters: false,
+                        updateView: shouldUpdateView,
+                    });
                 } else if (activeAllyPick && draftChanged) {
                     const index = session.myTeam.findIndex(
                         (s) => s.cellId === activeAllyPick.actorCellId,
                     );
                     if (index !== -1) {
-                        select("ally", index, { resetFilters: false });
+                        select("ally", index, {
+                            resetFilters: false,
+                            updateView: shouldUpdateView,
+                        });
                     }
                 } else if (
                     selection.type === "pick" &&
@@ -520,7 +533,10 @@ export const createLolClientContext = () => {
                     // (e.g. right after locking before the opponent's turn).
                     const nextOpenAlly = getNextPick("ally");
                     if (nextOpenAlly !== -1) {
-                        select("ally", nextOpenAlly, { resetFilters: false });
+                        select("ally", nextOpenAlly, {
+                            resetFilters: false,
+                            updateView: shouldUpdateView,
+                        });
                     }
                 }
             }
@@ -605,7 +621,11 @@ export const createLolClientContext = () => {
                 if (generation !== pollGeneration) return;
 
                 const nextLcuModeMeta = gameflow?.modeMeta ?? null;
-                setLcuModeMeta(nextLcuModeMeta);
+                setLcuModeMeta((prev) =>
+                    areLcuModeMetasEqual(prev, nextLcuModeMeta)
+                        ? prev
+                        : nextLcuModeMeta,
+                );
                 const pollMode = resolveGameModeState({
                     lcuModeMeta: nextLcuModeMeta,
                     liveSnapshot: liveModeState(),

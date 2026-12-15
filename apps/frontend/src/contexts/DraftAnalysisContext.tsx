@@ -13,19 +13,19 @@ import {
     useDraft,
 } from "./DraftContext";
 import { useUser } from "./UserContext";
-import { getTeamDamageDistribution } from "@draftgap/core/src/damage-distribution/damage-distribution";
-import { analyzeDraft } from "@draftgap/core/src/draft/analysis";
+import { getTeamDamageDistribution } from "@shakedown/core/src/damage-distribution/damage-distribution";
+import { analyzeDraft } from "@shakedown/core/src/draft/analysis";
 import {
     isExactHoveredMatch,
     toHoverSlotKey,
-} from "@draftgap/core/src/draft/suggestions";
-import { Team } from "@draftgap/core/src/models/Team";
-import { Role, ROLES } from "@draftgap/core/src/models/Role";
-import { PickData } from "@draftgap/core/src/models/dataset/PickData";
+} from "@shakedown/core/src/draft/suggestions";
+import { Team } from "@shakedown/core/src/models/Team";
+import { Role, ROLES } from "@shakedown/core/src/models/Role";
+import { PickData } from "@shakedown/core/src/models/dataset/PickData";
 import predictRoles, {
     getTeamComps,
     predictConditionalRolesForTeam,
-} from "@draftgap/core/src/role/role-predictor";
+} from "@shakedown/core/src/role/role-predictor";
 import { useDataset } from "./DatasetContext";
 import { useDraftFilters } from "./DraftFiltersContext";
 import { useGameMode } from "./GameModeContext";

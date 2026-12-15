@@ -3,12 +3,12 @@ import type {
     AnalyzeDuoResult,
     AnalyzeMatchupResult,
     DraftResult,
-} from "@draftgap/core/src/draft/analysis";
+} from "@shakedown/core/src/draft/analysis";
 import {
     formatSignedDelta,
     ratingToDeltaScore,
-} from "@draftgap/core/src/draft/analysis-view";
-import type { Team } from "@draftgap/core/src/models/Team";
+} from "@shakedown/core/src/draft/analysis-view";
+import type { Team } from "@shakedown/core/src/models/Team";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
 import { tooltip } from "../../../directives/tooltip";

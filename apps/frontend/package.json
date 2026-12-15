@@ -1,5 +1,5 @@
 {
-    "name": "@draftgap/frontend",
+    "name": "@shakedown/frontend",
     "version": "1.5.1",
     "type": "module",
     "scripts": {
@@ -14,7 +14,7 @@
         "format": "bunx prettier . --write"
     },
     "dependencies": {
-        "@draftgap/core": "workspace:*",
+        "@shakedown/core": "workspace:*",
         "@kobalte/core": "^0.13.11",
         "@kobalte/tailwindcss": "^0.9.0",
         "@popperjs/core": "^2.11.8",

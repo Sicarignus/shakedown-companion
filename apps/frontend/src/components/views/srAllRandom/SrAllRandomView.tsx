@@ -10,10 +10,10 @@ import {
 import {
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     resolveRoleBuild,
-} from "@draftgap/core/src/builds";
-import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
-import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
-import { ratingToWinrate, winrateToRating } from "@draftgap/core/src/rating/ratings";
+} from "@shakedown/core/src/builds";
+import type { ItemBuildsDataset } from "@shakedown/core/src/builds/types";
+import { ROLES, Role, SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
+import { ratingToWinrate, winrateToRating } from "@shakedown/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useLolClient } from "../../../contexts/LolClientContext";
@@ -25,7 +25,7 @@ import {
     copyBuildCardPng,
     saveBuildCardPng,
 } from "../../../utils/buildCardCanvas";
-import type { BuildSelectionTarget } from "../../../utils/liveBuildMatch";
+import { buildSelectionIdentityKey } from "../../../utils/buildSelection";
 import { getRatingClass } from "../../../utils/rating";
 import { createSrAllRandomBenchMemo } from "../../../utils/srAllRandomBench";
 import { cn } from "../../../utils/style";
@@ -82,15 +82,17 @@ export const SrAllRandomView: Component = () => {
         autoSelfChampionKey,
         buildRoleOverrides,
         setBuildRoleOverride,
+        buildSelection,
+        syncBuildSelectionIdentity,
+        selectBuildRunePage,
+        selectBuildSummoner,
     } = useDraft();
     const { champSelectSession, localPlayerSlotIndex } = useLolClient();
     const { isDesktop, isMobileLayout } = useMedia();
 
-    const [selectedRunePage, setSelectedRunePage] =
-        createSignal<BuildSelectionTarget>(0);
-    const [selectedSummoner, setSelectedSummoner] =
-        createSignal<BuildSelectionTarget>(0);
     const [pngBusy, setPngBusy] = createSignal(false);
+    const selectedRunePage = () => buildSelection().selectedRunePage;
+    const selectedSummoner = () => buildSelection().selectedSummoner;
 
     const memoizedBenchEval = createSrAllRandomBenchMemo();
 
@@ -220,17 +222,18 @@ export const SrAllRandomView: Component = () => {
         return availableRoles()[0] ?? null;
     });
 
-    // Reset selected rune page / summoner tab index when champion or displayed role changes.
-    createEffect(
-        on(
-            () => `${activeChampionKey() ?? "none"}:${displayedRole() ?? "none"}`,
-            () => {
-                setSelectedRunePage(0);
-                setSelectedSummoner(0);
-            },
-            { defer: true },
+    const srAllRandomIdentityKey = createMemo(() =>
+        buildSelectionIdentityKey(
+            "sr",
+            activeChampionKey(),
+            displayedRole(),
         ),
     );
+
+    // Sync persistent selection identity when champion or displayed role changes.
+    createEffect(() => {
+        syncBuildSelectionIdentity(srAllRandomIdentityKey());
+    });
 
     const activeChampionMeta = createMemo(() => {
         const key = activeChampionKey();
@@ -740,9 +743,9 @@ export const SrAllRandomView: Component = () => {
                                 displayedRole={displayedRole()}
                                 resolvedBuild={resolvedBuild()}
                                 selectedRunePage={selectedRunePage()}
-                                onSelectRunePage={setSelectedRunePage}
+                                onSelectRunePage={selectBuildRunePage}
                                 selectedSummoner={selectedSummoner()}
-                                onSelectSummoner={setSelectedSummoner}
+                                onSelectSummoner={selectBuildSummoner}
                                 isAram={false}
                                 disableStaticSkillFallback={false}
                                 buildsDatasetAvailable={Boolean(itemBuilds())}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { AramItemBuildsDataset } from "./aram";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type { RiotChampionFull, RiotItem, RiotRunePath, RiotSummonerSpell } from "./riot";
-import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
+import type { ItemBuildsDataset } from "@shakedown/core/src/builds/types";
 import {
     buildAbilityMetaMap,
     buildItemHasteMap,

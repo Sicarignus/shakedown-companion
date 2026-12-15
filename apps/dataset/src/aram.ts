@@ -1,5 +1,5 @@
-import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
-import type { ChampionDamageProfile } from "@draftgap/core/src/models/dataset/ChampionDamageProfile";
+import type { RoleBuildSnapshot } from "@shakedown/core/src/builds/types";
+import type { ChampionDamageProfile } from "@shakedown/core/src/models/dataset/ChampionDamageProfile";
 import {
     ARAM_BUILD_EXTRACTION_OPTIONS,
     extractRoleBuildSnapshot,

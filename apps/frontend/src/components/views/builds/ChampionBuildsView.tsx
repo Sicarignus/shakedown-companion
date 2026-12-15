@@ -14,15 +14,15 @@ import {
     type SkillAnomaly,
     analyzeSkillOrder,
     isItemOwned,
-} from "@draftgap/core/src/builds";
+} from "@shakedown/core/src/builds";
 import type {
     CoreBuildEntry,
     ResolvedRoleBuild,
     StaticAbilityDetail,
     StaticItemMeta,
     StaticSpellData,
-} from "@draftgap/core/src/builds/types";
-import { Role } from "@draftgap/core/src/models/Role";
+} from "@shakedown/core/src/builds/types";
+import { Role } from "@shakedown/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import type { LiveRunes } from "../../../api/live-api";
 import { tooltip } from "../../../directives/tooltip";
@@ -254,21 +254,36 @@ type Props = {
     disableStaticSkillFallback?: boolean;
     buildsDatasetAvailable?: boolean;
     buildsLoading?: boolean;
+    runesExpandedInGame?: boolean;
+    onRunesExpandedInGameChange?: (expanded: boolean) => void;
 };
 
 export function ChampionBuildsView(props: Props) {
     const { dataset, staticGameData, itemBuilds, aramItemBuilds, aramDataset } =
         useDataset();
 
-    const [runesExpanded, setRunesExpanded] = createSignal(
+    const [localRunesExpanded, setLocalRunesExpanded] = createSignal(
         untrack(() => props.mode === "champ_select"),
     );
+
+    const runesExpanded = () =>
+        props.mode === "in_game" && props.runesExpandedInGame !== undefined
+            ? props.runesExpandedInGame
+            : localRunesExpanded();
+
+    const setRunesExpanded = (expanded: boolean) => {
+        if (props.mode === "in_game" && props.onRunesExpandedInGameChange) {
+            props.onRunesExpandedInGameChange(expanded);
+            return;
+        }
+        setLocalRunesExpanded(expanded);
+    };
 
     createEffect(
         on(
             () => props.mode,
             (mode) => {
-                setRunesExpanded(mode === "champ_select");
+                setLocalRunesExpanded(mode === "champ_select");
             },
             { defer: true },
         ),

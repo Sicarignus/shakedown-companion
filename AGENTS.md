@@ -1,6 +1,6 @@
-# DraftGap Development Guide
+# Shakedown Development Guide
 
-This guide is for agentic coding assistants working in this repository. DraftGap is a League of Legends draft analyzer built as a Tauri desktop app and web app.
+This guide is for agentic coding assistants working in this repository. Shakedown is a League of Legends draft and build companion built as a Tauri desktop app and web app.
 
 ## Build, Lint, and Test Commands
 
@@ -23,8 +23,8 @@ This guide is for agentic coding assistants working in this repository. DraftGap
 - `bun typecheck` - TypeScript type checking (tsc --noEmit)
 
 ### Running Commands in Specific Packages
-- `bun run --filter @draftgap/frontend <command>` - Run command in frontend
-- `bun run --filter @draftgap/core <command>` - Run command in core
+- `bun run --filter @shakedown/frontend <command>` - Run command in frontend
+- `bun run --filter @shakedown/core <command>` - Run command in core
 
 ## Code Style Guidelines
 

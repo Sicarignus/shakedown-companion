@@ -16,8 +16,8 @@ import {
     DraftHistoryResult,
     DraftHistorySlot,
     computeDraftHistoryStats,
-} from "@draftgap/core/src/draft/history";
-import { formatSignedDelta } from "@draftgap/core/src/draft/analysis-view";
+} from "@shakedown/core/src/draft/history";
+import { formatSignedDelta } from "@shakedown/core/src/draft/analysis-view";
 import {
     CanonicalLaneCell,
     ROLES,
@@ -25,8 +25,8 @@ import {
     SHORT_ROLE_LABELS,
     alignTeamToCanonicalSlots,
     displayNameByRole,
-} from "@draftgap/core/src/models/Role";
-import { winrateToRating } from "@draftgap/core/src/rating/ratings";
+} from "@shakedown/core/src/models/Role";
+import { winrateToRating } from "@shakedown/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftHistory } from "../../../contexts/DraftHistoryContext";
 import { useGameMode } from "../../../contexts/GameModeContext";

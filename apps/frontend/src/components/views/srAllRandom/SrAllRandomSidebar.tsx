@@ -1,6 +1,6 @@
 import { Component, Show, createMemo } from "solid-js";
-import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
-import { winrateToRating } from "@draftgap/core/src/rating/ratings";
+import { SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
+import { winrateToRating } from "@shakedown/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useLolClient } from "../../../contexts/LolClientContext";

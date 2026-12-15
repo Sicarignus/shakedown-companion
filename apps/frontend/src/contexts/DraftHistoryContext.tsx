@@ -7,8 +7,8 @@ import {
     useContext,
 } from "solid-js";
 import { del, get, set } from "idb-keyval";
-import { analyzeDraft } from "@draftgap/core/src/draft/analysis";
-import { Role } from "@draftgap/core/src/models/Role";
+import { analyzeDraft } from "@shakedown/core/src/draft/analysis";
+import { Role } from "@shakedown/core/src/models/Role";
 import {
     DraftHistoryEntry,
     DraftHistoryResult,
@@ -26,7 +26,7 @@ import {
     resolveTeamRolesWithSmite,
     toggleDraftHistoryResult,
     updateHistorySlotRoleWithSwap,
-} from "@draftgap/core/src/draft/history";
+} from "@shakedown/core/src/draft/history";
 import { useDataset } from "./DatasetContext";
 import { useDraft } from "./DraftContext";
 import { useDraftAnalysis } from "./DraftAnalysisContext";

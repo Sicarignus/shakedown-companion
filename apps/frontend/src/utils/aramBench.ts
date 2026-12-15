@@ -2,12 +2,12 @@ import {
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     type ResolvedRoleBuild,
     type RoleBuildSnapshot,
-} from "@draftgap/core/src/builds";
+} from "@shakedown/core/src/builds";
 import type {
     TeamDamageProfileSummary,
     TeamDamageWarning,
-} from "@draftgap/core/src/damage-distribution/damage-distribution";
-import type { ChampionDamageProfile } from "@draftgap/core/src/models/dataset/ChampionDamageProfile";
+} from "@shakedown/core/src/damage-distribution/damage-distribution";
+import type { ChampionDamageProfile } from "@shakedown/core/src/models/dataset/ChampionDamageProfile";
 import type {
     AramChampionBuildData,
     AramChampionStats,

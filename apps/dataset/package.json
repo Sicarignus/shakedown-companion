@@ -1,5 +1,5 @@
 {
-    "name": "@draftgap/dataset",
+    "name": "@shakedown/dataset",
     "version": "3.3.1",
     "scripts": {
         "start": "bun run src/index.ts",
@@ -9,7 +9,7 @@
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.980.0",
-        "@draftgap/core": "workspace:*",
+        "@shakedown/core": "workspace:*",
         "dotenv": "^17.2.3"
     },
     "devDependencies": {

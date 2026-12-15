@@ -1,13 +1,13 @@
 import type {
     LiveGameSnapshot,
     LivePlayerData,
-} from "@draftgap/core/src/builds/types";
-import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import { Role, ROLES } from "@draftgap/core/src/models/Role";
-import type { Team } from "@draftgap/core/src/models/Team";
-import { getTeamComps } from "@draftgap/core/src/role/role-predictor";
+} from "@shakedown/core/src/builds/types";
+import { mapRiotPositionToRole } from "@shakedown/core/src/draft/history";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
+import { Role, ROLES } from "@shakedown/core/src/models/Role";
+import type { Team } from "@shakedown/core/src/models/Team";
+import { getTeamComps } from "@shakedown/core/src/role/role-predictor";
 import type { TeamPick } from "../contexts/DraftContext";
 import type { AppGameMode, StoredHistoryMode } from "../types/Aram";
 

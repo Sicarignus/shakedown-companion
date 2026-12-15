@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
 import type { LiveGameSnapshot } from "../api/live-api";
 import {
     areLiveRunesEqual,

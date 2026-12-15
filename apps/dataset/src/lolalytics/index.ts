@@ -1,11 +1,11 @@
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
-import type { ChampionSynergyData } from "@draftgap/core/src/models/dataset/ChampionSynergyData";
-import type { ChampionMatchupData } from "@draftgap/core/src/models/dataset/ChampionMatchupData";
-import { getRoleFromString, Role } from "@draftgap/core/src/models/Role";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
+import type { ChampionSynergyData } from "@shakedown/core/src/models/dataset/ChampionSynergyData";
+import type { ChampionMatchupData } from "@shakedown/core/src/models/dataset/ChampionMatchupData";
+import { getRoleFromString, Role } from "@shakedown/core/src/models/Role";
 import {
     type ChampionRoleData,
     defaultChampionRoleData,
-} from "@draftgap/core/src/models/dataset/ChampionRoleData";
+} from "@shakedown/core/src/models/dataset/ChampionRoleData";
 import { LOLALYTICS_ROLES, type LolalyticsRole } from "./roles";
 import { getLolalyticsQwikChampion } from "./qwik";
 import { getLolalyticsQwikChampion2 } from "./qwik-champion2";
@@ -13,7 +13,7 @@ import {
     getLolalyticsBuildItemSet,
     type LolalyticsBuildItemSetResponse,
 } from "./build-itemset";
-import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
+import type { RoleBuildSnapshot } from "@shakedown/core/src/builds/types";
 import type {
     RiotChampion,
     RiotItem,

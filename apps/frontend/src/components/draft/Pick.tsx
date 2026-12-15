@@ -16,9 +16,9 @@ import {
     lockOpen,
     trash,
 } from "solid-heroicons/solid-mini";
-import { displayNameByRole, Role, ROLES } from "@draftgap/core/src/models/Role";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
-import { Team } from "@draftgap/core/src/models/Team";
+import { displayNameByRole, Role, ROLES } from "@shakedown/core/src/models/Role";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
+import { Team } from "@shakedown/core/src/models/Team";
 import { formatPercentage } from "../../utils/rating";
 import { tooltip } from "../../directives/tooltip";
 import { useTooltip } from "../../contexts/TooltipContext";

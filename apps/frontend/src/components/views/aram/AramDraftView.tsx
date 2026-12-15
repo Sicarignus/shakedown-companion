@@ -9,7 +9,7 @@ import {
 } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
-import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@draftgap/core/src/builds";
+import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@shakedown/core/src/builds";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
@@ -27,7 +27,7 @@ import {
     copyBuildCardPng,
     saveBuildCardPng,
 } from "../../../utils/buildCardCanvas";
-import { type BuildSelectionTarget } from "../../../utils/liveBuildMatch";
+import { buildSelectionIdentityKey } from "../../../utils/buildSelection";
 import { championMatchesSearch } from "../../../utils/search";
 import { cn } from "../../../utils/style";
 import { CopyPngButton, SavePngButton } from "../../common/PngActionButtons";
@@ -122,6 +122,10 @@ export const AramDraftView: Component = () => {
         selectBuildLookup,
         clearBuildLookup,
         resetBuildState,
+        buildSelection,
+        syncBuildSelectionIdentity,
+        selectBuildRunePage,
+        selectBuildSummoner,
     } = useDraft();
     const {
         clientState,
@@ -131,11 +135,9 @@ export const AramDraftView: Component = () => {
     } = useLolClient();
 
     const [searchQuery, setSearchQuery] = createSignal("");
-    const [selectedRunePage, setSelectedRunePage] =
-        createSignal<BuildSelectionTarget>(0);
-    const [selectedSummoner, setSelectedSummoner] =
-        createSignal<BuildSelectionTarget>(0);
     const [pngBusy, setPngBusy] = createSignal(false);
+    const selectedRunePage = () => buildSelection().selectedRunePage;
+    const selectedSummoner = () => buildSelection().selectedSummoner;
 
     const allyChampKeys = createMemo(() =>
         allyTeam.map((slot) => slot.championKey),
@@ -233,17 +235,14 @@ export const AramDraftView: Component = () => {
             previewChampionKey() !== selfChampionKey(),
     );
 
-    // Reset selected rune/summoner tab index whenever displayed champion changes.
-    createEffect(
-        on(
-            () => activeChampionKey() ?? "none",
-            () => {
-                setSelectedRunePage(0);
-                setSelectedSummoner(0);
-            },
-            { defer: true },
-        ),
+    const aramIdentityKey = createMemo(() =>
+        buildSelectionIdentityKey("aram", activeChampionKey(), null),
     );
+
+    // Sync persistent selection identity whenever displayed champion changes.
+    createEffect(() => {
+        syncBuildSelectionIdentity(aramIdentityKey());
+    });
 
     const activeChampionMeta = createMemo(() => {
         const key = activeChampionKey();
@@ -470,9 +469,9 @@ export const AramDraftView: Component = () => {
                         displayedRole={null}
                         resolvedBuild={resolvedBuild()}
                         selectedRunePage={selectedRunePage()}
-                        onSelectRunePage={setSelectedRunePage}
+                        onSelectRunePage={selectBuildRunePage}
                         selectedSummoner={selectedSummoner()}
-                        onSelectSummoner={setSelectedSummoner}
+                        onSelectSummoner={selectBuildSummoner}
                         isAram={true}
                         disableStaticSkillFallback={true}
                         buildsDatasetAvailable={Boolean(aramItemBuilds())}

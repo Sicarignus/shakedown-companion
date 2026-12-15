@@ -1,7 +1,7 @@
 import {
     analyzeDraft,
     type ScoreBreakdown,
-} from "@draftgap/core/src/draft/analysis";
+} from "@shakedown/core/src/draft/analysis";
 import {
     type LaneBoardRow,
     type SmoothedScalingCurve,
@@ -10,19 +10,19 @@ import {
     computeTeamDamageForDatasets,
     extractDraftInsights,
     formatSignedDelta,
-} from "@draftgap/core/src/draft/analysis-view";
+} from "@shakedown/core/src/draft/analysis-view";
 import type {
     DraftHistoryEntry,
     DraftHistoryResult,
     DraftHistorySlot,
-} from "@draftgap/core/src/draft/history";
+} from "@shakedown/core/src/draft/history";
 import {
     ROLES,
     Role,
     SHORT_ROLE_LABELS,
     alignTeamToCanonicalSlots,
-} from "@draftgap/core/src/models/Role";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
+} from "@shakedown/core/src/models/Role";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
 import {
     copyRenderedCanvasPng,
     drawBitmapTile,

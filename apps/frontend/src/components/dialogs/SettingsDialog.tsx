@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { DraftTablePlacement } from "@draftgap/core/src/models/user/Config";
+import { DraftTablePlacement } from "@shakedown/core/src/models/user/Config";
 import { useUpdater } from "../../contexts/UpdaterContext";
 import { useUser } from "../../contexts/UserContext";
 import { useMedia } from "../../hooks/useMedia";

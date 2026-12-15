@@ -12,7 +12,7 @@ import type {
     StaticGameData,
     StaticStatShard,
     SummonerPairEntry,
-} from "@draftgap/core/src/builds/types";
+} from "@shakedown/core/src/builds/types";
 import type { LiveRunes } from "../../../api/live-api";
 import { tooltip } from "../../../directives/tooltip";
 import {

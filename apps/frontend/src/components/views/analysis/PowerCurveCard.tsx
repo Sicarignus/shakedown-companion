@@ -2,7 +2,7 @@ import { For, Show, createMemo } from "solid-js";
 import {
     formatSignedDelta,
     type SmoothedScalingCurve,
-} from "@draftgap/core/src/draft/analysis-view";
+} from "@shakedown/core/src/draft/analysis-view";
 import { cn } from "../../../utils/style";
 import { getDeltaClass } from "../../../utils/rating";
 import { InfoTooltip } from "../../common/InfoTooltip";

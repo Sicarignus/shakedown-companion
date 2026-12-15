@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
     LiveGameSnapshot as CoreLiveGameSnapshot,
     LivePlayerData as CoreLivePlayerData,
-} from "@draftgap/core/src/builds/types";
+} from "@shakedown/core/src/builds/types";
 import type { AppGameMode } from "../types/Aram";
 
 export type LiveRunes = {

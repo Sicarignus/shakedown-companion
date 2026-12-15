@@ -6,15 +6,15 @@ import type {
     StaticRuneTree,
     StaticStatShard,
     StaticSummonerSpell,
-} from "@draftgap/core/src/builds/types";
+} from "@shakedown/core/src/builds/types";
 import type {
     StaticAbilityDetail,
     StaticChampionAbilityMeta,
-} from "@draftgap/core/src/builds/types";
+} from "@shakedown/core/src/builds/types";
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DATASET_VERSION } from "@draftgap/core/src/models/dataset/Dataset";
+import { DATASET_VERSION } from "@shakedown/core/src/models/dataset/Dataset";
 import type { AramItemBuildsDataset } from "./aram";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
 import type {
@@ -981,7 +981,7 @@ export async function storeStaticGameData(
     }
 
     const params = {
-        Bucket: process.env.S3_BUCKET || "draftgap",
+        Bucket: process.env.S3_BUCKET || "shakedown",
         Key: `datasets/v${DATASET_VERSION}/static-game-data.json`,
         Body: serializedBody,
         ContentType: "application/json",

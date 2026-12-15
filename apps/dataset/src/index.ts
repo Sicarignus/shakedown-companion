@@ -7,12 +7,12 @@ import {
     deleteDatasetMatchupSynergyData,
     type Dataset,
     removeRankBias,
-} from "@draftgap/core/src/models/dataset/Dataset";
-import type { ItemData } from "@draftgap/core/src/models/dataset/ItemData";
+} from "@shakedown/core/src/models/dataset/Dataset";
+import type { ItemData } from "@shakedown/core/src/models/dataset/ItemData";
 import type {
     RuneData,
     RunePathData,
-} from "@draftgap/core/src/models/dataset/RuneData";
+} from "@shakedown/core/src/models/dataset/RuneData";
 import {
     MIN_VALID_CHAMPIONS,
     assertValidDatasetForPublish,
@@ -36,7 +36,7 @@ import {
     getSummonerSpells,
     type RiotSummonerSpell,
 } from "./riot";
-import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
+import type { RoleBuildSnapshot } from "@shakedown/core/src/builds/types";
 import {
     type BasicSkillOrder,
     generateStaticGameData,
@@ -48,7 +48,7 @@ import {
     needsThirtyDayBuildSnapshot,
     storeItemBuilds,
 } from "./item-builds";
-import type { SummonerSpellData } from "@draftgap/core/src/models/dataset/SummonerSpellData";
+import type { SummonerSpellData } from "@shakedown/core/src/models/dataset/SummonerSpellData";
 
 const BATCH_SIZE = 10;
 

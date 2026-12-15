@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import type { RunePageEntry, SummonerPairEntry } from "@draftgap/core/src/builds/types";
+import type { RunePageEntry, SummonerPairEntry } from "@shakedown/core/src/builds/types";
 import {
     buildSyntheticEquippedRunePage,
     findMatchingRunePageIndex,

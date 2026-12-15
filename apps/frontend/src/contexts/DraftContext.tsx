@@ -9,14 +9,23 @@ import {
     useContext,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { Role } from "@draftgap/core/src/models/Role";
-import { Team } from "@draftgap/core/src/models/Team";
-import type { DraftHistoryEntry } from "@draftgap/core/src/draft/history";
+import { Role } from "@shakedown/core/src/models/Role";
+import { Team } from "@shakedown/core/src/models/Team";
+import type { DraftHistoryEntry } from "@shakedown/core/src/draft/history";
 import type { AppDraftHistoryEntry, StoredHistoryMode } from "../types/Aram";
 import {
     findSlotClashTargets,
     shouldResetDraftOnModeChange,
 } from "../utils/aramSync";
+import {
+    type BuildSelectionState,
+    applyManualRuneSelection,
+    applyManualSummonerSelection,
+    createInitialBuildSelectionState,
+    reconcileBuildSelectionIdentity,
+    reconcileLiveBuildSelection,
+} from "../utils/buildSelection";
+import type { BuildSelectionTarget } from "../utils/liveBuildMatch";
 import { getHistoryEntryMode } from "../utils/historyMode";
 import { useDraftView } from "./DraftViewContext";
 import { useDataset } from "./DatasetContext";
@@ -142,6 +151,29 @@ export function createDraftContext() {
     const [inspectedBuildTarget, setInspectedBuildTarget] = createSignal<
         { championKey: string; role: Role | null } | undefined
     >(undefined);
+    const [buildSelection, setBuildSelection] =
+        createSignal<BuildSelectionState>(createInitialBuildSelectionState());
+    const [runesExpandedInGame, setRunesExpandedInGame] = createSignal(false);
+
+    const syncBuildSelectionIdentity = (identityKey: string) => {
+        setBuildSelection((prev) =>
+            reconcileBuildSelectionIdentity(prev, identityKey),
+        );
+    };
+
+    const selectBuildRunePage = (target: BuildSelectionTarget) => {
+        setBuildSelection((prev) => applyManualRuneSelection(prev, target));
+    };
+
+    const selectBuildSummoner = (target: BuildSelectionTarget) => {
+        setBuildSelection((prev) => applyManualSummonerSelection(prev, target));
+    };
+
+    const syncLiveBuildSelection = (
+        params: Parameters<typeof reconcileLiveBuildSelection>[1],
+    ) => {
+        setBuildSelection((prev) => reconcileLiveBuildSelection(prev, params));
+    };
 
     const resetBuildState = () => {
         setBuildTarget({
@@ -152,6 +184,8 @@ export function createDraftContext() {
         setAutoSelfChampionKey(undefined);
         setBuildRoleOverrides({});
         setInspectedBuildTarget(undefined);
+        setBuildSelection(createInitialBuildSelectionState());
+        setRunesExpandedInGame(false);
     };
 
     const selectBuildAlly = (championKey: string) => {
@@ -527,14 +561,17 @@ export function createDraftContext() {
 
     function selectNextPick(
         team: Team = "ally",
-        { resetFilters = true }: { resetFilters?: boolean } = {},
+        {
+            resetFilters = true,
+            updateView = true,
+        }: { resetFilters?: boolean; updateView?: boolean } = {},
     ) {
         const otherTeam: Team = team === "ally" ? "opponent" : "ally";
         for (const t of [team, otherTeam]) {
             if (getNextPick(t) !== -1)
-                return select(t, undefined, { resetFilters });
+                return select(t, undefined, { resetFilters, updateView });
         }
-        select(undefined, 0, { resetFilters });
+        select(undefined, 0, { resetFilters, updateView });
     }
 
     function selectNextEmptySlot(team: Team) {
@@ -660,8 +697,46 @@ export function createDraftContext() {
                 };
             }) as TeamPicks;
 
+        const allyKeySet = new Set(allySlots.map((s) => s.championKey));
+
         batch(() => {
-            resetBuildState();
+            const currentTarget = untrack(buildTarget);
+            const nextAutoSelf = untrack(autoSelfChampionKey);
+            if (
+                currentTarget.lookupChampionKey &&
+                !allyKeySet.has(currentTarget.lookupChampionKey)
+            ) {
+                setBuildTarget((prev) => ({
+                    ...prev,
+                    lookupChampionKey: undefined,
+                }));
+            }
+            if (
+                currentTarget.mode === "manual" &&
+                currentTarget.championKey &&
+                !allyKeySet.has(currentTarget.championKey)
+            ) {
+                setBuildTarget({
+                    mode: "auto",
+                    championKey: undefined,
+                    lookupChampionKey: undefined,
+                });
+            }
+            if (nextAutoSelf && !allyKeySet.has(nextAutoSelf)) {
+                setAutoSelfChampionKey(undefined);
+            }
+            setBuildRoleOverrides((prev) => {
+                const kept: Record<string, Role> = {};
+                let changed = false;
+                for (const [k, v] of Object.entries(prev)) {
+                    if (allyKeySet.has(k)) {
+                        kept[k] = v;
+                    } else {
+                        changed = true;
+                    }
+                }
+                return changed ? kept : prev;
+            });
             stampDraftOrigin(resolvedOrigin);
             setAllyTeam(reconcile(toPicks(allySlots)));
             setOpponentTeam(reconcile(toPicks(opponentSlots)));
@@ -729,7 +804,12 @@ export function createDraftContext() {
         {
             type = "pick",
             resetFilters = true,
-        }: { type?: SelectionType; resetFilters?: boolean } = {},
+            updateView = true,
+        }: {
+            type?: SelectionType;
+            resetFilters?: boolean;
+            updateView?: boolean;
+        } = {},
     ) => {
         // Filled pick slots can be selected to replace their champion.
         if (
@@ -750,9 +830,11 @@ export function createDraftContext() {
             resetDraftFilters();
         }
 
-        setCurrentDraftView({
-            type: "draft",
-        });
+        if (updateView) {
+            setCurrentDraftView({
+                type: "draft",
+            });
+        }
     };
 
     /** Champion in the selected pick slot, which a new pick would replace. */
@@ -810,6 +892,13 @@ export function createDraftContext() {
         setBuildRoleOverride,
         inspectedBuildTarget,
         setInspectedBuildTarget,
+        buildSelection,
+        syncBuildSelectionIdentity,
+        selectBuildRunePage,
+        selectBuildSummoner,
+        syncLiveBuildSelection,
+        runesExpandedInGame,
+        setRunesExpandedInGame,
     };
 }
 

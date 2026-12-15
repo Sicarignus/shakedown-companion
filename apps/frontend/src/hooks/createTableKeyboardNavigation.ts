@@ -1,5 +1,5 @@
 import { onCleanup, onMount } from "solid-js";
-import { Team } from "@draftgap/core/src/models/Team";
+import { Team } from "@shakedown/core/src/models/Team";
 
 export function createTableKeyboardNavigation(
     tableId: string,

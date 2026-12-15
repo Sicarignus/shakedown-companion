@@ -7,8 +7,8 @@ import {
     SortingState,
 } from "@tanstack/solid-table";
 import { createSignal, For, JSXElement, Show } from "solid-js";
-import { BanRoleThreat, BanSuggestion } from "@draftgap/core/src/draft/bans";
-import { displayNameByRole, Role } from "@draftgap/core/src/models/Role";
+import { BanRoleThreat, BanSuggestion } from "@shakedown/core/src/draft/bans";
+import { displayNameByRole, Role } from "@shakedown/core/src/models/Role";
 import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useDraftFilters } from "../../contexts/DraftFiltersContext";

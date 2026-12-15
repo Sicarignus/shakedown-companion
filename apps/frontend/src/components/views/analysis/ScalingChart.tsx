@@ -5,7 +5,7 @@ import type {
     Plugin,
     ScriptableContext,
 } from "chart.js";
-import type { SmoothedScalingCurve } from "@draftgap/core/src/draft/analysis-view";
+import type { SmoothedScalingCurve } from "@shakedown/core/src/draft/analysis-view";
 import { Chart } from "../../common/Chart";
 
 type Props = {

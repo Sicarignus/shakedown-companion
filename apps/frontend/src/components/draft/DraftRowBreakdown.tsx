@@ -1,7 +1,7 @@
 import { For, Show, createMemo } from "solid-js";
-import { formatSignedDelta, ratingToDeltaScore } from "@draftgap/core/src/draft/analysis-view";
-import type { Suggestion } from "@draftgap/core/src/draft/suggestions";
-import { Role } from "@draftgap/core/src/models/Role";
+import { formatSignedDelta, ratingToDeltaScore } from "@shakedown/core/src/draft/analysis-view";
+import type { Suggestion } from "@shakedown/core/src/draft/suggestions";
+import { Role } from "@shakedown/core/src/models/Role";
 import { useDataset } from "../../contexts/DatasetContext";
 import { tooltip } from "../../directives/tooltip";
 import { formatPercentage, getRatingClass } from "../../utils/rating";

@@ -1,11 +1,11 @@
-import type { StaticGameData } from "@draftgap/core/src/builds/types";
-import { getTeamDamageDistribution } from "@draftgap/core/src/damage-distribution/damage-distribution";
-import { analyzeDraft } from "@draftgap/core/src/draft/analysis";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import { Role, ROLES } from "@draftgap/core/src/models/Role";
-import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
-import { getTeamComps } from "@draftgap/core/src/role/role-predictor";
+import type { StaticGameData } from "@shakedown/core/src/builds/types";
+import { getTeamDamageDistribution } from "@shakedown/core/src/damage-distribution/damage-distribution";
+import { analyzeDraft } from "@shakedown/core/src/draft/analysis";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
+import { Role, ROLES } from "@shakedown/core/src/models/Role";
+import { ratingToWinrate } from "@shakedown/core/src/rating/ratings";
+import { getTeamComps } from "@shakedown/core/src/role/role-predictor";
 import type { LolChampSelectBenchChampion } from "../types/Aram";
 
 export const SR_ALL_RANDOM_BEST_PICK_MIN_DELTA = 0.005;

@@ -5,7 +5,6 @@ import {
     createEffect,
     createMemo,
     createSignal,
-    on,
     onCleanup,
     onMount,
 } from "solid-js";
@@ -14,16 +13,16 @@ import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
 import {
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     resolveRoleBuild,
-} from "@draftgap/core/src/builds";
-import type { ItemBuildsDataset } from "@draftgap/core/src/builds/types";
-import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
-import { ROLES, Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
+} from "@shakedown/core/src/builds";
+import type { ItemBuildsDataset } from "@shakedown/core/src/builds/types";
+import { mapRiotPositionToRole } from "@shakedown/core/src/draft/history";
+import { ROLES, Role, SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useDraftView } from "../../../contexts/DraftViewContext";
 import { useGameMode } from "../../../contexts/GameModeContext";
 import { useLiveGame } from "../../../contexts/LiveGameContext";
-import { ClientState, useLolClient } from "../../../contexts/LolClientContext";
+import { useLolClient } from "../../../contexts/LolClientContext";
 import { tooltip } from "../../../directives/tooltip";
 import { useMedia } from "../../../hooks/useMedia";
 import {
@@ -32,12 +31,10 @@ import {
 } from "../../../utils/aramBench";
 import { copyBuildCardPng, saveBuildCardPng } from "../../../utils/buildCardCanvas";
 import { createBuildCardRenderInput } from "../../../utils/buildCardInput";
+import { buildSelectionIdentityKey } from "../../../utils/buildSelection";
 import {
-    type BuildSelectionTarget,
+    areLiveRunesEqual,
     areNumberArraysEqual,
-    findMatchingRunePageIndex,
-    findMatchingSummonerIndex,
-    hasActionableLiveRuneIdentity,
     resolveSnapshotInventoryIds,
 } from "../../../utils/liveBuildMatch";
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
@@ -107,8 +104,14 @@ export function BuildsView(props: BuildsViewProps) {
         buildRoleOverrides,
         setBuildRoleOverride,
         setInspectedBuildTarget,
+        buildSelection,
+        selectBuildRunePage,
+        selectBuildSummoner,
+        syncLiveBuildSelection,
+        runesExpandedInGame,
+        setRunesExpandedInGame,
     } = useDraft();
-    const { clientState, champSelectSession, gameflowPhase } = useLolClient();
+    const { localPlayerSlotIndex, gameflowPhase } = useLolClient();
     const {
         snapshot,
         phase,
@@ -132,22 +135,13 @@ export function BuildsView(props: BuildsViewProps) {
     const [searchQuery, setSearchQuery] = createSignal("");
     const [searchOpen, setSearchOpen] = createSignal(false);
     const [pngBusy, setPngBusy] = createSignal(false);
-    const [selectedRunePage, setSelectedRunePage] =
-        createSignal<BuildSelectionTarget>(0);
-    const [selectedSummoner, setSelectedSummoner] =
-        createSignal<BuildSelectionTarget>(0);
-    let initializedLiveRuneSig: string | undefined;
-    let initializedLiveSpellSig: string | undefined;
+    const selectedRunePage = () => buildSelection().selectedRunePage;
+    const selectedSummoner = () => buildSelection().selectedSummoner;
     let emptySearchInputEl: HTMLInputElement | undefined;
 
     const lookupChampId = () => buildTarget().lookupChampionKey ?? null;
 
-    const localSlotIndex = createMemo(() => {
-        if (clientState() !== ClientState.InChampSelect) return -1;
-        return champSelectSession.myTeam.findIndex(
-            (m) => m.cellId === champSelectSession.localPlayerCellId,
-        );
-    });
+    const localSlotIndex = localPlayerSlotIndex;
 
     const activeChampMap = () =>
         isAramMode()
@@ -263,6 +257,28 @@ export function BuildsView(props: BuildsViewProps) {
         }
 
         return picks;
+    },
+    [],
+    {
+        equals: (prev, next) => {
+            if (prev.length !== next.length) return false;
+            for (let i = 0; i < prev.length; i++) {
+                const a = prev[i]!;
+                const b = next[i]!;
+                if (
+                    a.slotIndex !== b.slotIndex ||
+                    a.champId !== b.champId ||
+                    a.alias !== b.alias ||
+                    a.displayName !== b.displayName ||
+                    a.role !== b.role ||
+                    a.hovered !== b.hovered ||
+                    a.isSelf !== b.isSelf
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        },
     });
 
     const showMatchBrief = createMemo(() => {
@@ -288,6 +304,20 @@ export function BuildsView(props: BuildsViewProps) {
             if (matched) return matched;
         }
         return list.find((p) => p.isSelf) ?? list[0];
+    },
+    undefined,
+    {
+        equals: (prev, next) => {
+            if (prev === next) return true;
+            if (!prev || !next) return false;
+            return (
+                prev.slotIndex === next.slotIndex &&
+                prev.champId === next.champId &&
+                prev.role === next.role &&
+                prev.hovered === next.hovered &&
+                prev.isSelf === next.isSelf
+            );
+        },
     });
 
     const allChampionsSorted = createMemo(() => {
@@ -374,6 +404,21 @@ export function BuildsView(props: BuildsViewProps) {
         }
 
         return undefined;
+    },
+    undefined,
+    {
+        equals: (prev, next) => {
+            if (prev === next) return true;
+            if (!prev || !next) return false;
+            return (
+                prev.champId === next.champId &&
+                prev.alias === next.alias &&
+                prev.displayName === next.displayName &&
+                prev.defaultRole === next.defaultRole &&
+                prev.isSelf === next.isSelf &&
+                prev.isExternalLookup === next.isExternalLookup
+            );
+        },
     });
 
     const activeChampId = createMemo(() => displayedTarget()?.champId);
@@ -422,6 +467,17 @@ export function BuildsView(props: BuildsViewProps) {
         return resolveRoleBuild(builds, champId, requestedRole(), {
             use30DayStabilize: true,
         });
+    },
+    null,
+    {
+        equals: (prev, next) =>
+            prev === next ||
+            (Boolean(prev) &&
+                Boolean(next) &&
+                prev!.role === next!.role &&
+                prev!.used30DayData === next!.used30DayData &&
+                prev!.source === next!.source &&
+                prev!.snapshot === next!.snapshot),
     });
 
     const availableRoles = createMemo(() => {
@@ -448,77 +504,51 @@ export function BuildsView(props: BuildsViewProps) {
         () => phase() === "in_game" && Boolean(displayedTarget()?.isSelf),
     );
 
-    const equippedLiveRunes = createMemo(() =>
-        isViewingLocalPlayerInGame() ? activePlayerRunes() : null,
+    const equippedLiveRunes = createMemo(
+        () => (isViewingLocalPlayerInGame() ? activePlayerRunes() : null),
+        null,
+        { equals: areLiveRunesEqual },
     );
 
-    const equippedLiveSpells = createMemo(() =>
-        isViewingLocalPlayerInGame() ? activePlayerSummonerSpellIds() : null,
+    const equippedLiveSpells = createMemo(
+        () =>
+            isViewingLocalPlayerInGame()
+                ? activePlayerSummonerSpellIds()
+                : null,
+        null,
+        { equals: areNumberArraysEqual },
     );
 
-    // Strictly reset rune page & summoner selection ONLY when primitive championKey or role/mode changes.
-    createEffect(
-        on(
-            () =>
-                `${effectiveMode()}:${activeChampId() ?? "none"}:${displayedRole() ?? "none"}`,
-            () => {
-                setSelectedRunePage(0);
-                setSelectedSummoner(0);
-                initializedLiveRuneSig = undefined;
-                initializedLiveSpellSig = undefined;
-            },
-            { defer: true },
+    const buildIdentityKey = createMemo(() =>
+        buildSelectionIdentityKey(
+            effectiveMode(),
+            activeChampId(),
+            displayedRole(),
         ),
     );
 
-    // Clear "equipped" fallback selection when leaving active game or switching away from self.
+    // Synchronize persistent build selections strictly against the primitive identity key,
+    // applying live-equipped auto-match ONCE only when the user has not manually chosen a page/spell.
     createEffect(() => {
-        if (!isViewingLocalPlayerInGame()) {
-            initializedLiveRuneSig = undefined;
-            initializedLiveSpellSig = undefined;
-            if (selectedRunePage() === "equipped") setSelectedRunePage(0);
-            if (selectedSummoner() === "equipped") setSelectedSummoner(0);
-        }
-    });
-
-    // Select matching/equipped rune page ONCE on match or champion start; never override manual clicks.
-    createEffect(() => {
-        if (!isViewingLocalPlayerInGame()) return;
-        const liveRunes = equippedLiveRunes();
         const res = resolvedBuild();
-        const staticData = staticGameData();
-        if (!liveRunes || !res || !staticData) return;
+        const flowPhase = gameflowPhase();
+        const inActiveMatchOrLoading =
+            phase() !== "not_in_game" ||
+            flowPhase === "GameStart" ||
+            flowPhase === "InProgress" ||
+            flowPhase === "Reconnect";
 
-        if (!hasActionableLiveRuneIdentity(liveRunes)) return;
-
-        const sig = `${effectiveMode()}:${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
-        if (initializedLiveRuneSig === sig) return;
-
-        initializedLiveRuneSig = sig;
-        const matchIdx = findMatchingRunePageIndex(
-            liveRunes,
-            res.snapshot.runePages,
-            staticData,
-        );
-        setSelectedRunePage(matchIdx >= 0 ? matchIdx : "equipped");
-    });
-
-    // Select matching/equipped summoner spells ONCE on match or champion start; never override manual clicks.
-    createEffect(() => {
-        if (!isViewingLocalPlayerInGame()) return;
-        const liveSpells = equippedLiveSpells();
-        const res = resolvedBuild();
-        if (!liveSpells || liveSpells.length === 0 || !res) return;
-
-        const sig = `${effectiveMode()}:${activeChampId() ?? ""}:${displayedRole() ?? ""}`;
-        if (initializedLiveSpellSig === sig) return;
-
-        initializedLiveSpellSig = sig;
-        const matchIdx = findMatchingSummonerIndex(
-            liveSpells,
-            res.snapshot.summoners,
-        );
-        setSelectedSummoner(matchIdx >= 0 ? matchIdx : "equipped");
+        syncLiveBuildSelection({
+            identityKey: buildIdentityKey(),
+            isViewingLocalPlayerInGame: isViewingLocalPlayerInGame(),
+            preserveEquippedSelection:
+                inActiveMatchOrLoading && Boolean(displayedTarget()?.isSelf),
+            liveRunes: equippedLiveRunes(),
+            runePages: res?.snapshot.runePages ?? [],
+            liveSpells: equippedLiveSpells(),
+            summoners: res?.snapshot.summoners ?? [],
+            staticGameData: staticGameData(),
+        });
     });
 
     createEffect(() => {
@@ -1091,9 +1121,9 @@ export function BuildsView(props: BuildsViewProps) {
                         displayedRole={displayedRole()}
                         resolvedBuild={resolvedBuild()}
                         selectedRunePage={selectedRunePage()}
-                        onSelectRunePage={setSelectedRunePage}
+                        onSelectRunePage={selectBuildRunePage}
                         selectedSummoner={selectedSummoner()}
-                        onSelectSummoner={setSelectedSummoner}
+                        onSelectSummoner={selectBuildSummoner}
                         equippedRunes={equippedLiveRunes()}
                         equippedSummonerSpellIds={equippedLiveSpells()}
                         inventoryIds={activeInventoryIds()}
@@ -1105,6 +1135,8 @@ export function BuildsView(props: BuildsViewProps) {
                                 : Boolean(itemBuilds())
                         }
                         buildsLoading={isAramMode() ? isAramLoading() : false}
+                        runesExpandedInGame={runesExpandedInGame()}
+                        onRunesExpandedInGameChange={setRunesExpandedInGame}
                     />
                 )}
             </Show>

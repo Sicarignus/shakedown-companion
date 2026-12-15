@@ -1,13 +1,13 @@
-import type { LiveGamePhase } from "@draftgap/core/src/builds/types";
+import type { LiveGamePhase } from "@shakedown/core/src/builds/types";
 import {
     extractGameflowSmiteInfo,
     mapRiotPositionToRole,
     resolveTeamRolesWithSmite,
     type SummonerIdentityLike,
-} from "@draftgap/core/src/draft/history";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import { ROLES, Role } from "@draftgap/core/src/models/Role";
-import type { Team } from "@draftgap/core/src/models/Team";
+} from "@shakedown/core/src/draft/history";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
+import { ROLES, Role } from "@shakedown/core/src/models/Role";
+import type { Team } from "@shakedown/core/src/models/Team";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
 import type { AppGameMode, StoredHistoryMode } from "../types/Aram";

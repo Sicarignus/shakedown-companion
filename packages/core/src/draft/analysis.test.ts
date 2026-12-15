@@ -86,7 +86,7 @@ function createSyntheticDataset(
     };
 }
 
-describe("DraftGap statistical improvements", () => {
+describe("Shakedown statistical improvements", () => {
     test("54% winrate at 5% pickrate outranks 55% winrate ultra-low <0.25% PR outlier", () => {
         // Total role games = 200,000 => match pickrate = (games / 200000) * 200
         // ultraLowOtp has 150 games (0.15% match PR < 0.25% trust center), meta has 5,000 games (5% match PR)

@@ -11,8 +11,8 @@ import { getS3Client } from "./client";
 import {
     DATASET_VERSION,
     type Dataset,
-} from "@draftgap/core/src/models/dataset/Dataset";
-import { validateDatasetPayload } from "@draftgap/core/src/dataset/dataset-loader";
+} from "@shakedown/core/src/models/dataset/Dataset";
+import { validateDatasetPayload } from "@shakedown/core/src/dataset/dataset-loader";
 import { bytesToHumanReadable } from "../utils";
 
 export const MIN_VALID_CHAMPIONS = 120;
@@ -35,7 +35,7 @@ export function assertValidDatasetForPublish(
 
 export async function getDataset({ name }: { name: string }) {
     const params = {
-        Bucket: process.env.S3_BUCKET || "draftgap",
+        Bucket: process.env.S3_BUCKET || "shakedown",
         Key: `datasets/v${DATASET_VERSION}/${name}.json`,
     } satisfies GetObjectCommandInput;
     const command = new GetObjectCommand(params);
@@ -75,7 +75,7 @@ export async function storeJsonArtifact({
     }
 
     const params = {
-        Bucket: process.env.S3_BUCKET || "draftgap",
+        Bucket: process.env.S3_BUCKET || "shakedown",
         Key: `datasets/v${DATASET_VERSION}/${filename}`,
         Body: serializedBody,
         ContentType: "application/json",
@@ -116,7 +116,7 @@ export async function storeDataset(
     }
 
     const params = {
-        Bucket: process.env.S3_BUCKET || "draftgap",
+        Bucket: process.env.S3_BUCKET || "shakedown",
         Key: `datasets/v${DATASET_VERSION}/${name}.json`,
         Body: serializedBody,
         ContentType: "application/json",
@@ -131,7 +131,7 @@ export async function storeDataset(
     );
 
     const corsCommand = new PutBucketCorsCommand({
-        Bucket: process.env.S3_BUCKET || "draftgap",
+        Bucket: process.env.S3_BUCKET || "shakedown",
         CORSConfiguration: {
             CORSRules: [
                 {

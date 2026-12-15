@@ -1,6 +1,6 @@
 import { ComponentProps, For, Show } from "solid-js";
 import { useDraft } from "../../contexts/DraftContext";
-import { displayNameByRole, ROLES } from "@draftgap/core/src/models/Role";
+import { displayNameByRole, ROLES } from "@shakedown/core/src/models/Role";
 import { RoleIcon } from "../icons/roles/RoleIcon";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDraftFilters } from "../../contexts/DraftFiltersContext";

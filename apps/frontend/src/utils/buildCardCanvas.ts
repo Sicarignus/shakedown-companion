@@ -1,11 +1,11 @@
-import { analyzeSkillOrder } from "@draftgap/core/src/builds";
+import { analyzeSkillOrder } from "@shakedown/core/src/builds";
 import type {
     ResolvedRoleBuild,
     RunePageEntry,
     StaticGameData,
     StaticRuneSlotEntry,
-} from "@draftgap/core/src/builds/types";
-import { Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
+} from "@shakedown/core/src/builds/types";
+import { Role, SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
 import {
     copyRenderedCanvasPng,
     drawBitmapTile,

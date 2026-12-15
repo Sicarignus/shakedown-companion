@@ -1,5 +1,5 @@
 import { Component, For, JSX, Show } from "solid-js";
-import type { Team } from "@draftgap/core/src/models/Team";
+import type { Team } from "@shakedown/core/src/models/Team";
 import { tooltip } from "../../directives/tooltip";
 import { getRatingClass } from "../../utils/rating";
 import { cn } from "../../utils/style";

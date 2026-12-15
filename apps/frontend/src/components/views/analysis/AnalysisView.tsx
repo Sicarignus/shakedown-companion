@@ -6,12 +6,12 @@ import {
     computeTeamDamageForDatasets,
     extractDraftInsights,
     ratingToDeltaScore,
-} from "@draftgap/core/src/draft/analysis-view";
+} from "@shakedown/core/src/draft/analysis-view";
 import {
     extractLockedHistorySlots,
     normalizeBanSlots,
-} from "@draftgap/core/src/draft/history";
-import { Team } from "@draftgap/core/src/models/Team";
+} from "@shakedown/core/src/draft/history";
+import { Team } from "@shakedown/core/src/models/Team";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
 import { getVisibleChampionKey, useDraft } from "../../../contexts/DraftContext";

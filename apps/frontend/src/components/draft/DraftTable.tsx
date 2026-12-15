@@ -11,12 +11,12 @@ import { Icon } from "solid-heroicons";
 import { chevronRight, star } from "solid-heroicons/solid";
 import { star as starOutline } from "solid-heroicons/outline";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { Role } from "@draftgap/core/src/models/Role";
+import { Role } from "@shakedown/core/src/models/Role";
 import {
     filterSuggestionsByPickrate,
     isExactHoveredMatch,
     Suggestion,
-} from "@draftgap/core/src/draft/suggestions";
+} from "@shakedown/core/src/draft/suggestions";
 import { isSlotLocked, useDraft } from "../../contexts/DraftContext";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";

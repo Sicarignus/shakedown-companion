@@ -1,7 +1,7 @@
 import { For, Show, createSignal } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { noSymbol, trash } from "solid-heroicons/solid-mini";
-import { Team } from "@draftgap/core/src/models/Team";
+import { Team } from "@shakedown/core/src/models/Team";
 import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { tooltip } from "../../directives/tooltip";

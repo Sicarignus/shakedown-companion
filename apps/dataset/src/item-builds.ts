@@ -3,7 +3,7 @@ import {
     getItemExclusionGroups,
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     normalizeFamilyId,
-} from "@draftgap/core/src/builds/itemBuilds";
+} from "@shakedown/core/src/builds/itemBuilds";
 import type {
     CoreBuildEntry,
     ItemBuildsDataset,
@@ -14,8 +14,8 @@ import type {
     SkillMaxOrderEntry,
     StarterBuildEntry,
     SummonerPairEntry,
-} from "@draftgap/core/src/builds/types";
-import { DATASET_VERSION } from "@draftgap/core/src/models/dataset/Dataset";
+} from "@shakedown/core/src/builds/types";
+import { DATASET_VERSION } from "@shakedown/core/src/models/dataset/Dataset";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LolalyticsBuildItemSetResponse } from "./lolalytics/build-itemset";
@@ -2063,7 +2063,7 @@ export async function storeItemBuilds(
     }
 
     const params = {
-        Bucket: process.env.S3_BUCKET || "draftgap",
+        Bucket: process.env.S3_BUCKET || "shakedown",
         Key: `datasets/v${DATASET_VERSION}/item-builds.json`,
         Body: serializedBody,
         ContentType: "application/json",

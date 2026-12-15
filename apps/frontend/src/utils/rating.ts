@@ -1,8 +1,8 @@
 import {
     formatSignedDelta,
     ratingToDeltaScore,
-} from "@draftgap/core/src/draft/analysis-view";
-import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
+} from "@shakedown/core/src/draft/analysis-view";
+import { ratingToWinrate } from "@shakedown/core/src/rating/ratings";
 
 export { formatSignedDelta, ratingToDeltaScore };
 

@@ -3,9 +3,9 @@ import {
     formatSignedDelta,
     type LaneBoardChampionSide,
     type LaneBoardRow,
-} from "@draftgap/core/src/draft/analysis-view";
-import { SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
-import type { Team } from "@draftgap/core/src/models/Team";
+} from "@shakedown/core/src/draft/analysis-view";
+import { SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
+import type { Team } from "@shakedown/core/src/models/Team";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
 import { tooltip } from "../../../directives/tooltip";

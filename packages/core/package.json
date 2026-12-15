@@ -1,5 +1,5 @@
 {
-    "name": "@draftgap/core",
+    "name": "@shakedown/core",
     "version": "3.3.1",
     "scripts": {
         "typecheck": "tsc --noEmit",

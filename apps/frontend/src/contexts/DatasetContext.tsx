@@ -10,20 +10,20 @@ import {
 import {
     DATASET_VERSION,
     Dataset,
-} from "@draftgap/core/src/models/dataset/Dataset";
+} from "@shakedown/core/src/models/dataset/Dataset";
 import type {
     ItemBuildsDataset,
     RoleBuildSnapshot,
     RoleItemBuildData,
     SkillMaxOrderEntry,
     StaticGameData,
-} from "@draftgap/core/src/builds/types";
+} from "@shakedown/core/src/builds/types";
 import {
     DatasetName,
     FALLBACK_DATASET_BASE_URL,
     PRIMARY_DATASET_BASE_URL,
     fetchDatasetWithFallback,
-} from "@draftgap/core/src/dataset/dataset-loader";
+} from "@shakedown/core/src/dataset/dataset-loader";
 import { createQuery } from "@tanstack/solid-query";
 
 const fetchDataset = (name: DatasetName) => fetchDatasetWithFallback(name);

@@ -11,6 +11,7 @@ import {
 import type { LcuModeMeta, ManualGameMode } from "../types/Aram";
 import {
     type LiveModeInput,
+    areResolvedGameModeStatesEqual,
     isAramManualPickModeResolved,
     isSrAllRandomModeResolved,
     resolveGameModeState,
@@ -28,20 +29,24 @@ function createGameModeContext() {
     const [champSelectCustomGame, setChampSelectCustomGame] =
         createSignal(false);
 
-    const modeDetails = createMemo(() =>
-        resolveGameModeState({
-            lcuModeMeta: lcuModeMeta(),
-            liveSnapshot: liveModeState(),
-            manualMode: manualMode(),
-        }),
+    const modeDetails = createMemo(
+        () =>
+            resolveGameModeState({
+                lcuModeMeta: lcuModeMeta(),
+                liveSnapshot: liveModeState(),
+                manualMode: manualMode(),
+            }),
+        undefined,
+        { equals: areResolvedGameModeStatesEqual },
     );
 
-    const detectedMode = () => modeDetails().detectedMode;
-    const effectiveMode = () => modeDetails().effectiveMode;
-    const isModeLocked = () => modeDetails().isLocked;
-    const isCustomGame = () =>
-        modeDetails().isCustomGame || champSelectCustomGame();
-    const pickType = () => modeDetails().pickType;
+    const detectedMode = createMemo(() => modeDetails().detectedMode);
+    const effectiveMode = createMemo(() => modeDetails().effectiveMode);
+    const isModeLocked = createMemo(() => modeDetails().isLocked);
+    const isCustomGame = createMemo(
+        () => modeDetails().isCustomGame || champSelectCustomGame(),
+    );
+    const pickType = createMemo(() => modeDetails().pickType);
     const isSrAllRandomMode = createMemo(() =>
         isSrAllRandomModeResolved({
             effectiveMode: effectiveMode(),

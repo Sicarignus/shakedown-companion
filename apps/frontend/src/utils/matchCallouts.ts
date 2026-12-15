@@ -1,4 +1,4 @@
-import type { TeamDamageProfileSummary } from "@draftgap/core/src/damage-distribution/damage-distribution";
+import type { TeamDamageProfileSummary } from "@shakedown/core/src/damage-distribution/damage-distribution";
 
 export type MatchCalloutTone =
     | "amber"

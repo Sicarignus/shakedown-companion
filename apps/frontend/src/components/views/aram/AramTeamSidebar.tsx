@@ -1,6 +1,6 @@
 import { Component, Show, createMemo } from "solid-js";
-import type { Team } from "@draftgap/core/src/models/Team";
-import { winrateToRating } from "@draftgap/core/src/rating/ratings";
+import type { Team } from "@shakedown/core/src/models/Team";
+import { winrateToRating } from "@shakedown/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useLolClient } from "../../../contexts/LolClientContext";

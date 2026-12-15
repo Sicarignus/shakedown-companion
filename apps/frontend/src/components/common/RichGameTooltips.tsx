@@ -1,9 +1,9 @@
 import { For, Show, createMemo } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
-import { evaluateItemRecipe } from "@draftgap/core/src/builds/itemBuilds";
-import type { StaticItemMeta } from "@draftgap/core/src/builds/types";
-import type { AbilitySlot } from "@draftgap/core/src/builds/types";
+import { evaluateItemRecipe } from "@shakedown/core/src/builds/itemBuilds";
+import type { StaticItemMeta } from "@shakedown/core/src/builds/types";
+import type { AbilitySlot } from "@shakedown/core/src/builds/types";
 import {
     renderDDragonMarkup,
     splitItemStatsAndBody,

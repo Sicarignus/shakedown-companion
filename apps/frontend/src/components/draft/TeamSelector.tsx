@@ -1,6 +1,6 @@
 import { For } from "solid-js";
 import { getPickedChampionKey, useDraft } from "../../contexts/DraftContext";
-import { Team } from "@draftgap/core/src/models/Team";
+import { Team } from "@shakedown/core/src/models/Team";
 import { capitalize } from "../../utils/strings";
 import { cn } from "../../utils/style";
 

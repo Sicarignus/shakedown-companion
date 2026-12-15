@@ -6,7 +6,7 @@ export const DraftTablePlacement = {
 type DraftTablePlacement =
     (typeof DraftTablePlacement)[keyof typeof DraftTablePlacement];
 
-export type DraftGapConfig = {
+export type ShakedownConfig = {
     // DRAFT ANALYSIS
     configVersion?: number;
     blend30DaysBase: boolean;

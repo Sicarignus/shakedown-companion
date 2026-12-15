@@ -1,9 +1,9 @@
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { xMark } from "solid-heroicons/solid-mini";
-import { Role, SHORT_ROLE_LABELS } from "@draftgap/core/src/models/Role";
-import { Team } from "@draftgap/core/src/models/Team";
-import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
+import { Role, SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
+import { Team } from "@shakedown/core/src/models/Team";
+import { ratingToWinrate } from "@shakedown/core/src/rating/ratings";
 import {
     getVisibleChampionKey,
     useDraft,

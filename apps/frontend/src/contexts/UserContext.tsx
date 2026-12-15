@@ -6,8 +6,8 @@ import {
     useContext,
 } from "solid-js";
 import { createStore } from "solid-js/store";
-import { Role } from "@draftgap/core/src/models/Role";
-import { DraftGapConfig } from "@draftgap/core/src/models/user/Config";
+import { Role } from "@shakedown/core/src/models/Role";
+import { ShakedownConfig } from "@shakedown/core/src/models/user/Config";
 
 type FavouritePick = `${string}:${Role}`;
 
@@ -15,7 +15,7 @@ const CURRENT_CONFIG_VERSION = 5;
 const VALID_MIN_PICKRATES = new Set([0, 0.5, 1, 2]);
 const DEFAULT_MIN_PICKRATE_PCT = 0.5;
 
-const DEFAULT_CONFIG: DraftGapConfig = {
+const DEFAULT_CONFIG: ShakedownConfig = {
     // DRAFT CONFIG
     configVersion: CURRENT_CONFIG_VERSION,
     blend30DaysBase: true,
@@ -35,8 +35,20 @@ const DEFAULT_CONFIG: DraftGapConfig = {
     disableLeagueClientIntegration: false,
 };
 
-const FAVOURITE_PICKS_KEY = "draftgap-favourite-picks";
-const CONFIG_KEY = "draftgap-config";
+const FAVOURITE_PICKS_KEY = "shakedown-favourite-picks";
+const CONFIG_KEY = "shakedown-config";
+const LEGACY_FAVOURITE_PICKS_KEY = "draftgap-favourite-picks";
+const LEGACY_CONFIG_KEY = "draftgap-config";
+
+function readMigratedStorageItem(key: string, legacyKey: string) {
+    const current = localStorage.getItem(key);
+    if (current !== null) return current;
+    const legacy = localStorage.getItem(legacyKey);
+    if (legacy !== null) {
+        localStorage.setItem(key, legacy);
+    }
+    return legacy;
+}
 
 function normalizeMinPickratePct(rawValue: unknown, savedVersion: number) {
     // Gracefully migrate legacy "auto", -1 sentinel, missing/undefined,
@@ -64,7 +76,7 @@ function normalizeMinPickratePct(rawValue: unknown, savedVersion: number) {
 
 function createConfig() {
     const partialInitialConfig = JSON.parse(
-        localStorage.getItem(CONFIG_KEY) || "{}",
+        readMigratedStorageItem(CONFIG_KEY, LEGACY_CONFIG_KEY) || "{}",
     );
 
     const cleanedInitialConfig = { ...partialInitialConfig };
@@ -83,7 +95,7 @@ function createConfig() {
         savedVersion,
     );
 
-    const [config, setConfig] = createStore<DraftGapConfig>({
+    const [config, setConfig] = createStore<ShakedownConfig>({
         ...DEFAULT_CONFIG,
         ...cleanedInitialConfig,
         configVersion: CURRENT_CONFIG_VERSION,
@@ -105,7 +117,10 @@ function createConfig() {
 }
 
 function createFavouritePicks() {
-    const favouriteInitial = localStorage.getItem(FAVOURITE_PICKS_KEY);
+    const favouriteInitial = readMigratedStorageItem(
+        FAVOURITE_PICKS_KEY,
+        LEGACY_FAVOURITE_PICKS_KEY,
+    );
     const favouriteInitialParsed = JSON.parse(favouriteInitial || "[]");
 
     const [favouritePicks, setFavouritePicks] = createSignal<
@@ -113,7 +128,7 @@ function createFavouritePicks() {
     >(new Set(favouriteInitialParsed));
     createEffect(() => {
         localStorage.setItem(
-            "draftgap-favourite-picks",
+            FAVOURITE_PICKS_KEY,
             JSON.stringify([...favouritePicks()]),
         );
     });

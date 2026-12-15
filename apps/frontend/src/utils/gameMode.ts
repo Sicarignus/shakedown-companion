@@ -6,6 +6,53 @@ export type LiveModeInput = Pick<
     "phase" | "gameMode" | "mapNumber" | "detectedMode"
 >;
 
+export function areLcuModeMetasEqual(
+    prev: LcuModeMeta | null | undefined,
+    next: LcuModeMeta | null | undefined,
+): boolean {
+    if (prev === next) return true;
+    if (!prev || !next) return false;
+    return (
+        prev.queueId === next.queueId &&
+        prev.rawGameMode === next.rawGameMode &&
+        prev.mapId === next.mapId &&
+        prev.isCustomGame === next.isCustomGame &&
+        (prev.pickType ?? null) === (next.pickType ?? null) &&
+        prev.resolvedMode === next.resolvedMode
+    );
+}
+
+export function areLiveModeInputsEqual(
+    prev: LiveModeInput | null | undefined,
+    next: LiveModeInput | null | undefined,
+): boolean {
+    if (prev === next) return true;
+    if (!prev || !next) return false;
+    return (
+        prev.phase === next.phase &&
+        (prev.gameMode ?? null) === (next.gameMode ?? null) &&
+        (prev.mapNumber ?? null) === (next.mapNumber ?? null) &&
+        (prev.detectedMode ?? null) === (next.detectedMode ?? null)
+    );
+}
+
+export function areResolvedGameModeStatesEqual(
+    prev: ResolvedGameModeState,
+    next: ResolvedGameModeState,
+): boolean {
+    return (
+        prev.detectedMode === next.detectedMode &&
+        prev.effectiveMode === next.effectiveMode &&
+        prev.source === next.source &&
+        prev.isLocked === next.isLocked &&
+        prev.queueId === next.queueId &&
+        prev.rawGameMode === next.rawGameMode &&
+        prev.mapId === next.mapId &&
+        prev.isCustomGame === next.isCustomGame &&
+        prev.pickType === next.pickType
+    );
+}
+
 export type ModeResolutionInputs = {
     lcuModeMeta?: LcuModeMeta | null;
     liveSnapshot?: LiveModeInput | null;

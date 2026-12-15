@@ -2,7 +2,7 @@ import type {
     DraftHistoryEntry,
     DraftHistoryGroupStats,
     DraftHistoryResult,
-} from "@draftgap/core/src/draft/history";
+} from "@shakedown/core/src/draft/history";
 import type { AppDraftHistoryEntry, StoredHistoryMode } from "../types/Aram";
 
 const NEUTRAL_BREAKDOWN = {

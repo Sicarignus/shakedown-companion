@@ -1,11 +1,11 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import { summarizeTeamDamageProfile } from "@draftgap/core/src/damage-distribution/damage-distribution";
+import { summarizeTeamDamageProfile } from "@shakedown/core/src/damage-distribution/damage-distribution";
 import {
     computeSmoothedScalingCurve,
     formatSignedDelta,
-} from "@draftgap/core/src/draft/analysis-view";
-import { mapRiotPositionToRole } from "@draftgap/core/src/draft/history";
-import { winrateToRating } from "@draftgap/core/src/rating/ratings";
+} from "@shakedown/core/src/draft/analysis-view";
+import { mapRiotPositionToRole } from "@shakedown/core/src/draft/history";
+import { winrateToRating } from "@shakedown/core/src/rating/ratings";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
 import { useDraft } from "../../../contexts/DraftContext";

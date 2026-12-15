@@ -20,6 +20,7 @@ import {
     extractActivePlayerSummonerSpellIds,
     normalizeActivePlayerRunes,
 } from "../utils/liveBuildMatch";
+import { areLiveModeInputsEqual } from "../utils/gameMode";
 import { resolveEffectiveMatchPhase } from "../utils/matchPhase";
 import { useGameMode } from "./GameModeContext";
 import { useLolClient } from "./LolClientContext";
@@ -47,12 +48,15 @@ function createLiveGameContext() {
 
     const applySnapshot = (next: LiveGameSnapshot) => {
         setSnapshot(next);
-        setLiveModeState({
+        const nextModeInput = {
             phase: next.phase,
             gameMode: next.gameMode ?? null,
             mapNumber: next.mapNumber ?? null,
             detectedMode: next.detectedMode ?? null,
-        });
+        };
+        setLiveModeState((prev) =>
+            areLiveModeInputsEqual(prev, nextModeInput) ? prev : nextModeInput,
+        );
     };
 
     const liveApiPhase = createMemo(() => snapshot().phase);

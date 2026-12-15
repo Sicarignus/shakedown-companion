@@ -1,11 +1,11 @@
 [package]
-name = "app"
+name = "shakedown"
 version = "1.5.1"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
-default-run = "app"
+description = "Shakedown - League of Legends Drafting & Live Build Companion"
+authors = ["Shakedown Contributors"]
+license = "MIT"
+repository = "https://github.com/Sicarignus/shakedown-companion"
+default-run = "shakedown"
 edition = "2021"
 rust-version = "1.59"
 

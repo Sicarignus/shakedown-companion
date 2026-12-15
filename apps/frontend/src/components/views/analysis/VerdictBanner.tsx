@@ -1,12 +1,12 @@
 import { Show, createMemo } from "solid-js";
-import type { DraftResult } from "@draftgap/core/src/draft/analysis";
+import type { DraftResult } from "@shakedown/core/src/draft/analysis";
 import {
     formatSignedDelta,
     ratingToDeltaScore,
     type DraftInsights,
-} from "@draftgap/core/src/draft/analysis-view";
-import type { DraftHistoryEntry } from "@draftgap/core/src/draft/history";
-import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
+} from "@shakedown/core/src/draft/analysis-view";
+import type { DraftHistoryEntry } from "@shakedown/core/src/draft/history";
+import { ratingToWinrate } from "@shakedown/core/src/rating/ratings";
 import { tooltip } from "../../../directives/tooltip";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";

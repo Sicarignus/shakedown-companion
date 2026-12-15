@@ -1,6 +1,6 @@
-import type { RoleBuildSnapshot } from "@draftgap/core/src/builds/types";
-import type { DraftHistoryEntry } from "@draftgap/core/src/draft/history";
-import type { ChampionDamageProfile } from "@draftgap/core/src/models/dataset/ChampionDamageProfile";
+import type { RoleBuildSnapshot } from "@shakedown/core/src/builds/types";
+import type { DraftHistoryEntry } from "@shakedown/core/src/draft/history";
+import type { ChampionDamageProfile } from "@shakedown/core/src/models/dataset/ChampionDamageProfile";
 
 export type AppGameMode = "sr" | "aram" | "unsupported";
 

@@ -1,5 +1,6 @@
 import { For } from "solid-js";
 import { Dialog as DialogPrimitives } from "@kobalte/core";
+import shakedownLogo from "../../assets/shakedown-logo.png";
 import {
     DialogContent,
     DialogFooter,
@@ -144,12 +145,21 @@ export function WelcomeDialog(props: WelcomeDialogProps) {
     return (
         <DialogContent class="max-w-[520px] rounded-xl bg-[#14171E] border border-white/[0.08] p-6 gap-4">
             <DialogHeader>
-                <DialogTitle class="text-base font-semibold text-zinc-100">
-                    Welcome to Shakedown
-                </DialogTitle>
-                <DialogPrimitives.Description class="text-xs text-zinc-400">
-                    Quick guide — automatic draft &amp; build workflow
-                </DialogPrimitives.Description>
+                <div class="flex items-center gap-3">
+                    <img
+                        src={shakedownLogo}
+                        alt="Shakedown"
+                        class="w-9 h-9 object-contain shrink-0"
+                    />
+                    <div class="flex flex-col gap-0.5">
+                        <DialogTitle class="text-base font-semibold text-zinc-100">
+                            Welcome to Shakedown
+                        </DialogTitle>
+                        <DialogPrimitives.Description class="text-xs text-zinc-400">
+                            Quick guide — automatic draft &amp; build workflow
+                        </DialogPrimitives.Description>
+                    </div>
+                </div>
             </DialogHeader>
 
             <div class="rounded-xl bg-[#101218] border border-white/[0.06] divide-y divide-white/[0.05]">

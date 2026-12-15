@@ -1,6 +1,6 @@
-import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@draftgap/core/src/builds/itemBuilds";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import type { Role } from "@draftgap/core/src/models/Role";
+import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@shakedown/core/src/builds/itemBuilds";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
+import type { Role } from "@shakedown/core/src/models/Role";
 
 export { LOW_SAMPLE_PATCH_GAMES_THRESHOLD };
 

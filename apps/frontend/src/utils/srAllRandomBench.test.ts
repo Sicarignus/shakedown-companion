@@ -1,11 +1,11 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import { analyzeDraft } from "@draftgap/core/src/draft/analysis";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
-import { defaultChampionRoleData } from "@draftgap/core/src/models/dataset/ChampionRoleData";
-import type { Dataset } from "@draftgap/core/src/models/dataset/Dataset";
-import { Role } from "@draftgap/core/src/models/Role";
-import { ratingToWinrate } from "@draftgap/core/src/rating/ratings";
+import { analyzeDraft } from "@shakedown/core/src/draft/analysis";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
+import { defaultChampionRoleData } from "@shakedown/core/src/models/dataset/ChampionRoleData";
+import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
+import { Role } from "@shakedown/core/src/models/Role";
+import { ratingToWinrate } from "@shakedown/core/src/rating/ratings";
 import {
     createSrAllRandomBenchMemo,
     evaluateSrAllRandomBench,

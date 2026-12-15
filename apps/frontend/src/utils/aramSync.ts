@@ -1,6 +1,6 @@
-import type { SummonerIdentityLike } from "@draftgap/core/src/draft/history";
-import type { ChampionData } from "@draftgap/core/src/models/dataset/ChampionData";
-import type { Team } from "@draftgap/core/src/models/Team";
+import type { SummonerIdentityLike } from "@shakedown/core/src/draft/history";
+import type { ChampionData } from "@shakedown/core/src/models/dataset/ChampionData";
+import type { Team } from "@shakedown/core/src/models/Team";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
 import type { LolGameflowPlayerSelection, LolGameflowSession } from "../types/Lcu";

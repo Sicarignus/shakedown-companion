@@ -7,8 +7,8 @@
     ],
     "scripts": {
         "typecheck": "turbo typecheck",
-        "dev": "bun run --filter @draftgap/frontend dev",
-        "tauri": "bun run --filter @draftgap/frontend tauri"
+        "dev": "bun run --filter @shakedown/frontend dev",
+        "tauri": "bun run --filter @shakedown/frontend tauri"
     },
     "devDependencies": {
         "@types/bun": "latest"

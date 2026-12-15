@@ -646,21 +646,28 @@ async fn poll_once_raw(client: &Client) -> Option<LiveGameSnapshot> {
     parse_all_game_data(&body).ok()
 }
 
+const MAX_TRANSIENT_LIVE_FAILURES: u8 = 2;
+
 pub(crate) fn spawn_live_game_poller(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        let mut consecutive_failures: u8 = 0;
+
         loop {
             let live_state = app.state::<LiveGameState>();
             let poll_result = poll_once_raw(&live_state.client).await;
 
             match poll_result {
                 None => {
+                    consecutive_failures = consecutive_failures.saturating_add(1);
                     let should_emit = {
                         let mut inner = live_state.inner.lock().await;
                         let was_active = inner.snapshot.phase != LiveGamePhase::NotInGame;
-                        if was_active {
+                        if was_active && consecutive_failures >= MAX_TRANSIENT_LIVE_FAILURES {
                             inner.snapshot = LiveGameSnapshot::not_in_game();
+                            true
+                        } else {
+                            false
                         }
-                        was_active
                     };
 
                     if should_emit {
@@ -671,6 +678,7 @@ pub(crate) fn spawn_live_game_poller(app: AppHandle) {
                     sleep_nonblocking(IDLE_POLL_INTERVAL).await;
                 }
                 Some(parsed_snapshot) => {
+                    consecutive_failures = 0;
                     {
                         let mut inner = live_state.inner.lock().await;
                         inner.snapshot = parsed_snapshot.clone();

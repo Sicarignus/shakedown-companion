@@ -1,5 +1,5 @@
-import { DraftResult, ScoreBreakdown } from "@draftgap/core/src/draft/analysis";
-import { ratingToLogit, sigmoid } from "@draftgap/core/src/rating/ratings";
+import { DraftResult, ScoreBreakdown } from "@shakedown/core/src/draft/analysis";
+import { ratingToLogit, sigmoid } from "@shakedown/core/src/rating/ratings";
 import { Component, For, Show } from "solid-js";
 import { formatPercentage } from "../../utils/rating";
 
