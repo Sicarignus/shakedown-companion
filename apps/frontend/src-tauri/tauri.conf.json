@@ -53,7 +53,7 @@
     },
     "productName": "Shakedown",
     "mainBinaryName": "Shakedown",
-    "version": "1.5.2",
+    "version": "1.5.3",
     "identifier": "com.shakedown.app",
     "plugins": {
         "updater": {

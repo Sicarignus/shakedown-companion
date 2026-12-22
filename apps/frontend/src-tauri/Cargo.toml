@@ -1,6 +1,6 @@
 [package]
 name = "shakedown"
-version = "1.5.2"
+version = "1.5.3"
 description = "Shakedown - League of Legends Drafting & Live Build Companion"
 authors = ["Shakedown Contributors"]
 license = "MIT"
