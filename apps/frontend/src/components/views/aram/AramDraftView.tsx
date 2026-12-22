@@ -113,6 +113,9 @@ export const AramDraftView: Component = () => {
         aramItemBuilds,
         isAramLoading,
         isAramError,
+        isStaticGameDataError,
+        retryAramDatasets,
+        retryStaticGameData,
     } = useDataset();
     const { isDesktop, isMobileLayout } = useMedia();
     const {
@@ -476,6 +479,9 @@ export const AramDraftView: Component = () => {
                         disableStaticSkillFallback={true}
                         buildsDatasetAvailable={Boolean(aramItemBuilds())}
                         buildsLoading={isAramLoading()}
+                        onRetryBuilds={retryAramDatasets}
+                        staticDataError={isStaticGameDataError()}
+                        onRetryStaticData={retryStaticGameData}
                     />
                 </div>
             )}

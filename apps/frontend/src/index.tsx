@@ -32,9 +32,19 @@ const queryClient = new QueryClient();
 
 // IndexedDB instead of localStorage, the datasets are too large for it.
 const persister = {
-    persistClient: (client: PersistedClient) => set("query-cache", client),
-    restoreClient: () => get<PersistedClient>("query-cache"),
-    removeClient: () => del("query-cache"),
+    persistClient: (client: PersistedClient) =>
+        set("query-cache", client).catch((err) => {
+            console.warn("[cache] Failed to persist query cache:", err);
+        }),
+    restoreClient: () =>
+        get<PersistedClient>("query-cache").catch((err) => {
+            console.warn("[cache] Failed to restore query cache:", err);
+            return undefined;
+        }),
+    removeClient: () =>
+        del("query-cache").catch((err) => {
+            console.warn("[cache] Failed to clear query cache:", err);
+        }),
 };
 
 render(

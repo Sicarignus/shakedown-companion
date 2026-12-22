@@ -73,7 +73,16 @@ function resolveAvailableBuildRoles(
  */
 export const SrAllRandomView: Component = () => {
     const { config } = useUser();
-    const { dataset, dataset30Days, staticGameData, itemBuilds } = useDataset();
+    const {
+        dataset,
+        dataset30Days,
+        staticGameData,
+        itemBuilds,
+        isItemBuildsLoading,
+        isStaticGameDataError,
+        retrySrBuilds,
+        retryStaticGameData,
+    } = useDataset();
     const {
         allyTeam,
         buildTarget,
@@ -749,7 +758,10 @@ export const SrAllRandomView: Component = () => {
                                 isAram={false}
                                 disableStaticSkillFallback={false}
                                 buildsDatasetAvailable={Boolean(itemBuilds())}
-                                buildsLoading={false}
+                                buildsLoading={isItemBuildsLoading()}
+                                onRetryBuilds={retrySrBuilds}
+                                staticDataError={isStaticGameDataError()}
+                                onRetryStaticData={retryStaticGameData}
                             />
                         </div>
                     )}

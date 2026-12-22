@@ -84,10 +84,15 @@ export function BuildsView(props: BuildsViewProps) {
         dataset,
         staticGameData,
         itemBuilds,
+        isItemBuildsLoading,
+        isStaticGameDataError,
+        retrySrBuilds,
+        retryStaticGameData,
         aramDataset,
         aramDataset30Days,
         aramItemBuilds,
         isAramLoading,
+        retryAramDatasets,
     } = useDataset();
     const { effectiveMode } = useGameMode();
     const { isDesktop } = useMedia();
@@ -1134,7 +1139,18 @@ export function BuildsView(props: BuildsViewProps) {
                                 ? Boolean(aramItemBuilds())
                                 : Boolean(itemBuilds())
                         }
-                        buildsLoading={isAramMode() ? isAramLoading() : false}
+                        buildsLoading={
+                            isAramMode()
+                                ? isAramLoading()
+                                : isItemBuildsLoading()
+                        }
+                        onRetryBuilds={() =>
+                            isAramMode()
+                                ? retryAramDatasets()
+                                : retrySrBuilds()
+                        }
+                        staticDataError={isStaticGameDataError()}
+                        onRetryStaticData={retryStaticGameData}
                         runesExpandedInGame={runesExpandedInGame()}
                         onRunesExpandedInGameChange={setRunesExpandedInGame}
                     />

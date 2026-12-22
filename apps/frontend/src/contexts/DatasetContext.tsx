@@ -20,10 +20,14 @@ import type {
 } from "@shakedown/core/src/builds/types";
 import {
     DatasetName,
-    FALLBACK_DATASET_BASE_URL,
-    PRIMARY_DATASET_BASE_URL,
     fetchDatasetWithFallback,
 } from "@shakedown/core/src/dataset/dataset-loader";
+import {
+    AUX_QUERY_RETRY_COUNT,
+    DATASET_STALE_TIME_MS,
+    auxQueryRetryDelay,
+    fetchAuxJsonWithFallback,
+} from "../utils/auxDatasetFetch";
 import { createQuery } from "@tanstack/solid-query";
 
 const fetchDataset = (name: DatasetName) => fetchDatasetWithFallback(name);
@@ -85,53 +89,6 @@ function isValidAramItemBuildsDataset(
         candidate.ddragonVersion.trim() !== "" &&
         Boolean(candidate.builds && typeof candidate.builds === "object")
     );
-}
-
-async function fetchSingleAuxJson<T>(
-    url: string,
-    timeoutMs: number,
-    validate: (data: unknown) => data is T,
-) {
-    const controller = new AbortController();
-    const timer =
-        timeoutMs > 0
-            ? setTimeout(() => controller.abort(), timeoutMs)
-            : undefined;
-
-    try {
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status} from ${url}`);
-        }
-        const json: unknown = await response.json();
-        if (!validate(json)) {
-            throw new Error(`Invalid schema from ${url}`);
-        }
-        return json;
-    } finally {
-        if (timer !== undefined) {
-            clearTimeout(timer);
-        }
-    }
-}
-
-async function fetchAuxJsonWithFallback<T>(
-    filename: string,
-    validate: (data: unknown) => data is T,
-) {
-    try {
-        return await fetchSingleAuxJson(
-            `${PRIMARY_DATASET_BASE_URL}/${filename}`,
-            6000,
-            validate,
-        );
-    } catch {
-        return await fetchSingleAuxJson(
-            `${FALLBACK_DATASET_BASE_URL}/${filename}`,
-            10000,
-            validate,
-        );
-    }
 }
 
 // Solid Query keeps query results in a Solid store, which deep-walks plain
@@ -284,8 +241,9 @@ function createDatasetQuery(name: DatasetName) {
         queryKey: ["dataset", DATASET_VERSION, name],
         queryFn: () => fetchDataset(name),
         select: selectDatasetRef,
-        // Persisted to IndexedDB (see index.tsx): the cached dataset is shown
-        // immediately and revalidated in the background on every app load.
+        // Persisted to IndexedDB (see index.tsx): reuse cached dataset within
+        // staleTime instead of re-downloading ~60 MB on every restart.
+        staleTime: DATASET_STALE_TIME_MS,
         gcTime: Infinity,
         refetchOnWindowFocus: false,
     }));
@@ -300,9 +258,11 @@ function createStaticGameDataQuery() {
                 isValidStaticGameData,
             ),
         select: selectStaticGameDataRef,
+        staleTime: DATASET_STALE_TIME_MS,
         gcTime: Infinity,
         refetchOnWindowFocus: false,
-        retry: 0,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
     }));
 }
 
@@ -315,9 +275,11 @@ function createItemBuildsQuery() {
                 isValidItemBuildsDataset,
             ),
         select: selectItemBuildsRef,
+        staleTime: DATASET_STALE_TIME_MS,
         gcTime: Infinity,
         refetchOnWindowFocus: false,
-        retry: 0,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
     }));
 }
 
@@ -330,9 +292,11 @@ function createAramDatasetQuery(
         queryFn: () =>
             fetchAuxJsonWithFallback(filename, isValidAramDataset),
         select: selectAramDatasetRef,
+        staleTime: DATASET_STALE_TIME_MS,
         gcTime: Infinity,
         refetchOnWindowFocus: false,
-        retry: 0,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
     }));
 }
 
@@ -345,9 +309,11 @@ function createAramItemBuildsQuery() {
                 isValidAramItemBuildsDataset,
             ),
         select: selectAramItemBuildsRef,
+        staleTime: DATASET_STALE_TIME_MS,
         gcTime: Infinity,
         refetchOnWindowFocus: false,
-        retry: 0,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
     }));
 }
 
@@ -381,15 +347,71 @@ function createDatasetContext() {
     const isLoaded = () =>
         dataset() !== undefined && dataset30Days() !== undefined;
 
+    const isItemBuildsLoading = () =>
+        !itemBuildsQuery.data &&
+        (itemBuildsQuery.isPending || itemBuildsQuery.isFetching);
+
+    const isItemBuildsError = () =>
+        !itemBuildsQuery.data &&
+        itemBuildsQuery.isError &&
+        !itemBuildsQuery.isFetching;
+
+    const isStaticGameDataLoading = () =>
+        !staticGameDataQuery.data &&
+        (staticGameDataQuery.isPending || staticGameDataQuery.isFetching);
+
+    const isStaticGameDataError = () =>
+        !staticGameDataQuery.data &&
+        staticGameDataQuery.isError &&
+        !staticGameDataQuery.isFetching;
+
     const isAramError = () =>
-        (aramDatasetQuery.isError && !aramDatasetQuery.data) ||
-        (aramDataset30DaysQuery.isError && !aramDataset30DaysQuery.data) ||
-        (aramItemBuildsQuery.isError && !aramItemBuildsQuery.data);
+        (!aramDatasetQuery.data &&
+            aramDatasetQuery.isError &&
+            !aramDatasetQuery.isFetching) ||
+        (!aramDataset30DaysQuery.data &&
+            aramDataset30DaysQuery.isError &&
+            !aramDataset30DaysQuery.isFetching) ||
+        (!aramItemBuildsQuery.data &&
+            aramItemBuildsQuery.isError &&
+            !aramItemBuildsQuery.isFetching);
 
     const isAramLoading = () =>
-        (aramDatasetQuery.isPending && !aramDatasetQuery.data) ||
-        (aramDataset30DaysQuery.isPending && !aramDataset30DaysQuery.data) ||
-        (aramItemBuildsQuery.isPending && !aramItemBuildsQuery.data);
+        (!aramDatasetQuery.data &&
+            (aramDatasetQuery.isPending || aramDatasetQuery.isFetching)) ||
+        (!aramDataset30DaysQuery.data &&
+            (aramDataset30DaysQuery.isPending ||
+                aramDataset30DaysQuery.isFetching)) ||
+        (!aramItemBuildsQuery.data &&
+            (aramItemBuildsQuery.isPending || aramItemBuildsQuery.isFetching));
+
+    const retryStaticGameData = () => {
+        void staticGameDataQuery.refetch();
+    };
+
+    const retrySrBuilds = () => {
+        if (!itemBuildsQuery.data) {
+            void itemBuildsQuery.refetch();
+        }
+        if (!staticGameDataQuery.data) {
+            void staticGameDataQuery.refetch();
+        }
+    };
+
+    const retryAramDatasets = () => {
+        if (!aramDatasetQuery.data) {
+            void aramDatasetQuery.refetch();
+        }
+        if (!aramDataset30DaysQuery.data) {
+            void aramDataset30DaysQuery.refetch();
+        }
+        if (!aramItemBuildsQuery.data) {
+            void aramItemBuildsQuery.refetch();
+        }
+        if (!staticGameDataQuery.data) {
+            void staticGameDataQuery.refetch();
+        }
+    };
 
     return {
         dataset,
@@ -398,11 +420,18 @@ function createDatasetContext() {
         itemBuilds,
         isLoaded,
         isError,
+        isItemBuildsLoading,
+        isItemBuildsError,
+        isStaticGameDataLoading,
+        isStaticGameDataError,
+        retrySrBuilds,
+        retryStaticGameData,
         aramDataset,
         aramDataset30Days,
         aramItemBuilds,
         isAramLoading,
         isAramError,
+        retryAramDatasets,
     };
 }
 

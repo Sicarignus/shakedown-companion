@@ -254,6 +254,9 @@ type Props = {
     disableStaticSkillFallback?: boolean;
     buildsDatasetAvailable?: boolean;
     buildsLoading?: boolean;
+    onRetryBuilds?: () => void;
+    staticDataError?: boolean;
+    onRetryStaticData?: () => void;
     runesExpandedInGame?: boolean;
     onRunesExpandedInGameChange?: (expanded: boolean) => void;
 };
@@ -1240,27 +1243,58 @@ export function ChampionBuildsView(props: Props) {
                     <Show
                         when={props.buildsLoading}
                         fallback={
-                            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center">
-                                <p class="text-sm font-semibold text-zinc-200">
-                                    {props.isAram
-                                        ? "ARAM Item Builds Unavailable"
-                                        : "Item Builds Unavailable"}
-                                </p>
-                                <p class="mt-1 text-xs text-zinc-400">
-                                    {props.isAram
-                                        ? "Could not load Classic ARAM item build statistics right now."
-                                        : "Could not load item build statistics right now."}
-                                </p>
+                            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 text-center flex flex-col items-center gap-3">
+                                <div>
+                                    <p class="text-sm font-semibold text-zinc-200">
+                                        {props.isAram
+                                            ? "ARAM Item Builds Unavailable"
+                                            : "Item Builds Unavailable"}
+                                    </p>
+                                    <p class="mt-1 text-xs text-zinc-400">
+                                        {props.isAram
+                                            ? "Could not load Classic ARAM item build statistics right now."
+                                            : "Could not load item build statistics right now."}
+                                    </p>
+                                </div>
+                                <Show when={props.onRetryBuilds}>
+                                    <button
+                                        type="button"
+                                        onClick={() => props.onRetryBuilds?.()}
+                                        class="px-3.5 py-1.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] text-xs font-medium text-zinc-100 transition-colors"
+                                    >
+                                        Retry
+                                    </button>
+                                </Show>
                             </div>
                         }
                     >
                         <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-8 flex flex-col items-center gap-2 text-zinc-400">
                             <LoadingIcon class="animate-spin h-6 w-6" />
-                            <p class="text-xs">Loading ARAM item builds…</p>
+                            <p class="text-xs">
+                                {props.isAram
+                                    ? "Loading ARAM item builds…"
+                                    : "Loading item builds…"}
+                            </p>
                         </div>
                     </Show>
                 }
             >
+                <Show when={props.staticDataError}>
+                    <div class="rounded-lg bg-amber-500/10 border border-amber-400/25 px-3.5 py-2 flex items-center justify-between gap-3">
+                        <p class="text-xs text-amber-200/90">
+                            Could not load rune trees, icons, and item tooltips.
+                        </p>
+                        <Show when={props.onRetryStaticData}>
+                            <button
+                                type="button"
+                                onClick={() => props.onRetryStaticData?.()}
+                                class="px-2.5 py-1 rounded-md bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 text-[11px] font-medium text-amber-100 transition-colors shrink-0"
+                            >
+                                Retry
+                            </button>
+                        </Show>
+                    </div>
+                </Show>
                 <Show
                     when={props.resolvedBuild}
                     fallback={
