@@ -14,6 +14,7 @@ import {
     type SkillAnomaly,
     analyzeSkillOrder,
     isItemOwned,
+    resolveActiveSkillOrderView,
 } from "@shakedown/core/src/builds";
 import type {
     CoreBuildEntry,
@@ -247,6 +248,8 @@ type Props = {
     onSelectRunePage: (sel: BuildSelectionTarget) => void;
     selectedSummoner: BuildSelectionTarget;
     onSelectSummoner: (sel: BuildSelectionTarget) => void;
+    selectedSkillMaxIndex?: number;
+    onSelectSkillMaxIndex?: (idx: number) => void;
     equippedRunes?: LiveRunes | null;
     equippedSummonerSpellIds?: readonly number[] | null;
     inventoryIds?: readonly number[];
@@ -267,6 +270,28 @@ export function ChampionBuildsView(props: Props) {
 
     const [localRunesExpanded, setLocalRunesExpanded] = createSignal(
         untrack(() => props.mode === "champ_select"),
+    );
+    const [localSkillMaxIndex, setLocalSkillMaxIndex] = createSignal(0);
+
+    const selectedSkillMaxIndex = () =>
+        props.selectedSkillMaxIndex ?? localSkillMaxIndex();
+
+    const selectSkillMaxIndex = (idx: number) => {
+        if (props.onSelectSkillMaxIndex) {
+            props.onSelectSkillMaxIndex(idx);
+            return;
+        }
+        setLocalSkillMaxIndex(idx);
+    };
+
+    createEffect(
+        on(
+            () => `${props.isAram ? "aram" : "sr"}:${props.champId}:${props.displayedRole ?? "none"}`,
+            () => {
+                setLocalSkillMaxIndex(0);
+            },
+            { defer: true },
+        ),
     );
 
     const runesExpanded = () =>
@@ -344,27 +369,42 @@ export function ChampionBuildsView(props: Props) {
         props.mode === "in_game" ? (props.inventoryIds ?? []) : [];
 
     const renderSkillPriorityBlock = (res: Accessor<ResolvedRoleBuild>) => {
-        const earlySkillOrder = () => res().snapshot.earlySkillOrder;
         const skillMaxOrders = () => res().snapshot.skillMaxOrders;
         const primaryStat = () => skillMaxOrders()?.[0];
-        const primaryOrder = () =>
-            primaryStat()?.order ?? (skillOrder() as readonly string[] | undefined);
+        const skillView = createMemo(() =>
+            resolveActiveSkillOrderView({
+                earlySkillOrder: res().snapshot.earlySkillOrder,
+                skillMaxOrders: skillMaxOrders(),
+                selectedIndex: selectedSkillMaxIndex(),
+                fallbackOrder: skillOrder() as readonly string[] | undefined,
+            }),
+        );
+        const earlySkillOrder = () => skillView().activeSequence;
+        const activeStat = () => skillView().activeStat;
+        const primaryOrder = () => skillView().activeOrder;
         const qualifiedAlternatives = () => {
             const orders = skillMaxOrders();
             if (!orders || orders.length <= 1) return [];
             const baseWr = primaryStat()?.winrate ?? 0;
+            const activeIdx = skillView().activeIndex;
             return orders
-                .slice(1)
-                .filter(
-                    (alt) =>
-                        alt.pickrate >= MIN_ALT_SKILL_MAX_PICKRATE &&
-                        alt.games >= MIN_ALT_SKILL_MAX_GAMES,
-                )
-                .map((alt) => ({
-                    entry: alt,
-                    wrGain: alt.winrate - baseWr,
+                .map((entry, index) => ({ entry, index }))
+                .filter(({ entry, index }) => {
+                    if (index === activeIdx) return false;
+                    if (index === 0) return true;
+                    return (
+                        entry.pickrate >= MIN_ALT_SKILL_MAX_PICKRATE &&
+                        entry.games >= MIN_ALT_SKILL_MAX_GAMES
+                    );
+                })
+                .map(({ entry, index }) => ({
+                    entry,
+                    index,
+                    isMostPlayed: index === 0,
+                    wrGain: entry.winrate - baseWr,
                     isHigherWr:
-                        alt.winrate - baseWr >= SIGNIFICANT_ALT_SKILL_WR_GAIN,
+                        index > 0 &&
+                        entry.winrate - baseWr >= SIGNIFICANT_ALT_SKILL_WR_GAIN,
                 }));
         };
         const skillAnalysis = createMemo(() =>
@@ -528,7 +568,7 @@ export function ChampionBuildsView(props: Props) {
                                                         }}
                                                     </For>
                                                 </div>
-                                                <Show when={primaryStat()}>
+                                                <Show when={activeStat()}>
                                                     {(stat) => (
                                                         <span
                                                             data-tooltip-delay="100"
@@ -539,7 +579,9 @@ export function ChampionBuildsView(props: Props) {
                                                                     "top",
                                                                 content: () => (
                                                                     <span class="text-xs text-zinc-100">
-                                                                        Primary
+                                                                        {skillView().activeIndex === 0
+                                                                            ? "Primary"
+                                                                            : "Selected"}{" "}
                                                                         Skill Max (
                                                                         {stat().order.join(
                                                                             " > ",
@@ -624,7 +666,18 @@ export function ChampionBuildsView(props: Props) {
                         </Show>
 
                         {/* Row 2: Scannable 28x28 Lv 1-11 Strip with Switch-Level Marker */}
-                        <Show when={(earlySkillOrder()?.length ?? 0) > 0}>
+                        <Show
+                            when={(earlySkillOrder()?.length ?? 0) > 0}
+                            fallback={
+                                <Show when={skillView().sequenceUnavailableForOrder}>
+                                    <p class="pt-1 text-[11px] text-zinc-500">
+                                        Exact Lv 1–11 path unavailable for{" "}
+                                        {primaryOrder()?.join(" > ")} in this
+                                        dataset snapshot.
+                                    </p>
+                                </Show>
+                            }
+                        >
                             <div class="flex flex-wrap items-center gap-2 min-w-0 pt-1">
                                 <span class="text-xs font-medium text-zinc-400 shrink-0">
                                     {progressionLabel()}
@@ -767,26 +820,32 @@ export function ChampionBuildsView(props: Props) {
                             </span>
                             <For each={qualifiedAlternatives()}>
                                 {(alt) => (
-                                    <div
+                                    <button
+                                        type="button"
                                         data-tooltip-delay="100"
+                                        onClick={() =>
+                                            selectSkillMaxIndex(alt.index)
+                                        }
                                         class={cn(
-                                            "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs tabular-nums leading-tight cursor-help transition",
+                                            "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs tabular-nums leading-tight cursor-pointer transition-colors",
                                             alt.isHigherWr
-                                                ? "bg-emerald-500/10 border-emerald-500/25"
-                                                : "bg-[#171A23] border-white/[0.08]",
+                                                ? "bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/25"
+                                                : alt.isMostPlayed
+                                                  ? "bg-sky-500/10 hover:bg-sky-500/20 border-sky-400/30"
+                                                  : "bg-[#171A23] hover:bg-[#1F2430] border-white/[0.08] hover:border-white/[0.16]",
                                         )}
                                         // @ts-ignore
                                         use:tooltip={{
                                             placement: "top",
                                             content: () => (
                                                 <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
-                                                    Alternative skill max{" "}
+                                                    Click to view{" "}
                                                     <strong>
                                                         {alt.entry.order.join(
                                                             " > ",
                                                         )}
-                                                    </strong>
-                                                    :{" "}
+                                                    </strong>{" "}
+                                                    ({alt.isMostPlayed ? "most played" : "alt max"}):{" "}
                                                     {formatPct(
                                                         alt.entry.winrate,
                                                     )}{" "}
@@ -797,7 +856,7 @@ export function ChampionBuildsView(props: Props) {
                                                     PR (
                                                     {alt.entry.games.toLocaleString()}{" "}
                                                     games)
-                                                    {primaryStat()
+                                                    {!alt.isMostPlayed && primaryStat()
                                                         ? ` · ${alt.wrGain >= 0 ? "+" : ""}${(alt.wrGain * 100).toFixed(1)}% WR vs ${primaryStat()!.order.join(" > ")}`
                                                         : ""}
                                                 </span>
@@ -840,12 +899,17 @@ export function ChampionBuildsView(props: Props) {
                                         <span class="text-zinc-400">
                                             {formatPct(alt.entry.pickrate)}
                                         </span>
+                                        <Show when={alt.isMostPlayed}>
+                                            <span class="px-1 py-0 rounded bg-sky-500/20 text-sky-300 text-[10px] font-semibold leading-tight">
+                                                Main
+                                            </span>
+                                        </Show>
                                         <Show when={alt.isHigherWr}>
                                             <span class="px-1 py-0 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold leading-tight">
                                                 +{(alt.wrGain * 100).toFixed(1)}%
                                             </span>
                                         </Show>
-                                    </div>
+                                    </button>
                                 )}
                             </For>
                         </div>

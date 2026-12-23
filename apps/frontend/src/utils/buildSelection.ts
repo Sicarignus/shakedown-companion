@@ -17,6 +17,7 @@ export type BuildSelectionState = {
     identityKey: string;
     selectedRunePage: BuildSelectionTarget;
     selectedSummoner: BuildSelectionTarget;
+    selectedSkillMaxIndex: number;
     manualRuneSelected: boolean;
     manualSummonerSelected: boolean;
     liveRuneAppliedKey: string | null;
@@ -38,6 +39,7 @@ export function createInitialBuildSelectionState(
         identityKey,
         selectedRunePage: 0,
         selectedSummoner: 0,
+        selectedSkillMaxIndex: 0,
         manualRuneSelected: false,
         manualSummonerSelected: false,
         liveRuneAppliedKey: null,
@@ -80,6 +82,20 @@ export function applyManualSummonerSelection(
         ...state,
         selectedSummoner: target,
         manualSummonerSelected: true,
+    };
+}
+
+export function applyManualSkillMaxSelection(
+    state: BuildSelectionState,
+    index: number,
+): BuildSelectionState {
+    const safeIndex = Math.max(0, Math.floor(index));
+    if (state.selectedSkillMaxIndex === safeIndex) {
+        return state;
+    }
+    return {
+        ...state,
+        selectedSkillMaxIndex: safeIndex,
     };
 }
 
@@ -165,6 +181,7 @@ export function reconcileLiveBuildSelection(
         identityKey: base.identityKey,
         selectedRunePage: nextRunePage,
         selectedSummoner: nextSummoner,
+        selectedSkillMaxIndex: base.selectedSkillMaxIndex,
         manualRuneSelected: nextManualRune,
         manualSummonerSelected: nextManualSummoner,
         liveRuneAppliedKey: nextLiveRuneKey,

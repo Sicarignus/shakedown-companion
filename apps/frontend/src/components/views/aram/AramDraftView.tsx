@@ -129,6 +129,7 @@ export const AramDraftView: Component = () => {
         syncBuildSelectionIdentity,
         selectBuildRunePage,
         selectBuildSummoner,
+        selectBuildSkillMax,
     } = useDraft();
     const {
         clientState,
@@ -141,6 +142,7 @@ export const AramDraftView: Component = () => {
     const [pngBusy, setPngBusy] = createSignal(false);
     const selectedRunePage = () => buildSelection().selectedRunePage;
     const selectedSummoner = () => buildSelection().selectedSummoner;
+    const selectedSkillMaxIndex = () => buildSelection().selectedSkillMaxIndex;
 
     const allyChampKeys = createMemo(() =>
         allyTeam.map((slot) => slot.championKey),
@@ -303,6 +305,7 @@ export const AramDraftView: Component = () => {
             staticGameData: staticGameData(),
             selectedRunePage: selectedRunePage(),
             selectedSummoner: selectedSummoner(),
+            selectedSkillMaxIndex: selectedSkillMaxIndex(),
             fallbackSkillOrder: undefined,
         });
     };
@@ -475,6 +478,8 @@ export const AramDraftView: Component = () => {
                         onSelectRunePage={selectBuildRunePage}
                         selectedSummoner={selectedSummoner()}
                         onSelectSummoner={selectBuildSummoner}
+                        selectedSkillMaxIndex={selectedSkillMaxIndex()}
+                        onSelectSkillMaxIndex={selectBuildSkillMax}
                         isAram={true}
                         disableStaticSkillFallback={true}
                         buildsDatasetAvailable={Boolean(aramItemBuilds())}

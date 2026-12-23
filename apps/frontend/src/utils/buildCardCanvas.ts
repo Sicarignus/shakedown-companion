@@ -1,4 +1,7 @@
-import { analyzeSkillOrder } from "@shakedown/core/src/builds";
+import {
+    analyzeSkillOrder,
+    resolveActiveSkillOrderView,
+} from "@shakedown/core/src/builds";
 import type {
     ResolvedRoleBuild,
     RunePageEntry,
@@ -29,6 +32,7 @@ export type BuildCardRenderInput = {
     staticGameData: StaticGameData | undefined;
     selectedRunePageIdx: number;
     selectedSummonerIdx: number;
+    selectedSkillMaxIdx?: number;
     customRunePage?: RunePageEntry;
     isEquippedRunePage?: boolean;
     customSummonerSpellIds?: readonly string[];
@@ -643,9 +647,14 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
         "rgba(255, 255, 255, 0.08)",
     );
 
-    const maxOrder =
-        snap.skillMaxOrders?.[0]?.order ?? input.fallbackSkillOrder ?? [];
-    const earlySkills = snap.earlySkillOrder ?? [];
+    const skillView = resolveActiveSkillOrderView({
+        earlySkillOrder: snap.earlySkillOrder,
+        skillMaxOrders: snap.skillMaxOrders,
+        selectedIndex: input.selectedSkillMaxIdx,
+        fallbackOrder: input.fallbackSkillOrder,
+    });
+    const maxOrder = skillView.activeOrder ?? [];
+    const earlySkills = skillView.activeSequence ?? [];
     const skillAnalysis = analyzeSkillOrder(earlySkills);
     const pivotSet = new Set<number>();
     for (const a of skillAnalysis.anomalies) {

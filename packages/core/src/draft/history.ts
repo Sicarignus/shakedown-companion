@@ -58,8 +58,96 @@ export type DraftHistoryStats = {
     below50: DraftHistoryGroupStats;
 };
 
+export type ArchivedHistoryGroupCounters = {
+    wins: number;
+    losses: number;
+};
+
+export type ArchivedHistoryStats = {
+    overall: ArchivedHistoryGroupCounters;
+    aboveOrEqual50: ArchivedHistoryGroupCounters;
+    below50: ArchivedHistoryGroupCounters;
+};
+
 export const MAX_DRAFT_HISTORY_ENTRIES = 200;
+export const MAX_HISTORY_ENTRIES_PER_MODE = 100;
 const AUTO_DEDUP_WINDOW_MS = 15 * 60 * 1000;
+
+export function createEmptyArchivedHistoryStats(): ArchivedHistoryStats {
+    return {
+        overall: { wins: 0, losses: 0 },
+        aboveOrEqual50: { wins: 0, losses: 0 },
+        below50: { wins: 0, losses: 0 },
+    };
+}
+
+export function foldEntryIntoArchivedStats(
+    archived: ArchivedHistoryStats,
+    entry: Pick<DraftHistoryEntry, "result" | "draftScore">,
+): ArchivedHistoryStats {
+    if (entry.result !== "win" && entry.result !== "loss") {
+        return archived;
+    }
+    const isWin = entry.result === "win";
+    const isFavored = entry.draftScore >= 50;
+    return {
+        overall: {
+            wins: archived.overall.wins + (isWin ? 1 : 0),
+            losses: archived.overall.losses + (isWin ? 0 : 1),
+        },
+        aboveOrEqual50: {
+            wins: archived.aboveOrEqual50.wins + (isFavored && isWin ? 1 : 0),
+            losses:
+                archived.aboveOrEqual50.losses + (isFavored && !isWin ? 1 : 0),
+        },
+        below50: {
+            wins: archived.below50.wins + (!isFavored && isWin ? 1 : 0),
+            losses: archived.below50.losses + (!isFavored && !isWin ? 1 : 0),
+        },
+    };
+}
+
+export function pruneModeEntriesWithArchive<
+    T extends DraftHistoryEntry,
+    M extends string,
+>(
+    entries: readonly T[],
+    getMode: (entry: T) => M,
+    archivedByMode: Record<M, ArchivedHistoryStats>,
+    maxPerMode = MAX_HISTORY_ENTRIES_PER_MODE,
+): {
+    entries: T[];
+    archivedByMode: Record<M, ArchivedHistoryStats>;
+    evictedCount: number;
+} {
+    const counts = new Map<M, number>();
+    const kept: T[] = [];
+    const nextArchived: Record<M, ArchivedHistoryStats> = { ...archivedByMode };
+    let evictedCount = 0;
+
+    for (const entry of entries) {
+        const mode = getMode(entry);
+        const seen = counts.get(mode) ?? 0;
+        if (seen < maxPerMode) {
+            kept.push(entry);
+            counts.set(mode, seen + 1);
+        } else {
+            evictedCount += 1;
+            const currentArchive =
+                nextArchived[mode] ?? createEmptyArchivedHistoryStats();
+            nextArchived[mode] = foldEntryIntoArchivedStats(
+                currentArchive,
+                entry,
+            );
+        }
+    }
+
+    return {
+        entries: evictedCount > 0 ? kept : [...entries],
+        archivedByMode: nextArchived,
+        evictedCount,
+    };
+}
 
 export function normalizeBanSlots(
     bans: readonly (string | null | undefined)[],
@@ -259,9 +347,10 @@ export function toggleDraftHistoryResult(
 
 function summarizeGroup(
     entries: readonly DraftHistoryEntry[],
+    base?: ArchivedHistoryGroupCounters,
 ): DraftHistoryGroupStats {
-    let wins = 0;
-    let losses = 0;
+    let wins = base?.wins ?? 0;
+    let losses = base?.losses ?? 0;
 
     for (const entry of entries) {
         if (entry.result === "win") wins++;
@@ -276,16 +365,21 @@ function summarizeGroup(
 
 export function computeDraftHistoryStats(
     entries: readonly DraftHistoryEntry[],
+    archived?: ArchivedHistoryStats,
 ): DraftHistoryStats {
     const decided = entries.filter(
         (e) => e.result === "win" || e.result === "loss",
     );
     return {
-        overall: summarizeGroup(decided),
+        overall: summarizeGroup(decided, archived?.overall),
         aboveOrEqual50: summarizeGroup(
             decided.filter((e) => e.draftScore >= 50),
+            archived?.aboveOrEqual50,
         ),
-        below50: summarizeGroup(decided.filter((e) => e.draftScore < 50)),
+        below50: summarizeGroup(
+            decided.filter((e) => e.draftScore < 50),
+            archived?.below50,
+        ),
     };
 }
 
@@ -737,6 +831,36 @@ export function extractGameflowSmiteInfo(
         allySelectedPositions: ally.selectedPositions,
         opponentSelectedPositions: enemy.selectedPositions,
     };
+}
+
+export function extractLocalChampionKeyFromPlayers(
+    players: readonly {
+        championId?: number;
+        summonerId?: number;
+        puuid?: string;
+    }[],
+    summoner?: SummonerIdentityLike,
+): string | undefined {
+    if (!summoner) return undefined;
+    const matched = players.find(
+        (p) =>
+            p.championId !== undefined &&
+            p.championId > 0 &&
+            matchesIdentity(p, summoner),
+    );
+    return matched?.championId ? String(matched.championId) : undefined;
+}
+
+export function extractGameflowLocalChampionKey(
+    gameflow: GameflowSessionLike | null | undefined,
+    summoner?: SummonerIdentityLike,
+): string | undefined {
+    if (!gameflow?.gameData || !summoner) return undefined;
+    const allPlayers = [
+        ...(gameflow.gameData.teamOne ?? []),
+        ...(gameflow.gameData.teamTwo ?? []),
+    ];
+    return extractLocalChampionKeyFromPlayers(allPlayers, summoner);
 }
 
 export function extractPostGamePlayers(

@@ -4,8 +4,10 @@ import {
     createEffect,
     createMemo,
     createSignal,
+    on,
     onCleanup,
 } from "solid-js";
+import { Portal } from "solid-js/web";
 import { Icon } from "solid-heroicons";
 import {
     arrowTopRightOnSquare,
@@ -110,31 +112,70 @@ function formatHistoryBreakdownLine(entry: DraftHistoryEntry) {
     return parts.join(" · ");
 }
 
+const HISTORY_PAGE_SIZE = 20;
+const ROLE_PICKER_WIDTH = 178;
+const ROLE_PICKER_HEIGHT = 40;
+
 function HistoryLaneCell(props: {
     cell: CanonicalLaneCell<DraftHistorySlot> | undefined;
     laneRole: Role;
     team: "ally" | "opponent";
+    isSelf?: boolean;
     onChangeRole: (slotIndex: number, role: Role) => void;
 }) {
     const { dataset } = useDataset();
     const [rolePickerOpen, setRolePickerOpen] = createSignal(false);
+    const [pickerPos, setPickerPos] = createSignal<{
+        top: number;
+        left: number;
+    }>({ top: 0, left: 0 });
+    let triggerRef: HTMLButtonElement | undefined;
     let pickerRef: HTMLDivElement | undefined;
+
+    const updatePickerPosition = () => {
+        if (!triggerRef) return;
+        const rect = triggerRef.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const openUpward =
+            spaceBelow < ROLE_PICKER_HEIGHT + 12 &&
+            rect.top > ROLE_PICKER_HEIGHT + 12;
+        const top = openUpward
+            ? rect.top - ROLE_PICKER_HEIGHT - 6
+            : rect.bottom + 6;
+        const maxLeft = Math.max(8, window.innerWidth - ROLE_PICKER_WIDTH - 8);
+        const preferredLeft = rect.right - ROLE_PICKER_WIDTH;
+        const left = Math.min(maxLeft, Math.max(8, preferredLeft));
+        setPickerPos({ top, left });
+    };
 
     createEffect(() => {
         if (!rolePickerOpen()) return;
+        updatePickerPosition();
         const onPointerDown = (e: PointerEvent) => {
-            if (
-                pickerRef &&
-                e.target instanceof Node &&
-                !pickerRef.contains(e.target)
-            ) {
+            const target = e.target;
+            if (!(target instanceof Node)) return;
+            if (pickerRef?.contains(target) || triggerRef?.contains(target)) {
+                return;
+            }
+            setRolePickerOpen(false);
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
                 setRolePickerOpen(false);
             }
         };
+        const closeOnViewportChange = () => setRolePickerOpen(false);
+
         window.addEventListener("pointerdown", onPointerDown, true);
-        onCleanup(() =>
-            window.removeEventListener("pointerdown", onPointerDown, true),
-        );
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("scroll", closeOnViewportChange, true);
+        window.addEventListener("resize", closeOnViewportChange);
+        onCleanup(() => {
+            window.removeEventListener("pointerdown", onPointerDown, true);
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("scroll", closeOnViewportChange, true);
+            window.removeEventListener("resize", closeOnViewportChange);
+        });
     });
 
     const champ = () =>
@@ -156,17 +197,26 @@ function HistoryLaneCell(props: {
             }
         >
             {(cell) => (
-                <div ref={pickerRef} class="relative min-w-0">
+                <div class="relative min-w-0">
                     <button
+                        ref={triggerRef}
                         type="button"
                         aria-label={
                             cell().item.role !== undefined
                                 ? `${displayName()} (${displayNameByRole[cell().item.role!]}) — click to swap role`
                                 : `${displayName()} — click to assign role`
                         }
-                        class="group flex items-center gap-2 rounded-lg px-2 py-1.5 w-full min-w-0 min-h-[42px] text-left bg-[#0C0E14]/70 hover:bg-[#171A23] transition-colors cursor-pointer"
+                        class={cn(
+                            "group flex items-center gap-2 rounded-lg px-2 py-1.5 w-full min-w-0 min-h-[42px] text-left transition-colors cursor-pointer border",
+                            props.isSelf
+                                ? "border-sky-400/45 bg-[#121B2B] hover:bg-[#172338]"
+                                : "border-transparent bg-[#0C0E14]/70 hover:bg-[#171A23]",
+                        )}
                         onClick={(e) => {
                             e.stopPropagation();
+                            if (!rolePickerOpen()) {
+                                updatePickerPosition();
+                            }
                             setRolePickerOpen((v) => !v);
                         }}
                         // @ts-ignore
@@ -196,6 +246,11 @@ function HistoryLaneCell(props: {
                                 {displayName()}
                             </div>
                         </div>
+                        <Show when={props.isSelf}>
+                            <span class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10px] font-medium text-sky-300 leading-none shrink-0">
+                                You
+                            </span>
+                        </Show>
                         <Show when={cell().item.role === undefined}>
                             <span class="text-[10px] text-zinc-400 px-1 rounded bg-[#171A23] shrink-0">
                                 ?
@@ -203,34 +258,49 @@ function HistoryLaneCell(props: {
                         </Show>
                     </button>
                     <Show when={rolePickerOpen()}>
-                        <div class="absolute top-full right-0 mt-1 z-30 flex items-center gap-1 rounded-lg bg-[#171A23] border border-white/[0.11] p-1 shadow-2xl">
-                            <For each={ROLES}>
-                                {(role) => (
-                                    <button
-                                        type="button"
-                                        class={cn(
-                                            "p-1 rounded-md hover:bg-[#1F2430] transition-colors",
-                                            cell().item.role === role &&
-                                                "bg-[#1F2430] ring-1 ring-white/25",
-                                        )}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setRolePickerOpen(false);
-                                            props.onChangeRole(
-                                                cell().originalIndex,
-                                                role,
-                                            );
-                                        }}
-                                        // @ts-ignore
-                                        use:tooltip={{
-                                            content: displayNameByRole[role],
-                                        }}
-                                    >
-                                        <RoleIcon role={role} class="h-4 w-4" />
-                                    </button>
-                                )}
-                            </For>
-                        </div>
+                        <Portal>
+                            <div
+                                ref={pickerRef}
+                                style={{
+                                    position: "fixed",
+                                    top: `${pickerPos().top}px`,
+                                    left: `${pickerPos().left}px`,
+                                    "z-index": "50",
+                                }}
+                                class="flex items-center gap-1 rounded-lg bg-[#171A23] border border-white/[0.14] p-1 shadow-2xl"
+                            >
+                                <For each={ROLES}>
+                                    {(role) => (
+                                        <button
+                                            type="button"
+                                            class={cn(
+                                                "p-1.5 rounded-md hover:bg-[#1F2430] transition-colors",
+                                                cell().item.role === role &&
+                                                    "bg-[#1F2430] ring-1 ring-white/25",
+                                            )}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setRolePickerOpen(false);
+                                                props.onChangeRole(
+                                                    cell().originalIndex,
+                                                    role,
+                                                );
+                                            }}
+                                            // @ts-ignore
+                                            use:tooltip={{
+                                                content:
+                                                    displayNameByRole[role],
+                                            }}
+                                        >
+                                            <RoleIcon
+                                                role={role}
+                                                class="h-4 w-4"
+                                            />
+                                        </button>
+                                    )}
+                                </For>
+                            </div>
+                        </Portal>
                     </Show>
                 </div>
             )}
@@ -286,7 +356,7 @@ function HistoryBansStrip(props: {
 }
 
 function HistoryCard(props: {
-    entry: DraftHistoryEntry;
+    entry: AppDraftHistoryEntry;
     busy: boolean;
     onToggleResult: () => void;
     onChangeRole: (
@@ -403,6 +473,13 @@ function HistoryCard(props: {
                                     cell={allyAligned().lanes[role]}
                                     laneRole={role}
                                     team="ally"
+                                    isSelf={
+                                        props.entry.localChampionKey !==
+                                            undefined &&
+                                        allyAligned().lanes[role]?.item
+                                            .championKey ===
+                                            props.entry.localChampionKey
+                                    }
                                     onChangeRole={(slotIdx, newRole) =>
                                         props.onChangeRole(
                                             "ally",
@@ -456,6 +533,12 @@ function HistoryCard(props: {
                                             cell={cell}
                                             laneRole={Role.Top}
                                             team="ally"
+                                            isSelf={
+                                                props.entry.localChampionKey !==
+                                                    undefined &&
+                                                cell.item.championKey ===
+                                                    props.entry.localChampionKey
+                                            }
                                             onChangeRole={(slotIdx, newRole) =>
                                                 props.onChangeRole(
                                                     "ally",
@@ -678,6 +761,7 @@ export default function DraftHistoryView() {
     const { isDesktop } = useMedia();
     const {
         filteredEntries,
+        archivedStats,
         toggleEntryResult,
         updateEntrySlotRole,
         deleteEntry,
@@ -687,13 +771,35 @@ export default function DraftHistoryView() {
 
     const [confirmClearOpen, setConfirmClearOpen] = createSignal(false);
     const [busyEntryId, setBusyEntryId] = createSignal<string | undefined>();
+    const [visibleCount, setVisibleCount] = createSignal(HISTORY_PAGE_SIZE);
 
     const isAramMode = () => effectiveMode() === "aram";
     const activeHistoryMode = () => (isAramMode() ? "aram" : "sr");
 
-    const srStats = createMemo(() => computeDraftHistoryStats(filteredEntries()));
+    createEffect(
+        on(
+            activeHistoryMode,
+            () => {
+                setVisibleCount(HISTORY_PAGE_SIZE);
+            },
+            { defer: true },
+        ),
+    );
+
+    const srStats = createMemo(() =>
+        computeDraftHistoryStats(filteredEntries(), archivedStats().sr),
+    );
     const aramStats = createMemo(() =>
-        computeSimpleWinLossStats(filteredEntries()),
+        computeSimpleWinLossStats(
+            filteredEntries(),
+            archivedStats().aram.overall,
+        ),
+    );
+    const pendingCount = createMemo(
+        () => filteredEntries().filter((e) => e.result === "pending").length,
+    );
+    const visibleEntries = createMemo(() =>
+        filteredEntries().slice(0, visibleCount()),
     );
 
     const handleCopyPng = async (entry: DraftHistoryEntry): Promise<boolean> => {
@@ -736,7 +842,7 @@ export default function DraftHistoryView() {
         <div class="max-w-[1260px] mx-auto w-full px-5 py-5 space-y-4">
             {/* Header Bar */}
             <div class="flex flex-wrap items-center justify-between gap-3 bg-[#101218] border border-white/[0.06] rounded-xl px-4 py-3">
-                <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
+                <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5">
                     <div>
                         <h2 class="text-base font-semibold leading-none text-zinc-100">
                             {isAramMode() ? "ARAM History" : "Draft History"}
@@ -750,6 +856,12 @@ export default function DraftHistoryView() {
                                 : filteredEntries().length === 1
                                   ? "draft"
                                   : "drafts"}
+                            <Show when={pendingCount() > 0}>
+                                {" · "}
+                                <span class="text-amber-300/90">
+                                    {pendingCount()} pending
+                                </span>
+                            </Show>
                             {" · "}
                             Auto-saves locked 5v5 matches
                         </p>
@@ -762,25 +874,29 @@ export default function DraftHistoryView() {
                                 : srStats().overall.totalDecided > 0
                         }
                     >
-                        <div class="flex flex-wrap items-center divide-x divide-white/[0.06] text-xs tabular-nums -mx-3">
-                            <span class="px-3 text-zinc-200 font-medium">
-                                {isAramMode()
-                                    ? aramStats().wins
-                                    : srStats().overall.wins}
-                                W –{" "}
-                                {isAramMode()
-                                    ? aramStats().losses
-                                    : srStats().overall.losses}
-                                L{" "}
-                                <span class="text-zinc-400">
-                                    ·{" "}
+                        <div class="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                            <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-[#0C0E14] border border-white/[0.06]">
+                                <span class="text-[11px] font-medium text-zinc-400">
+                                    Overall
+                                </span>
+                                <span class="text-sm font-semibold text-zinc-100 leading-none">
                                     {(isAramMode()
                                         ? aramStats().winratePct
                                         : srStats().overall.winratePct
                                     ).toFixed(0)}
                                     %
                                 </span>
-                            </span>
+                                <span class="text-[11px] text-zinc-400">
+                                    {isAramMode()
+                                        ? aramStats().wins
+                                        : srStats().overall.wins}
+                                    W–
+                                    {isAramMode()
+                                        ? aramStats().losses
+                                        : srStats().overall.losses}
+                                    L
+                                </span>
+                            </div>
 
                             <Show
                                 when={
@@ -788,13 +904,21 @@ export default function DraftHistoryView() {
                                     srStats().aboveOrEqual50.totalDecided > 0
                                 }
                             >
-                                <span class="px-3 text-zinc-300">
-                                    <span class="text-blue-400">
-                                        Favored &gt;50%:
-                                    </span>{" "}
-                                    {srStats().aboveOrEqual50.wins}W–
-                                    {srStats().aboveOrEqual50.losses}L
-                                </span>
+                                <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-blue-500/8 border border-blue-400/20">
+                                    <span class="text-[11px] font-medium text-blue-300">
+                                        Favored ≥50%
+                                    </span>
+                                    <span class="text-sm font-semibold text-blue-200 leading-none">
+                                        {srStats().aboveOrEqual50.winratePct.toFixed(
+                                            0,
+                                        )}
+                                        %
+                                    </span>
+                                    <span class="text-[11px] text-zinc-400">
+                                        {srStats().aboveOrEqual50.wins}W–
+                                        {srStats().aboveOrEqual50.losses}L
+                                    </span>
+                                </div>
                             </Show>
 
                             <Show
@@ -803,13 +927,21 @@ export default function DraftHistoryView() {
                                     srStats().below50.totalDecided > 0
                                 }
                             >
-                                <span class="px-3 text-zinc-300">
-                                    <span class="text-red-400">
-                                        Underdog &lt;50%:
-                                    </span>{" "}
-                                    {srStats().below50.wins}W–
-                                    {srStats().below50.losses}L
-                                </span>
+                                <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-rose-500/8 border border-rose-400/20">
+                                    <span class="text-[11px] font-medium text-rose-300">
+                                        Underdog &lt;50%
+                                    </span>
+                                    <span class="text-sm font-semibold text-rose-200 leading-none">
+                                        {srStats().below50.winratePct.toFixed(
+                                            0,
+                                        )}
+                                        %
+                                    </span>
+                                    <span class="text-[11px] text-zinc-400">
+                                        {srStats().below50.wins}W–
+                                        {srStats().below50.losses}L
+                                    </span>
+                                </div>
                             </Show>
                         </div>
                     </Show>
@@ -896,7 +1028,7 @@ export default function DraftHistoryView() {
                 }
             >
                 <div class="flex flex-col gap-3">
-                    <For each={filteredEntries()}>
+                    <For each={visibleEntries()}>
                         {(entry) => (
                             <Show
                                 when={getHistoryEntryMode(entry) === "aram"}
@@ -936,6 +1068,22 @@ export default function DraftHistoryView() {
                             </Show>
                         )}
                     </For>
+                    <Show when={filteredEntries().length > visibleCount()}>
+                        <div class="flex justify-center pt-1">
+                            <button
+                                type="button"
+                                class="h-9 px-4 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors"
+                                onClick={() =>
+                                    setVisibleCount(
+                                        (prev) => prev + HISTORY_PAGE_SIZE,
+                                    )
+                                }
+                            >
+                                Show more ({visibleEntries().length} of{" "}
+                                {filteredEntries().length})
+                            </button>
+                        </div>
+                    </Show>
                 </div>
             </Show>
         </div>

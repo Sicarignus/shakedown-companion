@@ -95,6 +95,7 @@ export const SrAllRandomView: Component = () => {
         syncBuildSelectionIdentity,
         selectBuildRunePage,
         selectBuildSummoner,
+        selectBuildSkillMax,
     } = useDraft();
     const { champSelectSession, localPlayerSlotIndex } = useLolClient();
     const { isDesktop, isMobileLayout } = useMedia();
@@ -102,6 +103,7 @@ export const SrAllRandomView: Component = () => {
     const [pngBusy, setPngBusy] = createSignal(false);
     const selectedRunePage = () => buildSelection().selectedRunePage;
     const selectedSummoner = () => buildSelection().selectedSummoner;
+    const selectedSkillMaxIndex = () => buildSelection().selectedSkillMaxIndex;
 
     const memoizedBenchEval = createSrAllRandomBenchMemo();
 
@@ -298,6 +300,7 @@ export const SrAllRandomView: Component = () => {
             staticGameData: staticData,
             selectedRunePage: selectedRunePage(),
             selectedSummoner: selectedSummoner(),
+            selectedSkillMaxIndex: selectedSkillMaxIndex(),
             fallbackSkillOrder,
         });
     };
@@ -755,6 +758,8 @@ export const SrAllRandomView: Component = () => {
                                 onSelectRunePage={selectBuildRunePage}
                                 selectedSummoner={selectedSummoner()}
                                 onSelectSummoner={selectBuildSummoner}
+                                selectedSkillMaxIndex={selectedSkillMaxIndex()}
+                                onSelectSkillMaxIndex={selectBuildSkillMax}
                                 isAram={false}
                                 disableStaticSkillFallback={false}
                                 buildsDatasetAvailable={Boolean(itemBuilds())}

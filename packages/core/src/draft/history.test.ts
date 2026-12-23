@@ -6,16 +6,20 @@ import { filterSuggestionsByPickrate } from "./suggestions";
 import {
     DraftHistoryEntry,
     MAX_DRAFT_HISTORY_ENTRIES,
+    MAX_HISTORY_ENTRIES_PER_MODE,
     SMITE_SPELL_ID,
     addDraftHistoryEntry,
     computeDraftHistoryStats,
+    createEmptyArchivedHistoryStats,
     extractEogMatchOutcome,
+    extractGameflowLocalChampionKey,
     extractGameflowSmiteInfo,
     extractLockedHistorySlots,
     extractMatchHistoryOutcomes,
     extractPostGamePlayers,
     isCompleteLocked5v5,
     normalizeBanSlots,
+    pruneModeEntriesWithArchive,
     reconcileDraftHistoryResult,
     resolvePostGameEntryRolesAndRecalculate,
     resolveTeamRolesWithSmite,
@@ -607,5 +611,77 @@ describe("Draft History & Ban Persistence", () => {
                 searchActive: true,
             }).map((x) => x.championKey),
         ).toEqual(["1", "2"]);
+    });
+
+    test("pruneModeEntriesWithArchive caps SR and ARAM independently while preserving lifetime Favored/Underdog stats", () => {
+        type ModeEntry = DraftHistoryEntry & { mode: "sr" | "aram" };
+        const entries: ModeEntry[] = [];
+
+        // 105 newest-first SR entries: oldest 5 (indices 100..104) are decided (3 favored wins, 2 underdog losses)
+        for (let i = 0; i < MAX_HISTORY_ENTRIES_PER_MODE + 5; i++) {
+            const isArchivedFavoredWin = i >= MAX_HISTORY_ENTRIES_PER_MODE && i < MAX_HISTORY_ENTRIES_PER_MODE + 3;
+            const isArchivedUnderdogLoss = i >= MAX_HISTORY_ENTRIES_PER_MODE + 3;
+            entries.push({
+                ...makeHistoryEntry({
+                    id: `sr-${i}`,
+                    draftScore: isArchivedFavoredWin ? 54 : isArchivedUnderdogLoss ? 46 : i % 2 === 0 ? 52 : 48,
+                    result: isArchivedFavoredWin ? "win" : isArchivedUnderdogLoss ? "loss" : i % 2 === 0 ? "win" : "loss",
+                }),
+                mode: "sr",
+            });
+        }
+        // 3 ARAM entries must not be evicted by SR overflow
+        for (let i = 0; i < 3; i++) {
+            entries.push({
+                ...makeHistoryEntry({ id: `aram-${i}`, result: "win" }),
+                mode: "aram",
+            });
+        }
+
+        const pruned = pruneModeEntriesWithArchive(
+            entries,
+            (e) => e.mode,
+            {
+                sr: createEmptyArchivedHistoryStats(),
+                aram: createEmptyArchivedHistoryStats(),
+            },
+            MAX_HISTORY_ENTRIES_PER_MODE,
+        );
+
+        const keptSr = pruned.entries.filter((e) => e.mode === "sr");
+        const keptAram = pruned.entries.filter((e) => e.mode === "aram");
+        expect(keptSr).toHaveLength(MAX_HISTORY_ENTRIES_PER_MODE);
+        expect(keptAram).toHaveLength(3);
+        expect(pruned.evictedCount).toBe(5);
+
+        const lifetimeSrStats = computeDraftHistoryStats(keptSr, pruned.archivedByMode.sr);
+        expect(lifetimeSrStats.overall.totalDecided).toBe(105);
+        expect(lifetimeSrStats.overall.wins).toBe(53);
+        expect(lifetimeSrStats.overall.losses).toBe(52);
+        expect(lifetimeSrStats.aboveOrEqual50.wins).toBe(53);
+        expect(lifetimeSrStats.aboveOrEqual50.losses).toBe(0);
+        expect(lifetimeSrStats.below50.wins).toBe(0);
+        expect(lifetimeSrStats.below50.losses).toBe(52);
+    });
+
+    test("extractGameflowLocalChampionKey identifies local player champion by puuid or summonerId", () => {
+        const gameflow = {
+            gameData: {
+                teamOne: [
+                    { championId: 122, summonerId: 10 },
+                    { championId: 96, summonerId: 42, puuid: "local-puuid" },
+                ],
+                teamTwo: [{ championId: 84, summonerId: 99 }],
+            },
+        };
+        expect(
+            extractGameflowLocalChampionKey(gameflow, { puuid: "local-puuid" }),
+        ).toBe("96");
+        expect(
+            extractGameflowLocalChampionKey(gameflow, { summonerId: 10 }),
+        ).toBe("122");
+        expect(
+            extractGameflowLocalChampionKey(gameflow, { summonerId: 999 }),
+        ).toBeUndefined();
     });
 });

@@ -10,16 +10,20 @@ import { del, get, set } from "idb-keyval";
 import { analyzeDraft } from "@shakedown/core/src/draft/analysis";
 import { Role } from "@shakedown/core/src/models/Role";
 import {
+    ArchivedHistoryStats,
     DraftHistoryEntry,
     DraftHistoryResult,
     DraftHistorySlot,
-    MAX_DRAFT_HISTORY_ENTRIES,
+    MAX_HISTORY_ENTRIES_PER_MODE,
     PostGamePlayerLike,
     SummonerIdentityLike,
     addDraftHistoryEntry,
+    createEmptyArchivedHistoryStats,
+    extractLocalChampionKeyFromPlayers,
     extractLockedHistorySlots,
     isCompleteLocked5v5,
     normalizeBanSlots,
+    pruneModeEntriesWithArchive,
     recalculateHistoryEntryScore,
     reconcileDraftHistoryResult,
     resolvePostGameEntryRolesAndRecalculate,
@@ -41,6 +45,52 @@ import { createErrorToast, createSuccessToast } from "../utils/toast";
 
 export const DRAFT_HISTORY_STORAGE_KEY = "shakedown-draft-history";
 
+type ArchivedStatsByMode = Record<StoredHistoryMode, ArchivedHistoryStats>;
+
+type StoredDraftHistoryV2 = {
+    version: 2;
+    entries: AppDraftHistoryEntry[];
+    archivedStats: ArchivedStatsByMode;
+};
+
+function createEmptyArchivedStatsByMode(): ArchivedStatsByMode {
+    return {
+        sr: createEmptyArchivedHistoryStats(),
+        aram: createEmptyArchivedHistoryStats(),
+    };
+}
+
+function sanitizeArchivedCounters(raw: unknown) {
+    if (!raw || typeof raw !== "object") {
+        return { wins: 0, losses: 0 };
+    }
+    const obj = raw as { wins?: unknown; losses?: unknown };
+    return {
+        wins:
+            typeof obj.wins === "number" && Number.isFinite(obj.wins) && obj.wins > 0
+                ? Math.floor(obj.wins)
+                : 0,
+        losses:
+            typeof obj.losses === "number" &&
+            Number.isFinite(obj.losses) &&
+            obj.losses > 0
+                ? Math.floor(obj.losses)
+                : 0,
+    };
+}
+
+function sanitizeArchivedStats(raw: unknown): ArchivedHistoryStats {
+    if (!raw || typeof raw !== "object") {
+        return createEmptyArchivedHistoryStats();
+    }
+    const obj = raw as Partial<Record<keyof ArchivedHistoryStats, unknown>>;
+    return {
+        overall: sanitizeArchivedCounters(obj.overall),
+        aboveOrEqual50: sanitizeArchivedCounters(obj.aboveOrEqual50),
+        below50: sanitizeArchivedCounters(obj.below50),
+    };
+}
+
 function generateEntryId() {
     if (
         typeof crypto !== "undefined" &&
@@ -51,19 +101,50 @@ function generateEntryId() {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function sanitizeStoredEntries(raw: unknown): AppDraftHistoryEntry[] {
+function sanitizeEntryArray(raw: unknown): AppDraftHistoryEntry[] {
     if (!Array.isArray(raw)) return [];
-    return raw
-        .filter(
-            (item): item is AppDraftHistoryEntry =>
-                Boolean(item) &&
-                typeof item === "object" &&
-                typeof (item as AppDraftHistoryEntry).id === "string" &&
-                typeof (item as AppDraftHistoryEntry).createdAt === "string" &&
-                Array.isArray((item as AppDraftHistoryEntry).allyTeam) &&
-                Array.isArray((item as AppDraftHistoryEntry).opponentTeam),
-        )
-        .slice(0, MAX_DRAFT_HISTORY_ENTRIES);
+    return raw.filter(
+        (item): item is AppDraftHistoryEntry =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof (item as AppDraftHistoryEntry).id === "string" &&
+            typeof (item as AppDraftHistoryEntry).createdAt === "string" &&
+            Array.isArray((item as AppDraftHistoryEntry).allyTeam) &&
+            Array.isArray((item as AppDraftHistoryEntry).opponentTeam),
+    );
+}
+
+function hydrateStoredHistory(raw: unknown): {
+    entries: AppDraftHistoryEntry[];
+    archivedStats: ArchivedStatsByMode;
+} {
+    let rawEntries: AppDraftHistoryEntry[] = [];
+    let rawArchived: ArchivedStatsByMode = createEmptyArchivedStatsByMode();
+
+    if (Array.isArray(raw)) {
+        rawEntries = sanitizeEntryArray(raw);
+    } else if (raw && typeof raw === "object") {
+        const obj = raw as Partial<StoredDraftHistoryV2>;
+        rawEntries = sanitizeEntryArray(obj.entries);
+        const archivedObj = obj.archivedStats as
+            | Partial<Record<StoredHistoryMode, unknown>>
+            | undefined;
+        rawArchived = {
+            sr: sanitizeArchivedStats(archivedObj?.sr),
+            aram: sanitizeArchivedStats(archivedObj?.aram),
+        };
+    }
+
+    const pruned = pruneModeEntriesWithArchive(
+        rawEntries,
+        getHistoryEntryMode,
+        rawArchived,
+        MAX_HISTORY_ENTRIES_PER_MODE,
+    );
+    return {
+        entries: pruned.entries,
+        archivedStats: pruned.archivedByMode,
+    };
 }
 
 function slotsToTeamComp(
@@ -97,6 +178,9 @@ export function createDraftHistoryContext() {
     } = useDraftAnalysis();
 
     const [entries, setEntries] = createSignal<AppDraftHistoryEntry[]>([]);
+    const [archivedStats, setArchivedStats] = createSignal<ArchivedStatsByMode>(
+        createEmptyArchivedStatsByMode(),
+    );
     const [isHydrated, setIsHydrated] = createSignal(false);
     const [loadedEntryId, setLoadedEntryId] = createSignal<string | undefined>();
 
@@ -114,18 +198,43 @@ export function createDraftHistoryContext() {
     const clearLoadedEntry = () => setLoadedEntryId(undefined);
 
     let writeQueue: Promise<void> = Promise.resolve();
-    const persistEntries = (nextEntries: DraftHistoryEntry[]) => {
+    const persistState = (
+        nextEntries: AppDraftHistoryEntry[],
+        nextArchived: ArchivedStatsByMode = archivedStats(),
+    ) => {
+        const payload: StoredDraftHistoryV2 = {
+            version: 2,
+            entries: nextEntries,
+            archivedStats: nextArchived,
+        };
         writeQueue = writeQueue
-            .then(() => set(DRAFT_HISTORY_STORAGE_KEY, nextEntries))
+            .then(() => set(DRAFT_HISTORY_STORAGE_KEY, payload))
             .catch((err) => {
                 console.error("Failed to persist draft history:", err);
             });
         return writeQueue;
     };
 
+    const persistEntries = (nextEntries: AppDraftHistoryEntry[]) =>
+        persistState(nextEntries, archivedStats());
+
+    const commitEntriesWithCap = (nextRawEntries: AppDraftHistoryEntry[]) => {
+        const pruned = pruneModeEntriesWithArchive(
+            nextRawEntries,
+            getHistoryEntryMode,
+            archivedStats(),
+            MAX_HISTORY_ENTRIES_PER_MODE,
+        );
+        setEntries(pruned.entries);
+        setArchivedStats(pruned.archivedByMode);
+        return persistState(pruned.entries, pruned.archivedByMode);
+    };
+
     const hydrationPromise = get<unknown>(DRAFT_HISTORY_STORAGE_KEY)
         .then((stored) => {
-            setEntries(sanitizeStoredEntries(stored));
+            const hydrated = hydrateStoredHistory(stored);
+            setEntries(hydrated.entries);
+            setArchivedStats(hydrated.archivedStats);
         })
         .catch((err) => {
             console.error("Failed to load draft history:", err);
@@ -144,6 +253,7 @@ export function createDraftHistoryContext() {
             allySelectedPositions?: ReadonlyMap<string, Role>;
             opponentSelectedPositions?: ReadonlyMap<string, Role>;
         },
+        localChampionKey?: string,
     ): AppDraftHistoryEntry | undefined => {
         if (!isLoaded()) return undefined;
         const currDataset = dataset()!;
@@ -231,6 +341,7 @@ export function createDraftHistoryContext() {
             mode: "sr",
             roleSource,
             gameId: gameId && gameId > 0 ? gameId : undefined,
+            ...(localChampionKey ? { localChampionKey } : {}),
             allyTeam: allySlots,
             opponentTeam: enemySlots,
             allyBans: normalizeBanSlots(bans.ally),
@@ -292,16 +403,36 @@ export function createDraftHistoryContext() {
                 "pending",
                 gameId,
                 smiteInfo,
+                options?.localChampionKey,
             );
             snapshot = srSnapshot ? { ...srSnapshot, mode: "sr" } : undefined;
         }
 
         if (!snapshot) return false;
 
-        const outcome = addDraftHistoryEntry(entries(), snapshot);
-        if (outcome.entries !== entries()) {
-            setEntries(outcome.entries as AppDraftHistoryEntry[]);
-            await persistEntries(outcome.entries as AppDraftHistoryEntry[]);
+        const outcome = addDraftHistoryEntry(
+            entries(),
+            snapshot,
+            Number.MAX_SAFE_INTEGER,
+        );
+        let nextEntries = outcome.entries as AppDraftHistoryEntry[];
+        let changed = nextEntries !== entries();
+
+        if (
+            outcome.deduplicated &&
+            snapshot.localChampionKey &&
+            !(outcome.savedEntry as AppDraftHistoryEntry).localChampionKey
+        ) {
+            nextEntries = nextEntries.map((entry) =>
+                entry.id === outcome.savedEntry.id
+                    ? { ...entry, localChampionKey: snapshot!.localChampionKey }
+                    : entry,
+            );
+            changed = true;
+        }
+
+        if (changed) {
+            await commitEntriesWithCap(nextEntries);
         }
         return !outcome.deduplicated;
     };
@@ -319,10 +450,13 @@ export function createDraftHistoryContext() {
             return undefined;
         }
 
-        const outcome = addDraftHistoryEntry(entries(), snapshot);
-        setEntries(outcome.entries);
+        const outcome = addDraftHistoryEntry(
+            entries(),
+            snapshot,
+            Number.MAX_SAFE_INTEGER,
+        );
         setLoadedEntryId(outcome.savedEntry.id);
-        await persistEntries(outcome.entries);
+        await commitEntriesWithCap(outcome.entries as AppDraftHistoryEntry[]);
         createSuccessToast(
             "Draft saved",
             "Added snapshot to Draft History.",
@@ -350,6 +484,9 @@ export function createDraftHistoryContext() {
             createdAt: target.createdAt,
             mode: "sr",
             roleSource: "manual",
+            ...(target.localChampionKey
+                ? { localChampionKey: target.localChampionKey }
+                : {}),
         };
         const nextEntries = entries().map((entry) =>
             entry.id === target.id ? updatedEntry : entry,
@@ -430,7 +567,22 @@ export function createDraftHistoryContext() {
         const nextEntries = list.map((entry) => {
             if (entry.gameId !== gameId) return entry;
             if (getHistoryEntryMode(entry) !== "sr") return entry;
-            if (entry.roleSource === "manual") return entry;
+
+            const backfilledLocalKey =
+                entry.localChampionKey ??
+                extractLocalChampionKeyFromPlayers(postGamePlayers, summoner);
+            const localKeyChanged =
+                backfilledLocalKey !== undefined &&
+                backfilledLocalKey !== entry.localChampionKey;
+
+            if (entry.roleSource === "manual") {
+                if (!localKeyChanged) return entry;
+                updatedRoles = true;
+                return {
+                    ...entry,
+                    localChampionKey: backfilledLocalKey,
+                };
+            }
 
             const corrected = resolvePostGameEntryRolesAndRecalculate(
                 entry,
@@ -444,6 +596,9 @@ export function createDraftHistoryContext() {
             return {
                 ...corrected,
                 roleSource: markVerified ? ("post_game" as const) : entry.roleSource,
+                ...(backfilledLocalKey
+                    ? { localChampionKey: backfilledLocalKey }
+                    : {}),
             };
         });
 
@@ -523,6 +678,7 @@ export function createDraftHistoryContext() {
         if (!mode) {
             setLoadedEntryId(undefined);
             setEntries([]);
+            setArchivedStats(createEmptyArchivedStatsByMode());
             writeQueue = writeQueue
                 .then(() => del(DRAFT_HISTORY_STORAGE_KEY))
                 .catch((err) => {
@@ -535,12 +691,23 @@ export function createDraftHistoryContext() {
         const remaining = entries().filter(
             (entry) => getHistoryEntryMode(entry) !== mode,
         );
+        const nextArchived: ArchivedStatsByMode = {
+            ...archivedStats(),
+            [mode]: createEmptyArchivedHistoryStats(),
+        };
         const currentLoaded = loadedEntry();
         if (currentLoaded && getHistoryEntryMode(currentLoaded) === mode) {
             setLoadedEntryId(undefined);
         }
         setEntries(remaining);
-        if (remaining.length === 0) {
+        setArchivedStats(nextArchived);
+        const hasAnyArchived =
+            nextArchived.sr.overall.wins +
+                nextArchived.sr.overall.losses +
+                nextArchived.aram.overall.wins +
+                nextArchived.aram.overall.losses >
+            0;
+        if (remaining.length === 0 && !hasAnyArchived) {
             writeQueue = writeQueue
                 .then(() => del(DRAFT_HISTORY_STORAGE_KEY))
                 .catch((err) => {
@@ -548,7 +715,7 @@ export function createDraftHistoryContext() {
                 });
             await writeQueue;
         } else {
-            await persistEntries(remaining);
+            await persistState(remaining, nextArchived);
         }
     };
 
@@ -570,14 +737,15 @@ export function createDraftHistoryContext() {
                 getHistoryEntryMode(e) === "sr" &&
                 e.source === "auto" &&
                 e.gameId !== undefined &&
-                e.roleSource !== "post_game" &&
-                e.roleSource !== "manual",
+                ((e.roleSource !== "post_game" && e.roleSource !== "manual") ||
+                    e.localChampionKey === undefined),
         );
     };
 
     return {
         entries: entries as Accessor<AppDraftHistoryEntry[]>,
         filteredEntries,
+        archivedStats,
         isHydrated,
         loadedEntry,
         clearLoadedEntry,

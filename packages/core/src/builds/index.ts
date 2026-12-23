@@ -17,3 +17,10 @@ export {
     type SkillAnomalyKind,
     type SkillOrderAnalysis,
 } from "./skillAnomalies";
+export {
+    doesSkillSequenceMatchMaxOrder,
+    inferSkillOrderFromSequence,
+    resolveActiveSkillOrderView,
+    type ImpliedSkillOrder,
+    type SkillSlot,
+} from "./skillOrder";

@@ -20,6 +20,7 @@ import {
 import {
     type BuildSelectionState,
     applyManualRuneSelection,
+    applyManualSkillMaxSelection,
     applyManualSummonerSelection,
     createInitialBuildSelectionState,
     reconcileBuildSelectionIdentity,
@@ -167,6 +168,10 @@ export function createDraftContext() {
 
     const selectBuildSummoner = (target: BuildSelectionTarget) => {
         setBuildSelection((prev) => applyManualSummonerSelection(prev, target));
+    };
+
+    const selectBuildSkillMax = (index: number) => {
+        setBuildSelection((prev) => applyManualSkillMaxSelection(prev, index));
     };
 
     const syncLiveBuildSelection = (
@@ -896,6 +901,7 @@ export function createDraftContext() {
         syncBuildSelectionIdentity,
         selectBuildRunePage,
         selectBuildSummoner,
+        selectBuildSkillMax,
         syncLiveBuildSelection,
         runesExpandedInGame,
         setRunesExpandedInGame,

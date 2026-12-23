@@ -112,6 +112,7 @@ export function BuildsView(props: BuildsViewProps) {
         buildSelection,
         selectBuildRunePage,
         selectBuildSummoner,
+        selectBuildSkillMax,
         syncLiveBuildSelection,
         runesExpandedInGame,
         setRunesExpandedInGame,
@@ -142,6 +143,7 @@ export function BuildsView(props: BuildsViewProps) {
     const [pngBusy, setPngBusy] = createSignal(false);
     const selectedRunePage = () => buildSelection().selectedRunePage;
     const selectedSummoner = () => buildSelection().selectedSummoner;
+    const selectedSkillMaxIndex = () => buildSelection().selectedSkillMaxIndex;
     let emptySearchInputEl: HTMLInputElement | undefined;
 
     const lookupChampId = () => buildTarget().lookupChampionKey ?? null;
@@ -615,6 +617,7 @@ export function BuildsView(props: BuildsViewProps) {
             staticGameData: staticData,
             selectedRunePage: selectedRunePage(),
             selectedSummoner: selectedSummoner(),
+            selectedSkillMaxIndex: selectedSkillMaxIndex(),
             equippedLiveRunes: equippedLiveRunes(),
             equippedLiveSpells: equippedLiveSpells(),
             fallbackSkillOrder,
@@ -1129,6 +1132,8 @@ export function BuildsView(props: BuildsViewProps) {
                         onSelectRunePage={selectBuildRunePage}
                         selectedSummoner={selectedSummoner()}
                         onSelectSummoner={selectBuildSummoner}
+                        selectedSkillMaxIndex={selectedSkillMaxIndex()}
+                        onSelectSkillMaxIndex={selectBuildSkillMax}
                         equippedRunes={equippedLiveRunes()}
                         equippedSummonerSpellIds={equippedLiveSpells()}
                         inventoryIds={activeInventoryIds()}

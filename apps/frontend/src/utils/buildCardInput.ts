@@ -21,6 +21,7 @@ export function createBuildCardRenderInput(params: {
     staticGameData: StaticGameData | undefined;
     selectedRunePage: BuildSelectionTarget;
     selectedSummoner: BuildSelectionTarget;
+    selectedSkillMaxIndex?: number;
     equippedLiveRunes?: LiveRunes | null;
     equippedLiveSpells?: readonly number[] | null;
     fallbackSkillOrder?: readonly string[];
@@ -74,6 +75,7 @@ export function createBuildCardRenderInput(params: {
             typeof selectedRunePage === "number" ? selectedRunePage : 0,
         selectedSummonerIdx:
             typeof selectedSummoner === "number" ? selectedSummoner : 0,
+        selectedSkillMaxIdx: params.selectedSkillMaxIndex ?? 0,
         customRunePage,
         isEquippedRunePage:
             typeof selectedRunePage === "number" &&

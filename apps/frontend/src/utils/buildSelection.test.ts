@@ -10,6 +10,7 @@ import type { LiveRunes } from "../api/live-api";
 import type { LcuModeMeta } from "../types/Aram";
 import {
     applyManualRuneSelection,
+    applyManualSkillMaxSelection,
     applyManualSummonerSelection,
     buildSelectionIdentityKey,
     createInitialBuildSelectionState,
@@ -75,11 +76,13 @@ describe("buildSelection stability across polls and transitions", () => {
 
         let state = createInitialBuildSelectionState(srIdentity);
 
-        // 1. User manually picks non-default Rune Page #2 (index 1) & Summoner Spells #2 (index 1) in SR Champ Select
+        // 1. User manually picks non-default Rune Page #2 (index 1), Summoner Spells #2 (index 1), and Alt Skill Max #1
         state = applyManualRuneSelection(state, 1);
         state = applyManualSummonerSelection(state, 1);
+        state = applyManualSkillMaxSelection(state, 1);
         expect(state.selectedRunePage).toBe(1);
         expect(state.selectedSummoner).toBe(1);
+        expect(state.selectedSkillMaxIndex).toBe(1);
         expect(state.manualRuneSelected).toBe(true);
         expect(state.manualSummonerSelected).toBe(true);
 
@@ -148,6 +151,7 @@ describe("buildSelection stability across polls and transitions", () => {
         });
         expect(state.selectedRunePage).toBe(1);
         expect(state.selectedSummoner).toBe(1);
+        expect(state.selectedSkillMaxIndex).toBe(1);
 
         // 4. Genuine role switch resets cleanly to index 0 and unlocks live matching
         state = reconcileBuildSelectionIdentity(
@@ -156,6 +160,7 @@ describe("buildSelection stability across polls and transitions", () => {
         );
         expect(state.selectedRunePage).toBe(0);
         expect(state.selectedSummoner).toBe(0);
+        expect(state.selectedSkillMaxIndex).toBe(0);
         expect(state.manualRuneSelected).toBe(false);
         expect(state.manualSummonerSelected).toBe(false);
 

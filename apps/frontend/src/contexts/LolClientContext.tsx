@@ -20,6 +20,7 @@ import {
 } from "../api/lcu-api";
 import {
     extractEogMatchOutcome,
+    extractGameflowLocalChampionKey,
     extractGameflowSmiteInfo,
     extractMatchHistoryOutcomes,
     extractPostGamePlayers,
@@ -191,6 +192,7 @@ export const createLolClientContext = () => {
     let awaitingGameIdAttach = false;
     let lastEogResolvedKey: string | undefined;
     let lastHistoryReconcileAt = 0;
+    const attemptedBackfillGameIds = new Set<number>();
 
     const benchEnabled = () =>
         clientState() === ClientState.InChampSelect &&
@@ -794,6 +796,11 @@ export const createLolClientContext = () => {
                                 enemyKeys,
                                 summonerIdentity,
                             );
+                            const srLocalChampionKey =
+                                extractGameflowLocalChampionKey(
+                                    gameflow,
+                                    summonerIdentity,
+                                ) ?? autoSelfChampionKey();
 
                             if (awaitingMatchStartCapture) {
                                 awaitingMatchStartCapture = false;
@@ -803,6 +810,11 @@ export const createLolClientContext = () => {
                                     void saveAutoDraft(
                                         resolvedGameId,
                                         smiteInfo,
+                                        {
+                                            mode: "sr",
+                                            localChampionKey:
+                                                srLocalChampionKey,
+                                        },
                                     );
                                     awaitingGameIdAttach =
                                         resolvedGameId === undefined;
@@ -818,6 +830,11 @@ export const createLolClientContext = () => {
                                     void saveAutoDraft(
                                         resolvedGameId,
                                         smiteInfo,
+                                        {
+                                            mode: "sr",
+                                            localChampionKey:
+                                                srLocalChampionKey,
+                                        },
                                     );
                                 }
                             }
@@ -960,12 +977,18 @@ export const createLolClientContext = () => {
                             }
                         }
 
-                        // Backfill roles cleanly if EOG settled result before /games/{gameId} indexed
+                        // Backfill roles & localChampionKey once per session if EOG settled before /games/{gameId} indexed
                         const stillNeedRoles =
                             await getEntriesNeedingPostGameRoles();
                         if (generation !== pollGeneration) return;
-                        for (const entry of stillNeedRoles.slice(0, 5)) {
+                        const backfillCandidates = stillNeedRoles.filter(
+                            (e) =>
+                                e.gameId !== undefined &&
+                                !attemptedBackfillGameIds.has(e.gameId),
+                        );
+                        for (const entry of backfillCandidates.slice(0, 5)) {
                             if (!entry.gameId) continue;
+                            attemptedBackfillGameIds.add(entry.gameId);
                             const details = await getMatchDetails(
                                 entry.gameId,
                             ).catch(() => null);

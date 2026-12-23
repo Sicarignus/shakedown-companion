@@ -118,28 +118,42 @@ function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
     if (!raw || typeof raw !== "object") return undefined;
     const obj = raw as Partial<RoleBuildSnapshot>;
     if (typeof obj.games !== "number" || obj.games <= 0) return undefined;
-    const earlySkillOrder =
-        Array.isArray(obj.earlySkillOrder) &&
-        obj.earlySkillOrder.length >= 6 &&
-        obj.earlySkillOrder.every(
+    const isValidSkillSeq = (
+        value: unknown,
+    ): value is Array<"Q" | "W" | "E" | "R"> =>
+        Array.isArray(value) &&
+        value.length >= 6 &&
+        value.every(
             (slot) =>
                 slot === "Q" || slot === "W" || slot === "E" || slot === "R",
-        )
-            ? obj.earlySkillOrder
-            : undefined;
+        );
+    const earlySkillOrder = isValidSkillSeq(obj.earlySkillOrder)
+        ? obj.earlySkillOrder
+        : undefined;
     const skillMaxOrders: SkillMaxOrderEntry[] | undefined = Array.isArray(
         obj.skillMaxOrders,
     )
-        ? obj.skillMaxOrders.filter(
-              (entry): entry is SkillMaxOrderEntry =>
-                  Boolean(entry) &&
-                  typeof entry === "object" &&
-                  Array.isArray(entry.order) &&
-                  entry.order.length >= 2 &&
-                  typeof entry.games === "number" &&
-                  typeof entry.pickrate === "number" &&
-                  typeof entry.winrate === "number",
-          )
+        ? obj.skillMaxOrders
+              .filter(
+                  (entry): entry is SkillMaxOrderEntry =>
+                      Boolean(entry) &&
+                      typeof entry === "object" &&
+                      Array.isArray(entry.order) &&
+                      entry.order.length >= 2 &&
+                      typeof entry.games === "number" &&
+                      typeof entry.pickrate === "number" &&
+                      typeof entry.winrate === "number",
+              )
+              .map((entry) =>
+                  isValidSkillSeq(entry.earlySkillOrder)
+                      ? entry
+                      : {
+                            order: entry.order,
+                            games: entry.games,
+                            pickrate: entry.pickrate,
+                            winrate: entry.winrate,
+                        },
+              )
         : undefined;
     const supportUpgrades =
         Array.isArray(obj.supportUpgrades) && obj.supportUpgrades.length > 0

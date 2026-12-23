@@ -4,6 +4,10 @@ import {
     LOW_SAMPLE_PATCH_GAMES_THRESHOLD,
     normalizeFamilyId,
 } from "@shakedown/core/src/builds/itemBuilds";
+import {
+    doesSkillSequenceMatchMaxOrder,
+    type SkillSlot,
+} from "@shakedown/core/src/builds/skillOrder";
 import type {
     CoreBuildEntry,
     ItemBuildsDataset,
@@ -57,7 +61,6 @@ const KNOWN_SUPPORT_QUEST_ITEMS = new Set([
     "3877", // Bloodsong
 ]);
 
-type SkillSlot = "Q" | "W" | "E" | "R";
 const SKILL_DIGIT_TO_SLOT: Record<string, SkillSlot> = {
     "1": "Q",
     "2": "W",
@@ -428,36 +431,74 @@ function sortSkillRowsBySample(rows: Array<Array<number | string>>) {
     });
 }
 
-export function extractEarlySkillOrder(qwik: QwikLolalyticsData) {
-    if (Array.isArray(qwik.skill15) && qwik.skill15.length > 0) {
-        for (const row of sortSkillRowsBySample(qwik.skill15)) {
-            const parsed = parseSkillSequence(row[0], 11);
+function findBestSkillSequenceInRows(
+    rows: Array<Array<number | string>> | undefined,
+    length: number,
+    preferredOrder?: readonly string[],
+): SkillSlot[] | undefined {
+    if (!Array.isArray(rows) || rows.length === 0) return undefined;
+    const sorted = sortSkillRowsBySample(rows);
+
+    if (!preferredOrder || preferredOrder.length === 0) {
+        for (const row of sorted) {
+            const parsed = parseSkillSequence(row[0], length);
             if (parsed) return parsed;
         }
+        return undefined;
     }
+
+    let firstOnlyMatch: SkillSlot[] | undefined;
+    for (const row of sorted) {
+        const parsed = parseSkillSequence(row[0], length);
+        if (!parsed) continue;
+        if (doesSkillSequenceMatchMaxOrder(parsed, preferredOrder, "full")) {
+            return parsed;
+        }
+        if (
+            !firstOnlyMatch &&
+            doesSkillSequenceMatchMaxOrder(parsed, preferredOrder, "first")
+        ) {
+            firstOnlyMatch = parsed;
+        }
+    }
+
+    return firstOnlyMatch;
+}
+
+export function extractEarlySkillOrder(
+    qwik: QwikLolalyticsData,
+    preferredOrder?: readonly string[],
+) {
+    const from15 = findBestSkillSequenceInRows(qwik.skill15, 11, preferredOrder);
+    if (from15) return from15;
 
     const fallbackId = qwik.summary?.pick?.skillorder?.id;
     if (fallbackId !== undefined) {
         const parsed11 = parseSkillSequence(fallbackId, 11);
-        if (parsed11) return parsed11;
-    }
-
-    if (Array.isArray(qwik.skill10) && qwik.skill10.length > 0) {
-        for (const row of sortSkillRowsBySample(qwik.skill10)) {
-            const parsed = parseSkillSequence(row[0], 10);
-            if (parsed) return parsed;
+        if (
+            parsed11 &&
+            (!preferredOrder?.length ||
+                doesSkillSequenceMatchMaxOrder(parsed11, preferredOrder, "first"))
+        ) {
+            return parsed11;
         }
     }
 
-    if (Array.isArray(qwik.skill6) && qwik.skill6.length > 0) {
-        for (const row of sortSkillRowsBySample(qwik.skill6)) {
-            const parsed = parseSkillSequence(row[0], 6);
-            if (parsed) return parsed;
-        }
-    }
+    const from10 = findBestSkillSequenceInRows(qwik.skill10, 10, preferredOrder);
+    if (from10) return from10;
+
+    const from6 = findBestSkillSequenceInRows(qwik.skill6, 6, preferredOrder);
+    if (from6) return from6;
 
     if (fallbackId !== undefined) {
-        return parseSkillSequence(fallbackId, 6);
+        const parsed6 = parseSkillSequence(fallbackId, 6);
+        if (
+            parsed6 &&
+            (!preferredOrder?.length ||
+                doesSkillSequenceMatchMaxOrder(parsed6, preferredOrder, "first"))
+        ) {
+            return parsed6;
+        }
     }
 
     return undefined;
@@ -565,7 +606,12 @@ export function extractSkillMaxOrders(
             b.winrate - a.winrate,
     );
 
-    return entries.slice(0, MAX_SKILL_MAX_ORDERS);
+    return entries.slice(0, MAX_SKILL_MAX_ORDERS).map((entry) => {
+        const matchedEarly = extractEarlySkillOrder(qwik, entry.order);
+        return matchedEarly
+            ? { ...entry, earlySkillOrder: matchedEarly }
+            : entry;
+    });
 }
 
 function weightedSlotWinrate(entries: readonly ItemStatEntry[]) {
@@ -1864,8 +1910,10 @@ export function extractRoleBuildSnapshot(
     const supportUpgrades = includeSupportUpgrades
         ? extractSupportUpgrades(qwik, ddragonItems, totalGames)
         : [];
-    const earlySkillOrder = extractEarlySkillOrder(qwik);
     const skillMaxOrders = extractSkillMaxOrders(qwik);
+    const earlySkillOrder =
+        skillMaxOrders[0]?.earlySkillOrder ??
+        extractEarlySkillOrder(qwik, skillMaxOrders[0]?.order);
     const coreBuilds = extractCoreBuilds(
         qwik,
         core1List,

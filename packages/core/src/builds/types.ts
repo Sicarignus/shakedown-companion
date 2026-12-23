@@ -9,6 +9,7 @@ export type SkillMaxOrderEntry = {
     games: number;
     pickrate: number;
     winrate: number;
+    earlySkillOrder?: Array<"Q" | "W" | "E" | "R">;
 };
 
 export type StaticSpellData = {

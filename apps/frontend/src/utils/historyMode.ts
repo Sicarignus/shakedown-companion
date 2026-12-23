@@ -1,4 +1,5 @@
 import type {
+    ArchivedHistoryGroupCounters,
     DraftHistoryEntry,
     DraftHistoryGroupStats,
     DraftHistoryResult,
@@ -81,9 +82,10 @@ export function buildAramHistoryEntry(params: {
  */
 export function computeSimpleWinLossStats(
     entries: readonly Pick<DraftHistoryEntry, "result">[],
+    archived?: ArchivedHistoryGroupCounters,
 ): DraftHistoryGroupStats {
-    let wins = 0;
-    let losses = 0;
+    let wins = archived?.wins ?? 0;
+    let losses = archived?.losses ?? 0;
     for (const entry of entries) {
         if (entry.result === "win") wins++;
         else if (entry.result === "loss") losses++;

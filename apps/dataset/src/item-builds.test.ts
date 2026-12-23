@@ -1182,9 +1182,37 @@ describe("item-builds extraction", () => {
             "R",
         ]);
         expect(snap.skillMaxOrders).toEqual([
-            { order: ["W", "E", "Q"], games: 18352, pickrate: 0.4988, winrate: 0.531 },
-            { order: ["E", "W", "Q"], games: 16522, pickrate: 0.4491, winrate: 0.537 },
-            { order: ["E", "Q", "W"], games: 973, pickrate: 0.0264, winrate: 0.517 },
+            {
+                order: ["W", "E", "Q"],
+                games: 18352,
+                pickrate: 0.4988,
+                winrate: 0.531,
+                earlySkillOrder: [
+                    "Q",
+                    "W",
+                    "E",
+                    "Q",
+                    "Q",
+                    "R",
+                    "W",
+                    "W",
+                    "W",
+                    "W",
+                    "R",
+                ],
+            },
+            {
+                order: ["E", "W", "Q"],
+                games: 16522,
+                pickrate: 0.4491,
+                winrate: 0.537,
+            },
+            {
+                order: ["E", "Q", "W"],
+                games: 973,
+                pickrate: 0.0264,
+                winrate: 0.517,
+            },
         ]);
 
         // Fallback when skill15 is unavailable -> skill10 (10 slots), then skill6 (6 slots)
@@ -1283,5 +1311,74 @@ describe("item-builds extraction", () => {
             ["4", "14"],
         ]);
         expect(aramSnap.coreBuilds.flatMap((c) => c.itemIds)).toContain("126697");
+    });
+
+    it("matches earlySkillOrder to the primary skillMaxOrder and attaches per-alt sequences (Kog'Maw Mid / Urgot case)", () => {
+        const kogLikeQwik = {
+            header: { n: 12486 },
+            skill15: [
+                ["312334313141122", 51.0, 12.0, 1400], // E>Q>W single highest row
+                ["213224232343311", 54.0, 9.0, 1100], // W>E>Q matches aggregate primary
+                ["231224212141133", 51.8, 4.0, 500], // W>Q>E
+            ],
+            skillOrder: [
+                ["WEQ", 54.0, 41.8, 5168],
+                ["EQW", 51.0, 29.8, 3682],
+                ["WQE", 51.8, 12.4, 1539],
+            ],
+            startSet: [["1056_2003_2003", 52.0, 90.0, 10000]],
+            boots: [[3020, 52.0, 70.0, 8000]],
+            builtBootSet3: [],
+            item1: [],
+            item2: [],
+            item3: [],
+            item4: [],
+            item5: [],
+        } as unknown as QwikLolalyticsData;
+
+        const snap = extractRoleBuildSnapshot(kogLikeQwik, mockDdragonItems)!;
+        expect(snap.skillMaxOrders?.[0]?.order).toEqual(["W", "E", "Q"]);
+        expect(snap.earlySkillOrder).toEqual([
+            "W",
+            "Q",
+            "E",
+            "W",
+            "W",
+            "R",
+            "W",
+            "E",
+            "W",
+            "E",
+            "R",
+        ]);
+        expect(snap.skillMaxOrders?.[0]?.earlySkillOrder).toEqual(
+            snap.earlySkillOrder,
+        );
+        expect(snap.skillMaxOrders?.[1]?.earlySkillOrder).toEqual([
+            "E",
+            "Q",
+            "W",
+            "E",
+            "E",
+            "R",
+            "E",
+            "Q",
+            "E",
+            "Q",
+            "R",
+        ]);
+        expect(snap.skillMaxOrders?.[2]?.earlySkillOrder).toEqual([
+            "W",
+            "E",
+            "Q",
+            "W",
+            "W",
+            "R",
+            "W",
+            "Q",
+            "W",
+            "Q",
+            "R",
+        ]);
     });
 });
