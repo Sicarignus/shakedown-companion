@@ -108,7 +108,12 @@ export function isAramManualPickModeResolved(params: {
 }
 
 function isValidAppGameMode(value: unknown): value is AppGameMode {
-    return value === "sr" || value === "aram" || value === "unsupported";
+    return (
+        value === "sr" ||
+        value === "aram" ||
+        value === "arena" ||
+        value === "unsupported"
+    );
 }
 
 /**
@@ -188,7 +193,6 @@ export function resolveGameModeState(
 
 const PRETTY_UNSUPPORTED_MODES: Record<string, string> = {
     KIWI: "ARAM: Mayhem",
-    CHERRY: "Arena",
     SWIFTPLAY: "Swiftplay",
     URF: "URF",
     ARURF: "ARURF",

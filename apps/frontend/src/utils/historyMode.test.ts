@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test";
 import type { AppDraftHistoryEntry } from "../types/Aram";
 import {
     buildAramHistoryEntry,
+    buildArenaHistoryEntry,
+    computeArenaPlacementStats,
     computeSimpleWinLossStats,
     filterHistoryEntriesByMode,
     getHistoryEntryMode,
@@ -44,12 +46,25 @@ describe("historyMode", () => {
             localChampionKey: "99",
             result: "loss",
         })!;
+        const arena = buildArenaHistoryEntry({
+            id: "arena-1",
+            patch: "16.24.1",
+            gameId: 77777,
+            trioChampionKeys: ["86", "875", "103", "51"], // 4th must be capped out
+            localChampionKey: "86",
+            arenaPlacement: 2,
+        })!;
 
         expect(getHistoryEntryMode(legacySr)).toBe("sr");
         expect(getHistoryEntryMode(explicitSr)).toBe("sr");
         expect(getHistoryEntryMode(aram)).toBe("aram");
+        expect(getHistoryEntryMode(arena)).toBe("arena");
+        expect(arena.allyTeam.length).toBe(3);
+        expect(arena.opponentTeam.length).toBe(0);
+        expect(arena.result).toBe("win");
+        expect(arena.arenaPlacement).toBe(2);
 
-        const all = [aram, explicitSr, legacySr];
+        const all = [arena, aram, explicitSr, legacySr];
         expect(filterHistoryEntriesByMode(all, "sr").map((e) => e.id)).toEqual([
             "sr-2",
             "legacy-1",
@@ -57,6 +72,45 @@ describe("historyMode", () => {
         expect(
             filterHistoryEntriesByMode(all, "aram").map((e) => e.id),
         ).toEqual(["aram-1"]);
+        expect(
+            filterHistoryEntriesByMode(all, "arena").map((e) => e.id),
+        ).toEqual(["arena-1"]);
+    });
+
+    test("computeArenaPlacementStats tracks Top-3 rate, 1st places, and avg placement", () => {
+        const entries = [
+            buildArenaHistoryEntry({
+                id: "a1",
+                patch: "16.24.1",
+                trioChampionKeys: ["86", "875", "103"],
+                arenaPlacement: 1,
+            })!,
+            buildArenaHistoryEntry({
+                id: "a2",
+                patch: "16.24.1",
+                trioChampionKeys: ["86", "875", "103"],
+                arenaPlacement: 3,
+            })!,
+            buildArenaHistoryEntry({
+                id: "a3",
+                patch: "16.24.1",
+                trioChampionKeys: ["86", "875", "103"],
+                arenaPlacement: 5,
+            })!,
+            buildArenaHistoryEntry({
+                id: "a4",
+                patch: "16.24.1",
+                trioChampionKeys: ["86", "875", "103"],
+            })!,
+        ];
+        expect(entries[2]!.result).toBe("loss");
+        expect(entries[3]!.result).toBe("pending");
+        const stats = computeArenaPlacementStats(entries);
+        expect(stats.wins).toBe(2);
+        expect(stats.losses).toBe(1);
+        expect(stats.firstPlaces).toBe(1);
+        expect(stats.avgPlacement).toBe(3);
+        expect(stats.top3RatePct).toBeCloseTo((2 / 3) * 100, 4);
     });
 
     test("buildAramHistoryEntry stores 5v5 champion keys without SR roles or SR draft analysis", () => {

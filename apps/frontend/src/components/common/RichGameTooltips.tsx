@@ -27,7 +27,7 @@ function isMeaningfulStatText(val: string | undefined) {
 export function ItemRichTooltipContent(props: {
     itemId: string;
     inventoryIds?: readonly number[];
-    itemMeta: Record<string, StaticItemMeta>;
+    itemMeta: Record<string, StaticItemMeta & { iconUrl?: string }>;
     ddragonVersion: string;
 }) {
     const meta = () => props.itemMeta[props.itemId];
@@ -45,6 +45,9 @@ export function ItemRichTooltipContent(props: {
     const hasFrom = () => (meta()?.from?.length ?? 0) > 0;
     const itemName = () => meta()?.name ?? `Item ${props.itemId}`;
     const iconFile = () => meta()?.icon ?? `${props.itemId}.png`;
+    const iconSrc = () =>
+        meta()?.iconUrl ||
+        `https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/item/${iconFile()}`;
     const parsedDesc = createMemo(() =>
         splitItemStatsAndBody(meta()?.description),
     );
@@ -55,7 +58,7 @@ export function ItemRichTooltipContent(props: {
             <div class="flex items-start justify-between gap-3 border-b border-white/10 pb-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <img
-                        src={`https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/item/${iconFile()}`}
+                        src={iconSrc()}
                         alt={itemName()}
                         class="w-8 h-8 rounded border border-white/20 bg-neutral-950 shrink-0"
                     />
@@ -339,6 +342,134 @@ export function AbilityRichTooltipContent(props: {
             <Show when={props.description}>
                 <div class="border-t border-white/10 pt-1.5 text-[11px] leading-relaxed text-neutral-300">
                     {renderDDragonMarkup(props.description)}
+                </div>
+            </Show>
+        </div>
+    );
+}
+
+const AUGMENT_RARITY_BADGE: Record<
+    string,
+    { label: string; classes: string }
+> = {
+    prismatic: {
+        label: "Prismatic",
+        classes: "bg-violet-500/15 border-violet-400/40 text-violet-200",
+    },
+    gold: {
+        label: "Gold",
+        classes: "bg-amber-500/15 border-amber-400/40 text-amber-200",
+    },
+    silver: {
+        label: "Silver",
+        classes: "bg-zinc-500/15 border-zinc-400/35 text-zinc-200",
+    },
+    event: {
+        label: "Guest",
+        classes: "bg-sky-500/15 border-sky-400/35 text-sky-200",
+    },
+};
+
+export function ArenaAugmentRichTooltipContent(props: {
+    name: string;
+    rarity: string;
+    iconUrl: string;
+    description?: string;
+    winrate: number;
+    delta: number;
+    pickrate: number;
+    games: number;
+    slots?: readonly [number, number, number, number];
+}) {
+    const rarityBadge = () =>
+        AUGMENT_RARITY_BADGE[props.rarity] ?? AUGMENT_RARITY_BADGE.silver!;
+    const deltaPct = () => props.delta * 100;
+    const totalSlotPicks = () =>
+        props.slots ? props.slots.reduce((a, b) => a + b, 0) : 0;
+
+    return (
+        <div class="flex flex-col gap-2 min-w-[230px] max-w-[335px] text-xs font-body">
+            <div class="flex items-start gap-2.5 border-b border-white/10 pb-2">
+                <Show
+                    when={props.iconUrl}
+                    fallback={
+                        <div class="w-9 h-9 rounded-md border border-white/15 bg-neutral-950 flex items-center justify-center text-[11px] font-bold text-zinc-300 shrink-0">
+                            {props.name.slice(0, 2).toUpperCase()}
+                        </div>
+                    }
+                >
+                    <img
+                        src={props.iconUrl}
+                        alt={props.name}
+                        class="w-9 h-9 rounded-md border border-white/20 bg-neutral-950 object-contain p-0.5 shrink-0"
+                    />
+                </Show>
+                <div class="min-w-0 flex-1 flex flex-col gap-1">
+                    <span class="font-semibold text-[13px] text-neutral-100 leading-tight break-words">
+                        {props.name}
+                    </span>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <span
+                            class={cn(
+                                "px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none",
+                                rarityBadge().classes,
+                            )}
+                        >
+                            {rarityBadge().label}
+                        </span>
+                        <span class="text-[10px] text-neutral-400 tabular-nums">
+                            {props.games.toLocaleString()} picks
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 bg-white/[0.04] border border-white/10 rounded px-2.5 py-1.5 tabular-nums text-[11px]">
+                <div>
+                    <span class="text-neutral-400">Top-3 WR </span>
+                    <span class="font-semibold text-neutral-100">
+                        {(props.winrate * 100).toFixed(1)}%
+                    </span>
+                </div>
+                <div
+                    class={cn(
+                        "font-semibold",
+                        deltaPct() >= 0.05
+                            ? "text-emerald-400"
+                            : deltaPct() <= -0.05
+                              ? "text-rose-400"
+                              : "text-neutral-400",
+                    )}
+                >
+                    {deltaPct() > 0 ? "+" : ""}
+                    {deltaPct().toFixed(1)}%
+                </div>
+                <div class="text-neutral-300">
+                    {(props.pickrate * 100).toFixed(1)}% PR
+                </div>
+            </div>
+
+            <Show when={props.description}>
+                <div class="text-[11px] leading-relaxed text-neutral-300">
+                    {props.description}
+                </div>
+            </Show>
+
+            <Show when={props.slots && totalSlotPicks() > 0}>
+                <div class="border-t border-white/10 pt-1.5 flex items-center justify-between gap-2 text-[10px] text-neutral-400 tabular-nums">
+                    <For each={props.slots!}>
+                        {(count, idx) => (
+                            <span>
+                                R{idx() + 1}:{" "}
+                                <span class="text-neutral-200 font-medium">
+                                    {Math.round(
+                                        (count / totalSlotPicks()) * 100,
+                                    )}
+                                    %
+                                </span>
+                            </span>
+                        )}
+                    </For>
                 </div>
             </Show>
         </div>

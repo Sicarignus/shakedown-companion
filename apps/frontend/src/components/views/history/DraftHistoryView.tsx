@@ -34,9 +34,11 @@ import { useDraftHistory } from "../../../contexts/DraftHistoryContext";
 import { useGameMode } from "../../../contexts/GameModeContext";
 import type { AppDraftHistoryEntry } from "../../../types/Aram";
 import {
+    computeArenaPlacementStats,
     computeSimpleWinLossStats,
     getHistoryEntryMode,
 } from "../../../utils/historyMode";
+import { formatArenaPlacementOrdinal } from "../../../utils/arena";
 import { useMedia } from "../../../hooks/useMedia";
 import { tooltip } from "../../../directives/tooltip";
 import { formatPatch } from "../../../utils/strings";
@@ -755,6 +757,137 @@ function AramHistoryCard(props: {
     );
 }
 
+function placementBadgeClasses(placement: number | undefined, result: DraftHistoryResult) {
+    if (placement === 1) {
+        return "bg-amber-500/18 text-amber-200 border-amber-400/45";
+    }
+    if (placement !== undefined && placement <= 3) {
+        return "bg-emerald-500/14 text-emerald-300 border-emerald-400/35";
+    }
+    if (placement !== undefined && placement >= 4) {
+        return "bg-rose-500/12 text-rose-300 border-rose-400/25";
+    }
+    return resultBadgeClasses(result);
+}
+
+function ArenaHistoryCard(props: {
+    entry: AppDraftHistoryEntry;
+    onToggleResult: () => void;
+    onDelete: () => void;
+}) {
+    const { dataset, arenaDataset } = useDataset();
+    const isTop3 = () =>
+        props.entry.arenaPlacement !== undefined
+            ? props.entry.arenaPlacement <= 3
+            : props.entry.result === "win";
+    const leftBorder = () =>
+        props.entry.arenaPlacement === 1
+            ? "border-l-[3px] border-l-amber-400"
+            : isTop3()
+              ? "border-l-[3px] border-l-emerald-500"
+              : resultLeftBorderClass(props.entry.result);
+    const trioSlots = () => props.entry.allyTeam.slice(0, 3);
+
+    return (
+        <article
+            class={cn(
+                "bg-[#101218] border border-white/[0.06] rounded-xl overflow-hidden px-4 py-3.5 flex flex-col gap-3",
+                leftBorder(),
+            )}
+        >
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        class={cn(
+                            "px-2.5 py-0.5 rounded-md border text-xs font-semibold tabular-nums transition-colors",
+                            placementBadgeClasses(
+                                props.entry.arenaPlacement,
+                                props.entry.result,
+                            ),
+                        )}
+                        onClick={() => props.onToggleResult()}
+                        // @ts-ignore
+                        use:tooltip={{
+                            content:
+                                "Click to toggle Top-3 Win / Loss status",
+                        }}
+                    >
+                        {props.entry.arenaPlacement !== undefined
+                            ? `${formatArenaPlacementOrdinal(props.entry.arenaPlacement)}${isTop3() ? " · Top 3" : ""}`
+                            : resultBadgeLabel(props.entry.result)}
+                    </button>
+                    <span class="text-xs text-zinc-400 tabular-nums">
+                        {formatEntryTimestamp(props.entry.createdAt)}
+                    </span>
+                    <Show when={props.entry.patch}>
+                        <span class="px-2 py-0.5 rounded bg-[#171A23] border border-white/[0.06] text-[11px] text-zinc-300 tabular-nums">
+                            Patch {formatPatch(props.entry.patch)}
+                        </span>
+                    </Show>
+                    <span class="px-2 py-0.5 rounded bg-[#1E152B] border border-violet-400/35 text-[11px] font-medium text-violet-200">
+                        ARENA
+                    </span>
+                </div>
+
+                <button
+                    type="button"
+                    aria-label="Delete Arena match entry"
+                    class="w-8 h-8 rounded-lg bg-[#171A23] border border-white/[0.08] text-zinc-400 hover:text-rose-300 hover:border-rose-500/35 hover:bg-rose-500/10 inline-flex items-center justify-center transition-colors"
+                    onClick={() => props.onDelete()}
+                    // @ts-ignore
+                    use:tooltip={{ content: "Delete entry" }}
+                >
+                    <Icon path={trash} class="w-3.5 h-3.5" />
+                </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <div class="w-[52px] shrink-0 flex items-center gap-1.5 text-xs font-medium text-violet-300">
+                    <span class="w-1.5 h-3 rounded-full shrink-0 bg-violet-400" />
+                    <span>Trio</span>
+                </div>
+                <div class="flex-1 flex flex-wrap gap-1.5">
+                    <For each={trioSlots()}>
+                        {(slot) => {
+                            const champ = () =>
+                                arenaDataset()?.championData[slot.championKey] ??
+                                dataset()?.championData[slot.championKey];
+                            const isSelf = () =>
+                                props.entry.localChampionKey !== undefined &&
+                                props.entry.localChampionKey === slot.championKey;
+                            return (
+                                <div
+                                    class={cn(
+                                        "inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 bg-[#0C0E14]/80 border min-w-0",
+                                        isSelf()
+                                            ? "border-violet-400/45 bg-[#1E152B]"
+                                            : "border-white/[0.06]",
+                                    )}
+                                >
+                                    <ChampionIcon
+                                        championKey={slot.championKey}
+                                        size={24}
+                                        class="rounded shrink-0"
+                                    />
+                                    <span class="text-xs font-medium text-zinc-200 truncate">
+                                        {champ()?.name ?? slot.championKey}
+                                    </span>
+                                    <Show when={isSelf()}>
+                                        <span class="text-[10px] font-medium text-violet-300 shrink-0">
+                                            You
+                                        </span>
+                                    </Show>
+                                </div>
+                            );
+                        }}
+                    </For>
+                </div>
+            </div>
+        </article>
+    );
+}
+
 export default function DraftHistoryView() {
     const { dataset, dataset30Days } = useDataset();
     const { effectiveMode } = useGameMode();
@@ -774,7 +907,9 @@ export default function DraftHistoryView() {
     const [visibleCount, setVisibleCount] = createSignal(HISTORY_PAGE_SIZE);
 
     const isAramMode = () => effectiveMode() === "aram";
-    const activeHistoryMode = () => (isAramMode() ? "aram" : "sr");
+    const isArenaMode = () => effectiveMode() === "arena";
+    const activeHistoryMode = () =>
+        isArenaMode() ? "arena" : isAramMode() ? "aram" : "sr";
 
     createEffect(
         on(
@@ -793,6 +928,12 @@ export default function DraftHistoryView() {
         computeSimpleWinLossStats(
             filteredEntries(),
             archivedStats().aram.overall,
+        ),
+    );
+    const arenaStats = createMemo(() =>
+        computeArenaPlacementStats(
+            filteredEntries(),
+            archivedStats().arena.overall,
         ),
     );
     const pendingCount = createMemo(
@@ -845,11 +986,15 @@ export default function DraftHistoryView() {
                 <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5">
                     <div>
                         <h2 class="text-base font-semibold leading-none text-zinc-100">
-                            {isAramMode() ? "ARAM History" : "Draft History"}
+                            {isArenaMode()
+                                ? "Arena History"
+                                : isAramMode()
+                                  ? "ARAM History"
+                                  : "Draft History"}
                         </h2>
                         <p class="text-xs text-zinc-400 mt-1">
                             {filteredEntries().length} saved{" "}
-                            {isAramMode()
+                            {isArenaMode() || isAramMode()
                                 ? filteredEntries().length === 1
                                     ? "match"
                                     : "matches"
@@ -863,44 +1008,95 @@ export default function DraftHistoryView() {
                                 </span>
                             </Show>
                             {" · "}
-                            Auto-saves locked 5v5 matches
+                            {isArenaMode()
+                                ? "Auto-saves your 3-player trio & placement"
+                                : "Auto-saves locked 5v5 matches"}
                         </p>
                     </div>
 
                     <Show
                         when={
-                            isAramMode()
-                                ? aramStats().totalDecided > 0
-                                : srStats().overall.totalDecided > 0
+                            isArenaMode()
+                                ? arenaStats().totalDecided > 0 ||
+                                  arenaStats().avgPlacement !== undefined
+                                : isAramMode()
+                                  ? aramStats().totalDecided > 0
+                                  : srStats().overall.totalDecided > 0
                         }
                     >
                         <div class="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                            <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-[#0C0E14] border border-white/[0.06]">
-                                <span class="text-[11px] font-medium text-zinc-400">
-                                    Overall
-                                </span>
-                                <span class="text-sm font-semibold text-zinc-100 leading-none">
-                                    {(isAramMode()
-                                        ? aramStats().winratePct
-                                        : srStats().overall.winratePct
-                                    ).toFixed(0)}
-                                    %
-                                </span>
-                                <span class="text-[11px] text-zinc-400">
-                                    {isAramMode()
-                                        ? aramStats().wins
-                                        : srStats().overall.wins}
-                                    W–
-                                    {isAramMode()
-                                        ? aramStats().losses
-                                        : srStats().overall.losses}
-                                    L
-                                </span>
-                            </div>
+                            <Show
+                                when={isArenaMode()}
+                                fallback={
+                                    <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-[#0C0E14] border border-white/[0.06]">
+                                        <span class="text-[11px] font-medium text-zinc-400">
+                                            Overall
+                                        </span>
+                                        <span class="text-sm font-semibold text-zinc-100 leading-none">
+                                            {(isAramMode()
+                                                ? aramStats().winratePct
+                                                : srStats().overall.winratePct
+                                            ).toFixed(0)}
+                                            %
+                                        </span>
+                                        <span class="text-[11px] text-zinc-400">
+                                            {isAramMode()
+                                                ? aramStats().wins
+                                                : srStats().overall.wins}
+                                            W–
+                                            {isAramMode()
+                                                ? aramStats().losses
+                                                : srStats().overall.losses}
+                                            L
+                                        </span>
+                                    </div>
+                                }
+                            >
+                                <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-[#0C0E14] border border-white/[0.06]">
+                                    <span class="text-[11px] font-medium text-zinc-400">
+                                        Top-3
+                                    </span>
+                                    <span class="text-sm font-semibold text-emerald-300 leading-none">
+                                        {arenaStats().top3RatePct.toFixed(0)}%
+                                    </span>
+                                    <span class="text-[11px] text-zinc-400">
+                                        {arenaStats().wins}W–
+                                        {arenaStats().losses}L
+                                    </span>
+                                </div>
+                                <Show
+                                    when={
+                                        arenaStats().avgPlacement !== undefined
+                                    }
+                                >
+                                    <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-[#1E152B] border border-violet-400/25">
+                                        <span class="text-[11px] font-medium text-violet-300">
+                                            Avg
+                                        </span>
+                                        <span class="text-sm font-semibold text-violet-100 leading-none">
+                                            #
+                                            {arenaStats().avgPlacement!.toFixed(
+                                                2,
+                                            )}
+                                        </span>
+                                    </div>
+                                </Show>
+                                <Show when={arenaStats().firstPlaces > 0}>
+                                    <div class="flex items-baseline gap-2 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/25">
+                                        <span class="text-[11px] font-medium text-amber-300">
+                                            1st
+                                        </span>
+                                        <span class="text-sm font-semibold text-amber-200 leading-none">
+                                            {arenaStats().firstPlaces}
+                                        </span>
+                                    </div>
+                                </Show>
+                            </Show>
 
                             <Show
                                 when={
                                     !isAramMode() &&
+                                    !isArenaMode() &&
                                     srStats().aboveOrEqual50.totalDecided > 0
                                 }
                             >
@@ -924,6 +1120,7 @@ export default function DraftHistoryView() {
                             <Show
                                 when={
                                     !isAramMode() &&
+                                    !isArenaMode() &&
                                     srStats().below50.totalDecided > 0
                                 }
                             >
@@ -962,14 +1159,20 @@ export default function DraftHistoryView() {
                 <DialogContent class="max-w-[420px]">
                     <DialogHeader>
                         <DialogTitle>
-                            {isAramMode()
-                                ? "Clear ARAM History"
-                                : "Clear Draft History"}
+                            {isArenaMode()
+                                ? "Clear Arena History"
+                                : isAramMode()
+                                  ? "Clear ARAM History"
+                                  : "Clear Draft History"}
                         </DialogTitle>
                         <DialogDescription>
                             Remove all {filteredEntries().length} saved{" "}
-                            {isAramMode() ? "ARAM" : "Summoner's Rift"} entries
-                            from local storage? This cannot be undone.
+                            {isArenaMode()
+                                ? "Arena"
+                                : isAramMode()
+                                  ? "ARAM"
+                                  : "Summoner's Rift"}{" "}
+                            entries from local storage? This cannot be undone.
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter class="gap-2">
@@ -999,29 +1202,40 @@ export default function DraftHistoryView() {
                 fallback={
                     <div class="bg-[#101218] border border-white/[0.06] rounded-xl px-6 py-12 text-center">
                         <div class="text-sm font-semibold text-zinc-200">
-                            {isAramMode()
-                                ? "No saved ARAM matches yet"
-                                : "No saved drafts yet"}
+                            {isArenaMode()
+                                ? "No saved Arena matches yet"
+                                : isAramMode()
+                                  ? "No saved ARAM matches yet"
+                                  : "No saved drafts yet"}
                         </div>
                         <p class="text-xs text-zinc-400 max-w-md mx-auto mt-1.5 leading-relaxed">
                             <Show
-                                when={isAramMode()}
+                                when={isArenaMode()}
                                 fallback={
-                                    <>
-                                        Completed 5v5 Champ Select drafts save
-                                        automatically when a match starts (and
-                                        update Win/Loss when it ends). You can
-                                        also click{" "}
-                                        <span class="text-zinc-200 font-medium">
-                                            Save Draft
-                                        </span>{" "}
-                                        in Analysis anytime.
-                                    </>
+                                    <Show
+                                        when={isAramMode()}
+                                        fallback={
+                                            <>
+                                                Completed 5v5 Champ Select drafts
+                                                save automatically when a match
+                                                starts (and update Win/Loss when
+                                                it ends). You can also click{" "}
+                                                <span class="text-zinc-200 font-medium">
+                                                    Save Draft
+                                                </span>{" "}
+                                                in Analysis anytime.
+                                            </>
+                                        }
+                                    >
+                                        Completed 5v5 Classic ARAM matches save
+                                        automatically when the match starts and
+                                        update Win/Loss locally at end of game.
+                                    </Show>
                                 }
                             >
-                                Completed 5v5 Classic ARAM matches save
-                                automatically when the match starts and update
-                                Win/Loss locally at end of game.
+                                Completed Arena matches save your verified
+                                3-player trio automatically and record your
+                                local 1st–6th placement at end of game.
                             </Show>
                         </p>
                     </div>
@@ -1031,34 +1245,64 @@ export default function DraftHistoryView() {
                     <For each={visibleEntries()}>
                         {(entry) => (
                             <Show
-                                when={getHistoryEntryMode(entry) === "aram"}
+                                when={getHistoryEntryMode(entry) === "arena"}
                                 fallback={
-                                    <HistoryCard
-                                        entry={entry}
-                                        busy={busyEntryId() === entry.id}
-                                        onToggleResult={() =>
-                                            void toggleEntryResult(entry.id)
+                                    <Show
+                                        when={
+                                            getHistoryEntryMode(entry) ===
+                                            "aram"
                                         }
-                                        onChangeRole={(team, slotIdx, role) =>
-                                            void updateEntrySlotRole(
-                                                entry.id,
-                                                team,
-                                                slotIdx,
-                                                role,
-                                            )
+                                        fallback={
+                                            <HistoryCard
+                                                entry={entry}
+                                                busy={
+                                                    busyEntryId() === entry.id
+                                                }
+                                                onToggleResult={() =>
+                                                    void toggleEntryResult(
+                                                        entry.id,
+                                                    )
+                                                }
+                                                onChangeRole={(
+                                                    team,
+                                                    slotIdx,
+                                                    role,
+                                                ) =>
+                                                    void updateEntrySlotRole(
+                                                        entry.id,
+                                                        team,
+                                                        slotIdx,
+                                                        role,
+                                                    )
+                                                }
+                                                onLoad={() =>
+                                                    loadEntryIntoAnalysis(entry)
+                                                }
+                                                onCopyPng={() =>
+                                                    handleCopyPng(entry)
+                                                }
+                                                onSavePng={() =>
+                                                    handleSavePng(entry)
+                                                }
+                                                onDelete={() =>
+                                                    void deleteEntry(entry.id)
+                                                }
+                                            />
                                         }
-                                        onLoad={() =>
-                                            loadEntryIntoAnalysis(entry)
-                                        }
-                                        onCopyPng={() => handleCopyPng(entry)}
-                                        onSavePng={() => handleSavePng(entry)}
-                                        onDelete={() =>
-                                            void deleteEntry(entry.id)
-                                        }
-                                    />
+                                    >
+                                        <AramHistoryCard
+                                            entry={entry}
+                                            onToggleResult={() =>
+                                                void toggleEntryResult(entry.id)
+                                            }
+                                            onDelete={() =>
+                                                void deleteEntry(entry.id)
+                                            }
+                                        />
+                                    </Show>
                                 }
                             >
-                                <AramHistoryCard
+                                <ArenaHistoryCard
                                     entry={entry}
                                     onToggleResult={() =>
                                         void toggleEntryResult(entry.id)

@@ -2,11 +2,11 @@ import type { RoleBuildSnapshot } from "@shakedown/core/src/builds/types";
 import type { DraftHistoryEntry } from "@shakedown/core/src/draft/history";
 import type { ChampionDamageProfile } from "@shakedown/core/src/models/dataset/ChampionDamageProfile";
 
-export type AppGameMode = "sr" | "aram" | "unsupported";
+export type AppGameMode = "sr" | "aram" | "arena" | "unsupported";
 
-export type ManualGameMode = "sr" | "aram";
+export type ManualGameMode = "sr" | "aram" | "arena";
 
-export type StoredHistoryMode = "sr" | "aram";
+export type StoredHistoryMode = "sr" | "aram" | "arena";
 
 export type LcuModeMeta = {
     queueId: number | null;
@@ -58,4 +58,5 @@ export type AramItemBuildsDataset = {
 export type AppDraftHistoryEntry = DraftHistoryEntry & {
     mode?: StoredHistoryMode;
     localChampionKey?: string;
+    arenaPlacement?: number;
 };

@@ -27,7 +27,7 @@
     },
     "apps/frontend": {
       "name": "@shakedown/frontend",
-      "version": "1.5.1",
+      "version": "1.5.4",
       "dependencies": {
         "@kobalte/core": "^0.13.11",
         "@kobalte/tailwindcss": "^0.9.0",

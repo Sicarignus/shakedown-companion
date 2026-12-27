@@ -25,6 +25,15 @@ import {
     storeAramItemBuilds,
 } from "./aram";
 import {
+    buildArenaItemBuildsDataset,
+    buildArenaStaticData,
+    fetchArenaStaticSources,
+    getArenaDataset,
+    storeArenaDataset,
+    storeArenaItemBuilds,
+    storeArenaStaticData,
+} from "./arena";
+import {
     getVersions,
     getChampions,
     getChampionsFull,
@@ -128,6 +137,7 @@ export function resolveOutputDir(
 
 export function parseCliOptions(args = process.argv.slice(2)) {
     const aramOnly = args.includes("--aram-only");
+    const arenaOnly = args.includes("--arena-only");
     const dryRun = args.includes("--dry-run");
 
     const readFlagValue = (name: string) => {
@@ -158,6 +168,7 @@ export function parseCliOptions(args = process.argv.slice(2)) {
 
     return {
         aramOnly,
+        arenaOnly,
         dryRun,
         limit,
         champions,
@@ -188,22 +199,31 @@ async function main() {
     const outputDir = resolveOutputDir();
     const cli = parseCliOptions();
 
-    const expectedFiles = cli.aramOnly
-        ? [
-              "aram-dataset.json",
-              "aram-dataset-30-days.json",
-              "aram-item-builds.json",
-              "static-game-data.json",
-          ]
-        : [
-              "current-patch.json",
-              "30-days.json",
-              "item-builds.json",
-              "aram-dataset.json",
-              "aram-dataset-30-days.json",
-              "aram-item-builds.json",
-              "static-game-data.json",
-          ];
+    const runSr = !cli.aramOnly && !cli.arenaOnly;
+    const runAram = !cli.arenaOnly;
+    const runArena = !cli.aramOnly;
+
+    const expectedFiles = [
+        ...(runSr
+            ? ["current-patch.json", "30-days.json", "item-builds.json"]
+            : []),
+        ...(runAram
+            ? [
+                  "aram-dataset.json",
+                  "aram-dataset-30-days.json",
+                  "aram-item-builds.json",
+                  "static-game-data.json",
+              ]
+            : []),
+        ...(runArena
+            ? [
+                  "arena-dataset.json",
+                  "arena-dataset-30-days.json",
+                  "arena-item-builds.json",
+                  "arena-static-data.json",
+              ]
+            : []),
+    ];
 
     if (outputDir) {
         console.log("Local output directory:", outputDir);
@@ -262,7 +282,7 @@ async function main() {
     let itemBuilds: ReturnType<typeof buildItemBuildsDataset> | undefined;
     let mergedSkillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>> = {};
 
-    if (!cli.aramOnly) {
+    if (runSr) {
         const {
             dataset: currDataset,
             skillOrders: currentSkillOrders,
@@ -309,64 +329,118 @@ async function main() {
         dataset30days = thirtyDataset;
     }
 
-    const aramCurrent = await getAramDataset({
-        version: currentVersion,
-        champions: targetChampions,
-        runes,
-        items,
-        summonerSpells,
-    });
-    const aram30 = await getAramDataset({
-        version: "30",
-        champions: targetChampions,
-        runes,
-        items,
-        summonerSpells,
-    });
-    const aramItemBuilds = buildAramItemBuildsDataset({
-        ddragonVersion: currentVersion,
-        currentSnapshots: aramCurrent.snapshots,
-        thirtyDaySnapshots: aram30.snapshots,
-    });
+    if (runAram) {
+        const aramCurrent = await getAramDataset({
+            version: currentVersion,
+            champions: targetChampions,
+            runes,
+            items,
+            summonerSpells,
+        });
+        const aram30 = await getAramDataset({
+            version: "30",
+            champions: targetChampions,
+            runes,
+            items,
+            summonerSpells,
+        });
+        const aramItemBuilds = buildAramItemBuildsDataset({
+            ddragonVersion: currentVersion,
+            currentSnapshots: aramCurrent.snapshots,
+            thirtyDaySnapshots: aram30.snapshots,
+        });
 
-    // Generate static-game-data AFTER both SR and ARAM item builds so itemMeta covers Map 11 + Map 12 references
-    const staticGameData = await generateStaticGameData({
-        version: currentVersion,
-        championsFull,
-        items,
-        skillOrders: mergedSkillOrders,
-        itemBuilds,
-        aramItemBuilds,
-        runes,
-        summonerSpells,
-    });
+        // Generate static-game-data AFTER both SR and ARAM item builds so itemMeta covers Map 11 + Map 12 references
+        const staticGameData = await generateStaticGameData({
+            version: currentVersion,
+            championsFull,
+            items,
+            skillOrders: mergedSkillOrders,
+            itemBuilds,
+            aramItemBuilds,
+            runes,
+            summonerSpells,
+        });
 
-    if (datasetCurrentPatch && dataset30days && itemBuilds) {
-        await storeDataset(datasetCurrentPatch, {
-            name: "current-patch",
+        if (datasetCurrentPatch && dataset30days && itemBuilds) {
+            await storeDataset(datasetCurrentPatch, {
+                name: "current-patch",
+                outputDir,
+                minChampions,
+            });
+            await storeDataset(dataset30days, {
+                name: "30-days",
+                outputDir,
+                minChampions,
+            });
+            await storeItemBuilds(itemBuilds, { outputDir, minChampions });
+        }
+
+        await storeAramDataset(aramCurrent.dataset, {
+            filename: "aram-dataset.json",
             outputDir,
             minChampions,
         });
-        await storeDataset(dataset30days, {
-            name: "30-days",
+        await storeAramDataset(aram30.dataset, {
+            filename: "aram-dataset-30-days.json",
             outputDir,
             minChampions,
         });
-        await storeItemBuilds(itemBuilds, { outputDir, minChampions });
+        await storeAramItemBuilds(aramItemBuilds, { outputDir, minChampions });
+        await storeStaticGameData(staticGameData, { outputDir });
     }
 
-    await storeAramDataset(aramCurrent.dataset, {
-        filename: "aram-dataset.json",
-        outputDir,
-        minChampions,
-    });
-    await storeAramDataset(aram30.dataset, {
-        filename: "aram-dataset-30-days.json",
-        outputDir,
-        minChampions,
-    });
-    await storeAramItemBuilds(aramItemBuilds, { outputDir, minChampions });
-    await storeStaticGameData(staticGameData, { outputDir });
+    if (runArena) {
+        const arenaStaticSources = await fetchArenaStaticSources();
+        const extraKnownItemIds = new Set<string>();
+        for (const ci of arenaStaticSources.cdragonItems) {
+            if (typeof ci.id === "number" && ci.id > 0) {
+                extraKnownItemIds.add(String(Math.trunc(ci.id)));
+            }
+        }
+
+        const arenaCurrent = await getArenaDataset({
+            version: currentVersion,
+            champions: targetChampions,
+            items,
+            extraKnownItemIds,
+        });
+        const arena30 = await getArenaDataset({
+            version: "30",
+            champions: targetChampions,
+            items,
+            extraKnownItemIds,
+        });
+        const arenaItemBuilds = buildArenaItemBuildsDataset({
+            ddragonVersion: currentVersion,
+            currentSnapshots: arenaCurrent.snapshots,
+            thirtyDaySnapshots: arena30.snapshots,
+        });
+        const arenaStaticData = buildArenaStaticData({
+            ddragonVersion: currentVersion,
+            ddragonItems: items,
+            cherryAugments: arenaStaticSources.cherryAugments,
+            legacyArenaAugments: arenaStaticSources.legacyArenaAugments,
+            cdragonItems: arenaStaticSources.cdragonItems,
+            arenaItemBuilds,
+        });
+
+        await storeArenaDataset(arenaCurrent.dataset, {
+            filename: "arena-dataset.json",
+            outputDir,
+            minChampions,
+        });
+        await storeArenaDataset(arena30.dataset, {
+            filename: "arena-dataset-30-days.json",
+            outputDir,
+            minChampions,
+        });
+        await storeArenaItemBuilds(arenaItemBuilds, {
+            outputDir,
+            minChampions,
+        });
+        await storeArenaStaticData(arenaStaticData, { outputDir });
+    }
 
     if (outputDir) {
         for (const filename of expectedFiles) {

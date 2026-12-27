@@ -44,6 +44,11 @@ jobs:
               assertValidAramDatasetForPublish,
               assertValidAramItemBuildsDataset,
             } from "./apps/dataset/src/aram.ts";
+            import {
+              assertValidArenaDatasetForPublish,
+              assertValidArenaItemBuildsDataset,
+              assertValidArenaStaticData,
+            } from "./apps/dataset/src/arena.ts";
 
             const baseDir = `${process.env.GITHUB_WORKSPACE}/datasets-out/v5`;
             for (const name of ["current-patch", "30-days"]) {
@@ -78,6 +83,25 @@ jobs:
               throw new Error("Missing itemMeta[3112] (Guardian Orb) in static-game-data.json");
             }
             console.log(`static-game-data.json OK: spells=${Object.keys(staticData.summonerSpells).length}, itemMeta=${Object.keys(staticData.itemMeta).length}`);
+
+            const arenaCurrent = JSON.parse(readFileSync(`${baseDir}/arena-dataset.json`, "utf8"));
+            assertValidArenaDatasetForPublish(arenaCurrent, "arena-dataset", 120);
+            console.log(`arena-dataset.json OK: version=${arenaCurrent.version}, date=${arenaCurrent.date}, champs=${Object.keys(arenaCurrent.championData).length}`);
+
+            const arena30 = JSON.parse(readFileSync(`${baseDir}/arena-dataset-30-days.json`, "utf8"));
+            assertValidArenaDatasetForPublish(arena30, "arena-dataset-30-days", 120);
+            if (arena30.version !== "30") {
+              throw new Error(`Expected arena-dataset-30-days version="30", got "${arena30.version}"`);
+            }
+            console.log(`arena-dataset-30-days.json OK: version=${arena30.version}, date=${arena30.date}, champs=${Object.keys(arena30.championData).length}`);
+
+            const arenaBuilds = JSON.parse(readFileSync(`${baseDir}/arena-item-builds.json`, "utf8"));
+            assertValidArenaItemBuildsDataset(arenaBuilds, 120);
+            console.log(`arena-item-builds.json OK: version=${arenaBuilds.ddragonVersion}, champs=${Object.keys(arenaBuilds.builds).length}`);
+
+            const arenaStatic = JSON.parse(readFileSync(`${baseDir}/arena-static-data.json`, "utf8"));
+            assertValidArenaStaticData(arenaStatic);
+            console.log(`arena-static-data.json OK: augments=${Object.keys(arenaStatic.augments).length}, items=${Object.keys(arenaStatic.items).length}`);
           '
 
       - name: Publish clean orphan commit to datasets branch
@@ -93,6 +117,10 @@ jobs:
           test -s "$PUBLISH_DIR/v5/aram-dataset.json"
           test -s "$PUBLISH_DIR/v5/aram-dataset-30-days.json"
           test -s "$PUBLISH_DIR/v5/aram-item-builds.json"
+          test -s "$PUBLISH_DIR/v5/arena-dataset.json"
+          test -s "$PUBLISH_DIR/v5/arena-dataset-30-days.json"
+          test -s "$PUBLISH_DIR/v5/arena-item-builds.json"
+          test -s "$PUBLISH_DIR/v5/arena-static-data.json"
 
           cd "$PUBLISH_DIR"
           git init -b datasets

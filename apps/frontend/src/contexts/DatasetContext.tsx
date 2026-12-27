@@ -2,6 +2,11 @@ import type {
     AramDataset,
     AramItemBuildsDataset,
 } from "../types/Aram";
+import type {
+    ArenaDataset,
+    ArenaItemBuildsDataset,
+    ArenaStaticData,
+} from "../types/Arena";
 import {
     JSXElement,
     createContext,
@@ -91,6 +96,47 @@ function isValidAramItemBuildsDataset(
     );
 }
 
+function isValidArenaDataset(data: unknown): data is ArenaDataset {
+    if (!data || typeof data !== "object") return false;
+    const candidate = data as Partial<ArenaDataset>;
+    if (
+        typeof candidate.version !== "string" ||
+        candidate.version.trim() === "" ||
+        typeof candidate.date !== "string" ||
+        Number.isNaN(Date.parse(candidate.date)) ||
+        !candidate.championData ||
+        typeof candidate.championData !== "object"
+    ) {
+        return false;
+    }
+    return Object.values(candidate.championData).some(
+        (champ) => typeof champ?.games === "number" && champ.games > 0,
+    );
+}
+
+function isValidArenaItemBuildsDataset(
+    data: unknown,
+): data is ArenaItemBuildsDataset {
+    if (!data || typeof data !== "object") return false;
+    const candidate = data as Partial<ArenaItemBuildsDataset>;
+    return (
+        typeof candidate.ddragonVersion === "string" &&
+        candidate.ddragonVersion.trim() !== "" &&
+        Boolean(candidate.builds && typeof candidate.builds === "object")
+    );
+}
+
+function isValidArenaStaticData(data: unknown): data is ArenaStaticData {
+    if (!data || typeof data !== "object") return false;
+    const candidate = data as Partial<ArenaStaticData>;
+    return (
+        typeof candidate.ddragonVersion === "string" &&
+        candidate.ddragonVersion.trim() !== "" &&
+        Boolean(candidate.augments && typeof candidate.augments === "object") &&
+        Boolean(candidate.items && typeof candidate.items === "object")
+    );
+}
+
 // Solid Query keeps query results in a Solid store, which deep-walks plain
 // objects with `unwrap` on every update. For large datasets that is expensive,
 // so wrap each payload in a class instance, which the store skips.
@@ -112,6 +158,18 @@ class AramDatasetRef {
 
 class AramItemBuildsRef {
     constructor(readonly value: AramItemBuildsDataset) {}
+}
+
+class ArenaDatasetRef {
+    constructor(readonly value: ArenaDataset) {}
+}
+
+class ArenaItemBuildsRef {
+    constructor(readonly value: ArenaItemBuildsDataset) {}
+}
+
+class ArenaStaticDataRef {
+    constructor(readonly value: ArenaStaticData) {}
 }
 
 function normalizeSnapshot(raw: unknown): RoleBuildSnapshot | undefined {
@@ -249,6 +307,12 @@ const selectAramDatasetRef = (dataset: AramDataset) =>
     new AramDatasetRef(dataset);
 const selectAramItemBuildsRef = (data: AramItemBuildsDataset) =>
     new AramItemBuildsRef(normalizeAramItemBuildsDataset(data));
+const selectArenaDatasetRef = (dataset: ArenaDataset) =>
+    new ArenaDatasetRef(dataset);
+const selectArenaItemBuildsRef = (data: ArenaItemBuildsDataset) =>
+    new ArenaItemBuildsRef(data);
+const selectArenaStaticDataRef = (data: ArenaStaticData) =>
+    new ArenaStaticDataRef(data);
 
 function createDatasetQuery(name: DatasetName) {
     return createQuery(() => ({
@@ -331,6 +395,56 @@ function createAramItemBuildsQuery() {
     }));
 }
 
+function createArenaDatasetQuery(
+    keySuffix: "current-patch" | "30-days",
+    filename: "arena-dataset.json" | "arena-dataset-30-days.json",
+) {
+    return createQuery(() => ({
+        queryKey: ["dataset", DATASET_VERSION, "arena", keySuffix, "v1"],
+        queryFn: () => fetchAuxJsonWithFallback(filename, isValidArenaDataset),
+        select: selectArenaDatasetRef,
+        staleTime: DATASET_STALE_TIME_MS,
+        gcTime: Infinity,
+        refetchOnWindowFocus: false,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
+    }));
+}
+
+function createArenaItemBuildsQuery() {
+    return createQuery(() => ({
+        queryKey: ["dataset", DATASET_VERSION, "arena-item-builds", "v1"],
+        queryFn: () =>
+            fetchAuxJsonWithFallback(
+                "arena-item-builds.json",
+                isValidArenaItemBuildsDataset,
+            ),
+        select: selectArenaItemBuildsRef,
+        staleTime: DATASET_STALE_TIME_MS,
+        gcTime: Infinity,
+        refetchOnWindowFocus: false,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
+    }));
+}
+
+function createArenaStaticDataQuery() {
+    return createQuery(() => ({
+        queryKey: ["dataset", DATASET_VERSION, "arena-static-data", "v1"],
+        queryFn: () =>
+            fetchAuxJsonWithFallback(
+                "arena-static-data.json",
+                isValidArenaStaticData,
+            ),
+        select: selectArenaStaticDataRef,
+        staleTime: DATASET_STALE_TIME_MS,
+        gcTime: Infinity,
+        refetchOnWindowFocus: false,
+        retry: AUX_QUERY_RETRY_COUNT,
+        retryDelay: auxQueryRetryDelay,
+    }));
+}
+
 function createDatasetContext() {
     const datasetQuery = createDatasetQuery("current-patch");
     const dataset30DaysQuery = createDatasetQuery("30-days");
@@ -345,6 +459,16 @@ function createDatasetContext() {
         "aram-dataset-30-days.json",
     );
     const aramItemBuildsQuery = createAramItemBuildsQuery();
+    const arenaDatasetQuery = createArenaDatasetQuery(
+        "current-patch",
+        "arena-dataset.json",
+    );
+    const arenaDataset30DaysQuery = createArenaDatasetQuery(
+        "30-days",
+        "arena-dataset-30-days.json",
+    );
+    const arenaItemBuildsQuery = createArenaItemBuildsQuery();
+    const arenaStaticDataQuery = createArenaStaticDataQuery();
 
     const dataset = () => datasetQuery.data?.value;
     const dataset30Days = () => dataset30DaysQuery.data?.value;
@@ -353,6 +477,10 @@ function createDatasetContext() {
     const aramDataset = () => aramDatasetQuery.data?.value;
     const aramDataset30Days = () => aramDataset30DaysQuery.data?.value;
     const aramItemBuilds = () => aramItemBuildsQuery.data?.value;
+    const arenaDataset = () => arenaDatasetQuery.data?.value;
+    const arenaDataset30Days = () => arenaDataset30DaysQuery.data?.value;
+    const arenaItemBuilds = () => arenaItemBuildsQuery.data?.value;
+    const arenaStaticData = () => arenaStaticDataQuery.data?.value;
 
     const isError = () =>
         (datasetQuery.isError && !datasetQuery.data) ||
@@ -427,6 +555,41 @@ function createDatasetContext() {
         }
     };
 
+    const isArenaError = () =>
+        (!arenaDatasetQuery.data &&
+            arenaDatasetQuery.isError &&
+            !arenaDatasetQuery.isFetching) ||
+        (!arenaDataset30DaysQuery.data &&
+            arenaDataset30DaysQuery.isError &&
+            !arenaDataset30DaysQuery.isFetching) ||
+        (!arenaItemBuildsQuery.data &&
+            arenaItemBuildsQuery.isError &&
+            !arenaItemBuildsQuery.isFetching) ||
+        (!arenaStaticDataQuery.data &&
+            arenaStaticDataQuery.isError &&
+            !arenaStaticDataQuery.isFetching);
+
+    const isArenaLoading = () =>
+        (!arenaDatasetQuery.data &&
+            (arenaDatasetQuery.isPending || arenaDatasetQuery.isFetching)) ||
+        (!arenaDataset30DaysQuery.data &&
+            (arenaDataset30DaysQuery.isPending ||
+                arenaDataset30DaysQuery.isFetching)) ||
+        (!arenaItemBuildsQuery.data &&
+            (arenaItemBuildsQuery.isPending ||
+                arenaItemBuildsQuery.isFetching)) ||
+        (!arenaStaticDataQuery.data &&
+            (arenaStaticDataQuery.isPending ||
+                arenaStaticDataQuery.isFetching));
+
+    const retryArenaDatasets = () => {
+        if (!arenaDatasetQuery.data) void arenaDatasetQuery.refetch();
+        if (!arenaDataset30DaysQuery.data) void arenaDataset30DaysQuery.refetch();
+        if (!arenaItemBuildsQuery.data) void arenaItemBuildsQuery.refetch();
+        if (!arenaStaticDataQuery.data) void arenaStaticDataQuery.refetch();
+        if (!staticGameDataQuery.data) void staticGameDataQuery.refetch();
+    };
+
     return {
         dataset,
         dataset30Days,
@@ -446,6 +609,13 @@ function createDatasetContext() {
         isAramLoading,
         isAramError,
         retryAramDatasets,
+        arenaDataset,
+        arenaDataset30Days,
+        arenaItemBuilds,
+        arenaStaticData,
+        isArenaLoading,
+        isArenaError,
+        retryArenaDatasets,
     };
 }
 

@@ -10,12 +10,17 @@ export function ChampionIcon(
     } & JSX.HTMLAttributes<HTMLDivElement>,
 ) {
     const [, other] = splitProps(props, ["championKey", "imgClass", "size"]);
-    const { dataset, aramDataset } = useDataset();
+    const { dataset, aramDataset, arenaDataset } = useDataset();
 
     const champ = () =>
         dataset()?.championData[props.championKey] ??
-        aramDataset()?.championData[props.championKey];
-    const version = () => dataset()?.version ?? aramDataset()?.version ?? "";
+        aramDataset()?.championData[props.championKey] ??
+        arenaDataset()?.championData[props.championKey];
+    const version = () =>
+        dataset()?.version ??
+        aramDataset()?.version ??
+        arenaDataset()?.version ??
+        "";
 
     return (
         <div

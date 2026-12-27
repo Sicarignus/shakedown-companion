@@ -81,7 +81,7 @@ const toTeamBans = (championKeys: (string | undefined)[] = []) =>
     Array.from({ length: 5 }, (_, i) => championKeys[i]);
 
 export function createDraftContext() {
-    const { dataset, aramDataset } = useDataset();
+    const { dataset, aramDataset, arenaDataset } = useDataset();
     const { setCurrentDraftView, currentDraftView } = useDraftView();
     const { resetDraftFilters } = useDraftFilters();
     const { effectiveMode, isCustomGame, isSrAllRandomMode, pickType } =
@@ -89,7 +89,8 @@ export function createDraftContext() {
 
     const isKnownChampion = (championKey: string) =>
         dataset()?.championData[championKey] !== undefined ||
-        aramDataset()?.championData[championKey] !== undefined;
+        aramDataset()?.championData[championKey] !== undefined ||
+        arenaDataset()?.championData[championKey] !== undefined;
 
     const [allyTeam, setAllyTeam] = createStore<TeamPicks>([
         emptyPick(),
@@ -133,9 +134,42 @@ export function createDraftContext() {
 
     const stampDraftOrigin = (explicit?: StoredHistoryMode) => {
         const mode = explicit ?? effectiveMode();
-        if (mode === "sr" || mode === "aram") {
+        if (mode === "sr" || mode === "aram" || mode === "arena") {
             setDraftOriginMode(mode);
         }
+    };
+
+    const [arenaAugmentQuery, setArenaAugmentQuery] = createSignal("");
+    const [arenaAugmentRarity, setArenaAugmentRarity] = createSignal<
+        "all" | "prismatic" | "gold" | "silver"
+    >("all");
+    const [arenaAugmentSort, setArenaAugmentSort] = createSignal<
+        "winrate" | "delta" | "pickrate"
+    >("winrate");
+    const [arenaPrismaticQuery, setArenaPrismaticQuery] = createSignal("");
+    const [arenaManualTeammates, setArenaManualTeammates] = createSignal<
+        string[]
+    >([]);
+
+    const toggleArenaManualTeammate = (championKey: string) => {
+        setArenaManualTeammates((prev) => {
+            if (prev.includes(championKey)) {
+                return prev.filter((k) => k !== championKey);
+            }
+            if (prev.length >= 2) {
+                return [prev[1]!, championKey];
+            }
+            return [...prev, championKey];
+        });
+    };
+
+    const clearArenaManualTeammates = () => setArenaManualTeammates([]);
+
+    const resetArenaFilters = () => {
+        setArenaAugmentQuery("");
+        setArenaAugmentRarity("all");
+        setArenaAugmentSort("winrate");
+        setArenaPrismaticQuery("");
     };
 
     const [buildTarget, setBuildTarget] = createSignal<BuildTargetState>({
@@ -256,7 +290,9 @@ export function createDraftContext() {
             index,
             allowCrossTeamMirrors:
                 !isStrictDraftPick &&
-                (effectiveMode() === "aram" || isCustomGame()),
+                (effectiveMode() === "aram" ||
+                    effectiveMode() === "arena" ||
+                    isCustomGame()),
         });
         for (const target of clashTargets) {
             resetChampion(target.team, target.index, { preserveLcuRole: true });
@@ -534,7 +570,11 @@ export function createDraftContext() {
     };
 
     const setSlotRole = (team: Team, index: number, role: Role | undefined) => {
-        if (effectiveMode() !== "sr" || draftOriginMode() === "aram") {
+        if (
+            effectiveMode() !== "sr" ||
+            draftOriginMode() === "aram" ||
+            draftOriginMode() === "arena"
+        ) {
             return;
         }
         batch(() => {
@@ -652,6 +692,8 @@ export function createDraftContext() {
             setBans("opponent", reconcile(toTeamBans()));
             resetDraftFilters();
             resetBuildState();
+            resetArenaFilters();
+            setArenaManualTeammates([]);
             setDraftOriginMode(null);
             setSelection({ type: "pick", team: "ally", index: 0 });
             if (!preserveView) {
@@ -683,7 +725,8 @@ export function createDraftContext() {
         const mode = effectiveMode();
         if (mode === "unsupported") return;
         const resolvedOrigin =
-            originMode ?? (mode === "aram" ? "aram" : "sr");
+            originMode ??
+            (mode === "aram" ? "aram" : mode === "arena" ? "arena" : "sr");
         const allowRoles = resolvedOrigin === "sr";
 
         const toPicks = (
@@ -905,6 +948,19 @@ export function createDraftContext() {
         syncLiveBuildSelection,
         runesExpandedInGame,
         setRunesExpandedInGame,
+        arenaAugmentQuery,
+        setArenaAugmentQuery,
+        arenaAugmentRarity,
+        setArenaAugmentRarity,
+        arenaAugmentSort,
+        setArenaAugmentSort,
+        arenaPrismaticQuery,
+        setArenaPrismaticQuery,
+        arenaManualTeammates,
+        setArenaManualTeammates,
+        toggleArenaManualTeammate,
+        clearArenaManualTeammates,
+        resetArenaFilters,
     };
 }
 

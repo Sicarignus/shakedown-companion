@@ -30,6 +30,7 @@ import {
 import { Role } from "@shakedown/core/src/models/Role";
 import { Team } from "@shakedown/core/src/models/Team";
 import type { LolChampSelectBenchChampion } from "../types/Aram";
+import type { ArenaTrioMeta } from "../types/Arena";
 import {
     LolChampSelectChampSelectPlayerSelection,
     LolChampSelectChampSelectSession,
@@ -40,6 +41,10 @@ import {
     resolveAramGameflowTeams,
     shouldClearDraftOnGameflowTransition,
 } from "../utils/aramSync";
+import {
+    extractArenaEogPlacement,
+    resolveArenaVerifiedTeammateKeys,
+} from "../utils/arena";
 import { areLcuModeMetasEqual, resolveGameModeState } from "../utils/gameMode";
 import { getHistoryEntryMode } from "../utils/historyMode";
 import { buildGameflowRoleSignature } from "../utils/matchPhase";
@@ -108,7 +113,7 @@ export type ClientState = (typeof ClientState)[keyof typeof ClientState];
 
 export const createLolClientContext = () => {
     const { isDesktop } = useMedia();
-    const { dataset, aramDataset } = useDataset();
+    const { dataset, aramDataset, arenaDataset } = useDataset();
     const { currentDraftView } = useDraftView();
     const {
         setLcuModeMeta,
@@ -139,6 +144,7 @@ export const createLolClientContext = () => {
     const {
         saveAutoDraft,
         resolveMatchResult,
+        resolveArenaMatchResult,
         reconcilePostGameRoles,
         getPendingEntries,
         getEntriesNeedingPostGameRoles,
@@ -160,6 +166,8 @@ export const createLolClientContext = () => {
     );
     const [gameflowSession, setGameflowSession] =
         createSignal<LolGameflowSession | null>(null);
+    const [arenaTrioMeta, setArenaTrioMeta] =
+        createSignal<ArenaTrioMeta | null>(null);
     const [hasCurrentSummoner, setHasCurrentSummoner] = createSignal(false);
     const [currentSummoner, setCurrentSummoner] =
         createStore<LolSummonerSummoner>({
@@ -219,7 +227,9 @@ export const createLolClientContext = () => {
         session: LolChampSelectChampSelectSession,
         firstTime = false,
         isAramMode = false,
+        isArenaMode = false,
     ) => {
+        const isRolelessMode = isAramMode || isArenaMode;
         const flatActions = session.actions.flat();
         const hasAnyPickActions = flatActions.some((a) => a.type === "pick");
         const nextPick = flatActions.find(
@@ -337,7 +347,7 @@ export const createLolClientContext = () => {
             }
 
             const lcuRole =
-                !isAramMode && team === "ally" && playerSel.assignedPosition
+                !isRolelessMode && team === "ally" && playerSel.assignedPosition
                     ? getRole(playerSel.assignedPosition)
                     : undefined;
 
@@ -401,15 +411,73 @@ export const createLolClientContext = () => {
 
         batch(() => {
             let draftChanged = firstTime;
-            for (let i = 0; i < session.myTeam.length; i++) {
-                draftChanged =
-                    processSelection(session.myTeam[i], "ally", i) ||
-                    draftChanged;
-            }
-            for (let i = 0; i < session.theirTeam.length; i++) {
-                draftChanged =
-                    processSelection(session.theirTeam[i], "opponent", i) ||
-                    draftChanged;
+            if (isArenaMode) {
+                // CRITICAL ARENA SAFETY: Only sync myTeam (max 3 slots), NEVER theirTeam!
+                const myTeamList = session.myTeam;
+                const localInMyTeam = myTeamList.findIndex((p) =>
+                    isLocalPlayerSelection(p),
+                );
+                if (myTeamList.length <= 3) {
+                    for (let i = 0; i < 3; i++) {
+                        const sel = myTeamList[i];
+                        if (sel) {
+                            draftChanged =
+                                processSelection(sel, "ally", i) || draftChanged;
+                        } else if (allyTeam[i]?.championKey !== undefined) {
+                            syncLcuSlot("ally", i, {
+                                championKey: undefined,
+                                hovered: false,
+                                lcuRole: undefined,
+                            });
+                        }
+                    }
+                } else if (localInMyTeam >= 0) {
+                    // Fail-safe if LCU ever puts >3 players in myTeam: local player ONLY
+                    draftChanged =
+                        processSelection(
+                            myTeamList[localInMyTeam]!,
+                            "ally",
+                            0,
+                        ) || draftChanged;
+                    for (let i = 1; i < 3; i++) {
+                        if (allyTeam[i]?.championKey !== undefined) {
+                            syncLcuSlot("ally", i, {
+                                championKey: undefined,
+                                hovered: false,
+                                lcuRole: undefined,
+                            });
+                        }
+                    }
+                }
+                for (let i = 3; i < 5; i++) {
+                    if (allyTeam[i]?.championKey !== undefined) {
+                        syncLcuSlot("ally", i, {
+                            championKey: undefined,
+                            hovered: false,
+                            lcuRole: undefined,
+                        });
+                    }
+                }
+                for (let i = 0; i < 5; i++) {
+                    if (opponentTeam[i]?.championKey !== undefined) {
+                        syncLcuSlot("opponent", i, {
+                            championKey: undefined,
+                            hovered: false,
+                            lcuRole: undefined,
+                        });
+                    }
+                }
+            } else {
+                for (let i = 0; i < session.myTeam.length; i++) {
+                    draftChanged =
+                        processSelection(session.myTeam[i], "ally", i) ||
+                        draftChanged;
+                }
+                for (let i = 0; i < session.theirTeam.length; i++) {
+                    draftChanged =
+                        processSelection(session.theirTeam[i], "opponent", i) ||
+                        draftChanged;
+                }
             }
 
             // Handle bans
@@ -449,7 +517,7 @@ export const createLolClientContext = () => {
 
             // Clear stale role filters immediately when an ally locks that role
             // (or when the local player locks after an auto-focused role tab)
-            if (!isAramMode) {
+            if (!isRolelessMode) {
                 const activeRoleFilter = roleFilter();
                 if (
                     (activeRoleFilter !== undefined &&
@@ -706,9 +774,11 @@ export const createLolClientContext = () => {
                             });
                         if (
                             transitionedFromMatchOrSelect ||
-                            draftOriginMode() === "aram"
+                            draftOriginMode() === "aram" ||
+                            draftOriginMode() === "arena"
                         ) {
                             clearDraftState({ preserveView: true });
+                            setArenaTrioMeta(null);
                             lastEogResolvedKey = undefined;
                         }
                     } else if (isActiveOrEndedMatchPhase) {
@@ -730,7 +800,60 @@ export const createLolClientContext = () => {
                                 .filter((k): k is string => k !== undefined),
                         );
 
-                        if (pollMode === "aram") {
+                        if (pollMode === "arena") {
+                            const verifiedTrio =
+                                resolveArenaVerifiedTeammateKeys({
+                                    arenaTrio:
+                                        gameflow?.arenaTrio ?? arenaTrioMeta(),
+                                    champSelectAllyKeys: allyTeam
+                                        .slice(0, 3)
+                                        .filter((p) => !p.hovered)
+                                        .map((p) => p.championKey),
+                                    championData:
+                                        arenaDataset()?.championData ??
+                                        dataset()?.championData,
+                                    localChampionKey: autoSelfChampionKey(),
+                                });
+                            const saveTrioKeys = verifiedTrio.championKeys.slice(
+                                0,
+                                3,
+                            );
+                            const localChampionKey =
+                                saveTrioKeys[0] ?? autoSelfChampionKey();
+
+                            if (saveTrioKeys.length > 0) {
+                                if (awaitingMatchStartCapture) {
+                                    awaitingMatchStartCapture = false;
+                                    await saveAutoDraft(
+                                        resolvedGameId,
+                                        undefined,
+                                        {
+                                            mode: "arena",
+                                            trioChampionKeys: saveTrioKeys,
+                                            localChampionKey,
+                                        },
+                                    );
+                                    if (generation !== pollGeneration) return;
+                                    awaitingGameIdAttach =
+                                        resolvedGameId === undefined;
+                                } else if (
+                                    awaitingGameIdAttach &&
+                                    resolvedGameId !== undefined
+                                ) {
+                                    awaitingGameIdAttach = false;
+                                    await saveAutoDraft(
+                                        resolvedGameId,
+                                        undefined,
+                                        {
+                                            mode: "arena",
+                                            trioChampionKeys: saveTrioKeys,
+                                            localChampionKey,
+                                        },
+                                    );
+                                    if (generation !== pollGeneration) return;
+                                }
+                            }
+                        } else if (pollMode === "aram") {
                             const flowAramTeams = resolveAramGameflowTeams({
                                 gameflow,
                                 summonerIdentity,
@@ -841,7 +964,7 @@ export const createLolClientContext = () => {
                         }
                     }
 
-                    // Resolve match outcome cleanly from EOG stats block; ARAM never polls match-history details
+                    // Resolve match outcome cleanly from EOG stats block; ARAM and Arena NEVER poll match-history details
                     const isEogPhase =
                         phase === "PreEndOfGame" ||
                         phase === "WaitingForStats" ||
@@ -861,55 +984,82 @@ export const createLolClientContext = () => {
                                 hasPendingForCurrentMode ||
                                 (pollMode === "sr" &&
                                     draftOriginMode() !== "aram" &&
+                                    draftOriginMode() !== "arena" &&
                                     needRoles.length > 0)
                             ) {
                                 const eog = await getEogStatsBlock().catch(
                                     () => null,
                                 );
                                 if (generation !== pollGeneration) return;
-                                const outcome = extractEogMatchOutcome(
-                                    eog,
-                                    summonerIdentity,
-                                );
-                                if (outcome) {
-                                    lastEogResolvedKey = eogKey;
-                                    const matchingAram = pending.some(
-                                        (e) =>
-                                            e.gameId === outcome.gameId &&
-                                            getHistoryEntryMode(e) === "aram",
+                                if (pollMode === "arena") {
+                                    const arenaPlace = extractArenaEogPlacement(
+                                        eog,
+                                        summonerIdentity,
                                     );
-                                    if (pollMode === "aram" || matchingAram) {
-                                        await resolveMatchResult(
-                                            outcome.gameId,
-                                            outcome.result,
+                                    const targetGameId =
+                                        eog?.gameId && eog.gameId > 0
+                                            ? eog.gameId
+                                            : flowGameId > 0
+                                              ? flowGameId
+                                              : activeChampSelectGameId;
+                                    if (arenaPlace !== undefined && targetGameId > 0) {
+                                        lastEogResolvedKey = eogKey;
+                                        await resolveArenaMatchResult(
+                                            targetGameId,
+                                            arenaPlace,
                                         );
-                                    } else {
-                                        const details = await getMatchDetails(
-                                            outcome.gameId,
-                                        ).catch(() => null);
-                                        if (generation !== pollGeneration) return;
-                                        const postGamePlayers =
-                                            extractPostGamePlayers(
-                                                eog,
-                                                details,
+                                    }
+                                } else {
+                                    const outcome = extractEogMatchOutcome(
+                                        eog,
+                                        summonerIdentity,
+                                    );
+                                    if (outcome) {
+                                        lastEogResolvedKey = eogKey;
+                                        const matchingAram = pending.some(
+                                            (e) =>
+                                                e.gameId === outcome.gameId &&
+                                                getHistoryEntryMode(e) ===
+                                                    "aram",
+                                        );
+                                        if (
+                                            pollMode === "aram" ||
+                                            matchingAram
+                                        ) {
+                                            await resolveMatchResult(
+                                                outcome.gameId,
+                                                outcome.result,
                                             );
-                                        const explicitCount =
-                                            postGamePlayers.filter(
-                                                (p) =>
-                                                    mapRiotPositionToRole(
-                                                        p.detectedTeamPosition ??
-                                                            p.teamPosition ??
-                                                            p.individualPosition,
-                                                    ) !== undefined,
-                                            ).length;
-                                        await resolveMatchResult(
-                                            outcome.gameId,
-                                            outcome.result,
-                                            postGamePlayers,
-                                            summonerIdentity,
-                                            details !== null ||
-                                                explicitCount >= 8,
-                                        );
+                                        } else {
+                                            const details =
+                                                await getMatchDetails(
+                                                    outcome.gameId,
+                                                ).catch(() => null);
+                                            if (generation !== pollGeneration)
+                                                return;
+                                            const postGamePlayers =
+                                                extractPostGamePlayers(
+                                                    eog,
+                                                    details,
+                                                );
+                                            const explicitCount =
+                                                postGamePlayers.filter(
+                                                    (p) =>
+                                                        mapRiotPositionToRole(
+                                                            p.detectedTeamPosition ??
+                                                                p.teamPosition ??
+                                                                p.individualPosition,
+                                                        ) !== undefined,
+                                                ).length;
+                                            await resolveMatchResult(
+                                                outcome.gameId,
+                                                outcome.result,
+                                                postGamePlayers,
+                                                summonerIdentity,
+                                                details !== null ||
+                                                    explicitCount >= 8,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -920,6 +1070,7 @@ export const createLolClientContext = () => {
                     const shouldReconcileHistory =
                         pollMode === "sr" &&
                         draftOriginMode() !== "aram" &&
+                        draftOriginMode() !== "arena" &&
                         phase !== "GameStart" &&
                         phase !== "InProgress" &&
                         phase !== "Reconnect" &&
@@ -1043,12 +1194,28 @@ export const createLolClientContext = () => {
                             session,
                             isNewChampSelect,
                             pollMode === "aram",
+                            pollMode === "arena",
                         );
                         setClientState(ClientState.InChampSelect);
                     });
                 }
                 lastGameflowPhase = phase;
                 setGameflowPhase(phase);
+                if (pollMode === "arena") {
+                    const nextTrio = gameflow?.arenaTrio ?? null;
+                    if (nextTrio?.verified) {
+                        setArenaTrioMeta(nextTrio);
+                    } else if (
+                        phase === "None" ||
+                        phase === "Lobby" ||
+                        phase === "Matchmaking" ||
+                        phase === "ReadyCheck"
+                    ) {
+                        setArenaTrioMeta(null);
+                    }
+                } else {
+                    setArenaTrioMeta(null);
+                }
                 setGameflowSession((prev) => {
                     const next = gameflow ?? null;
                     const sameModeMeta =
@@ -1072,6 +1239,7 @@ export const createLolClientContext = () => {
                 if (generation !== pollGeneration) return;
                 if (
                     draftOriginMode() === "aram" ||
+                    draftOriginMode() === "arena" ||
                     shouldClearDraftOnGameflowTransition({
                         wasInChampSelect:
                             clientState() === ClientState.InChampSelect,
@@ -1088,6 +1256,7 @@ export const createLolClientContext = () => {
                 setClientState(ClientState.NotFound);
                 setGameflowPhase(undefined);
                 setGameflowSession(null);
+                setArenaTrioMeta(null);
                 setLcuModeMeta(null);
                 setClientError(String(e));
             }
@@ -1108,7 +1277,7 @@ export const createLolClientContext = () => {
     const stopLolClientIntegration = () => {
         pollGeneration++;
         clearIntegrationTimeout();
-        if (draftOriginMode() === "aram") {
+        if (draftOriginMode() === "aram" || draftOriginMode() === "arena") {
             clearDraftState({ preserveView: true });
         }
         setChampSelectBenchEnabled(false);
@@ -1118,6 +1287,7 @@ export const createLolClientContext = () => {
         setAllAlliesLocked(false);
         setGameflowPhase(undefined);
         setGameflowSession(null);
+        setArenaTrioMeta(null);
         setLcuModeMeta(null);
         setClientState(ClientState.Disabled);
     };
@@ -1137,6 +1307,7 @@ export const createLolClientContext = () => {
         allAlliesLocked,
         gameflowPhase,
         gameflowSession,
+        arenaTrioMeta,
         hasCurrentSummoner,
         currentSummoner,
         startLolClientIntegration,

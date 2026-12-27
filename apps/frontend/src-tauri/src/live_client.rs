@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::game_mode::{classify_game_mode, AppGameMode};
+use crate::game_mode::{classify_game_mode, AppGameMode, ArenaTrioMeta};
 
 const LIVE_CLIENT_URL: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -83,6 +83,10 @@ pub struct LiveGameSnapshot {
     pub active_player_runes: Option<LiveRunes>,
     pub players: Vec<LivePlayerData>,
     pub events: Vec<LiveGameEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arena_verified_ally_riot_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arena_trio_verified: Option<bool>,
 }
 
 impl LiveGameSnapshot {
@@ -98,8 +102,16 @@ impl LiveGameSnapshot {
             active_player_runes: None,
             players: Vec::new(),
             events: Vec::new(),
+            arena_verified_ally_riot_ids: None,
+            arena_trio_verified: None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ArenaLiveContext {
+    pub last_lcu_mode: Option<AppGameMode>,
+    pub verified_trio: Option<ArenaTrioMeta>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -255,6 +267,7 @@ struct RawGameData {
 
 struct LiveGameInner {
     snapshot: LiveGameSnapshot,
+    arena_context: ArenaLiveContext,
 }
 
 pub(crate) struct LiveGameState {
@@ -277,7 +290,40 @@ impl LiveGameState {
             client,
             inner: Mutex::new(LiveGameInner {
                 snapshot: LiveGameSnapshot::not_in_game(),
+                arena_context: ArenaLiveContext::default(),
             }),
+        }
+    }
+
+    pub(crate) async fn set_lcu_mode_and_trio(
+        &self,
+        mode: Option<AppGameMode>,
+        trio: Option<ArenaTrioMeta>,
+        clear_trio: bool,
+    ) {
+        let mut inner = self.inner.lock().await;
+        inner.arena_context.last_lcu_mode = mode;
+        if clear_trio || mode != Some(AppGameMode::Arena) {
+            inner.arena_context.verified_trio = None;
+        } else if let Some(next_trio) = trio {
+            // Preserve a verified champ-select trio if gameflow returned an unverified fallback for the same match.
+            let keep_existing = !next_trio.verified
+                && inner.arena_context.verified_trio.as_ref().is_some_and(|existing| {
+                    existing.verified
+                        && (existing.game_id.is_none()
+                            || next_trio.game_id.is_none()
+                            || existing.game_id == next_trio.game_id)
+                });
+            if !keep_existing {
+                inner.arena_context.verified_trio = Some(next_trio);
+            }
+        }
+    }
+
+    pub(crate) async fn set_champ_select_arena_trio(&self, trio: Option<ArenaTrioMeta>) {
+        let mut inner = self.inner.lock().await;
+        if inner.arena_context.last_lcu_mode == Some(AppGameMode::Arena) {
+            inner.arena_context.verified_trio = trio;
         }
     }
 }
@@ -478,8 +524,104 @@ fn parse_player_summoner_spells(spells: Option<RawSummonerSpells>) -> Option<Vec
     }
 }
 
+/// Strict Arena trio resolver for Live Client API payloads.
+/// NEVER relies on `player.team == active_player.team` (`ORDER`/`CHAOS`).
+/// Returns indices capped strictly at `<= 3`, falling back to local player only on ANY ambiguity.
+pub(crate) fn resolve_arena_verified_ally_indices(
+    players: &[LivePlayerData],
+    active_player_riot_id: Option<&str>,
+    verified_trio: Option<&ArenaTrioMeta>,
+) -> (Vec<usize>, bool) {
+    let find_unique = |predicate: &dyn Fn(&LivePlayerData) -> bool| -> Option<usize> {
+        let mut found: Option<usize> = None;
+        for (idx, p) in players.iter().enumerate() {
+            if predicate(p) {
+                if found.is_some() {
+                    return None; // ambiguous collision -> fail safe
+                }
+                found = Some(idx);
+            }
+        }
+        found
+    };
+
+    let local_idx = active_player_riot_id.and_then(|target_raw| {
+        let target_full = target_raw.trim().to_ascii_lowercase();
+        if target_full.is_empty() {
+            return None;
+        }
+        find_unique(&|p| {
+            !p.riot_id.trim().is_empty() && p.riot_id.trim().to_ascii_lowercase() == target_full
+        })
+        .or_else(|| {
+            let target_name = strip_tag(&target_full).to_owned();
+            if target_name.is_empty() {
+                return None;
+            }
+            find_unique(&|p| strip_tag(&p.riot_id).to_ascii_lowercase() == target_name)
+        })
+    });
+
+    let Some(self_idx) = local_idx else {
+        return (Vec::new(), false);
+    };
+
+    let mut result = vec![self_idx];
+    let Some(trio) = verified_trio else {
+        return (result, false);
+    };
+
+    if !trio.verified || trio.players.is_empty() || trio.players.len() > 3 {
+        return (result, false);
+    }
+
+    let mut matched_all_expected = true;
+    for member in &trio.players {
+        let matched_idx = member
+            .riot_id
+            .as_deref()
+            .map(|r| r.trim().to_ascii_lowercase())
+            .filter(|r| !r.is_empty())
+            .and_then(|target_riot| {
+                find_unique(&|p| p.riot_id.trim().to_ascii_lowercase() == target_riot)
+            })
+            .or_else(|| {
+                member
+                    .summoner_name
+                    .as_deref()
+                    .map(|n| strip_tag(n).to_ascii_lowercase())
+                    .filter(|n| !n.is_empty())
+                    .and_then(|target_name| {
+                        find_unique(&|p| strip_tag(&p.riot_id).to_ascii_lowercase() == target_name)
+                    })
+            });
+
+        match matched_idx {
+            Some(idx) => {
+                if !result.contains(&idx) && result.len() < 3 {
+                    result.push(idx);
+                }
+            }
+            None => {
+                matched_all_expected = false;
+            }
+        }
+    }
+
+    let verified = matched_all_expected && result.len() <= 3 && trio.verified;
+    (result, verified)
+}
+
+#[cfg(test)]
 pub(crate) fn parse_all_game_data(
     raw_json: &str,
+) -> Result<LiveGameSnapshot, serde_json::Error> {
+    parse_all_game_data_with_context(raw_json, None)
+}
+
+pub(crate) fn parse_all_game_data_with_context(
+    raw_json: &str,
+    arena_ctx: Option<&ArenaLiveContext>,
 ) -> Result<LiveGameSnapshot, serde_json::Error> {
     let raw: RawAllGameData = serde_json::from_str(raw_json)?;
 
@@ -607,6 +749,29 @@ pub(crate) fn parse_all_game_data(
         None => (0.0, None, None),
     };
     let detected_mode = Some(classify_game_mode(None, game_mode.as_deref(), map_number));
+    let is_arena = detected_mode == Some(AppGameMode::Arena)
+        || arena_ctx.is_some_and(|ctx| ctx.last_lcu_mode == Some(AppGameMode::Arena));
+
+    let (arena_verified_ally_riot_ids, arena_trio_verified) = if is_arena {
+        // Hard safety rule: NEVER trust ORDER/CHAOS team buckets in Arena (even on partial payloads).
+        active_player_team = None;
+
+        let (ally_indices, verified) = resolve_arena_verified_ally_indices(
+            &players,
+            active_player_riot_id.as_deref(),
+            arena_ctx.and_then(|c| c.verified_trio.as_ref()),
+        );
+        let ally_riot_ids: Vec<String> = ally_indices
+            .into_iter()
+            .take(3)
+            .filter_map(|idx| players.get(idx).map(|p| p.riot_id.clone()))
+            .filter(|id| !id.trim().is_empty())
+            .collect();
+        (Some(ally_riot_ids), Some(verified))
+    } else {
+        (None, None)
+    };
+
     let has_game_start = events.iter().any(|ev| ev.event_name == "GameStart");
     let phase = if game_time > 0.1 || has_game_start {
         LiveGamePhase::InGame
@@ -625,6 +790,8 @@ pub(crate) fn parse_all_game_data(
         active_player_runes,
         players,
         events,
+        arena_verified_ally_riot_ids,
+        arena_trio_verified,
     };
 
     Ok(snapshot)
@@ -637,13 +804,13 @@ async fn sleep_nonblocking(duration: Duration) {
     .await;
 }
 
-async fn poll_once_raw(client: &Client) -> Option<LiveGameSnapshot> {
+async fn poll_once_raw(client: &Client, arena_ctx: &ArenaLiveContext) -> Option<LiveGameSnapshot> {
     let response = client.get(LIVE_CLIENT_URL).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
     let body = response.text().await.ok()?;
-    parse_all_game_data(&body).ok()
+    parse_all_game_data_with_context(&body, Some(arena_ctx)).ok()
 }
 
 const MAX_TRANSIENT_LIVE_FAILURES: u8 = 2;
@@ -654,7 +821,11 @@ pub(crate) fn spawn_live_game_poller(app: AppHandle) {
 
         loop {
             let live_state = app.state::<LiveGameState>();
-            let poll_result = poll_once_raw(&live_state.client).await;
+            let arena_ctx = {
+                let inner = live_state.inner.lock().await;
+                inner.arena_context.clone()
+            };
+            let poll_result = poll_once_raw(&live_state.client, &arena_ctx).await;
 
             match poll_result {
                 None => {
@@ -1018,5 +1189,98 @@ mod tests {
         assert_eq!(kiwi_snap.detected_mode, Some(AppGameMode::Unsupported));
         let kiwi_serialized = serde_json::to_string(&kiwi_snap).unwrap();
         assert!(kiwi_serialized.contains("\"detectedMode\":\"unsupported\""));
+    }
+
+    #[test]
+    fn isolates_verified_arena_trio_from_18_player_mixed_order_chaos_live_payload() {
+        use crate::game_mode::ArenaTrioPlayer;
+
+        let mut all_players = Vec::new();
+        // 9 ORDER players (3 enemy squads mixed with local trio!)
+        all_players.push(r#"{"riotId":"Self#EUW","championName":"Garen","rawChampionName":"game_character_displayname_Garen","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"Mate1#EUW","championName":"Sett","rawChampionName":"game_character_displayname_Sett","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyA#EUW","championName":"Jinx","rawChampionName":"game_character_displayname_Jinx","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyB#EUW","championName":"Lux","rawChampionName":"game_character_displayname_Lux","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyC#EUW","championName":"Lulu","rawChampionName":"game_character_displayname_Lulu","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyD#EUW","championName":"Zed","rawChampionName":"game_character_displayname_Zed","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyE#EUW","championName":"Yasuo","rawChampionName":"game_character_displayname_Yasuo","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyF#EUW","championName":"Yone","rawChampionName":"game_character_displayname_Yone","team":"ORDER","level":10}"#.to_owned());
+        all_players.push(r#"{"riotId":"EnemyG#EUW","championName":"Lee Sin","rawChampionName":"game_character_displayname_LeeSin","team":"ORDER","level":10}"#.to_owned());
+        // 9 CHAOS players (Mate2 intentionally placed in CHAOS to simulate Arena team flipping!)
+        all_players.push(r#"{"riotId":"Mate2#EUW","championName":"Ahri","rawChampionName":"game_character_displayname_Ahri","team":"CHAOS","level":10}"#.to_owned());
+        for i in 1..9 {
+            all_players.push(format!(
+                r#"{{"riotId":"ChaosEnemy{i}#EUW","championName":"Champ{i}","rawChampionName":"game_character_displayname_Champ{i}","team":"CHAOS","level":10}}"#
+            ));
+        }
+
+        let raw_json = format!(
+            r#"{{
+                "activePlayer": {{ "riotId": "Self#EUW" }},
+                "allPlayers": [{}],
+                "events": {{ "Events": [] }},
+                "gameData": {{ "gameTime": 120.0, "gameMode": "CHERRY", "mapNumber": 30 }}
+            }}"#,
+            all_players.join(",")
+        );
+
+        // 1. Without verified trio -> MUST fail-safe to local player ONLY, and clear ORDER team!
+        let unverified_snap = parse_all_game_data_with_context(&raw_json, None).unwrap();
+        assert_eq!(unverified_snap.detected_mode, Some(AppGameMode::Arena));
+        assert_eq!(unverified_snap.active_player_team, None);
+        assert_eq!(unverified_snap.arena_trio_verified, Some(false));
+        assert_eq!(
+            unverified_snap.arena_verified_ally_riot_ids,
+            Some(vec!["Self#EUW".to_owned()])
+        );
+
+        // 2. With verified LCU trio -> resolves exact 3 players across ORDER and CHAOS, NEVER any of the 15 enemies!
+        let ctx = ArenaLiveContext {
+            last_lcu_mode: Some(AppGameMode::Arena),
+            verified_trio: Some(ArenaTrioMeta {
+                game_id: Some(123),
+                subteam_id: Some(2),
+                local_player_champion_id: Some(86),
+                source: "gameflow_subteam".to_owned(),
+                verified: true,
+                players: vec![
+                    ArenaTrioPlayer {
+                        puuid: Some("p-self".to_owned()),
+                        summoner_id: Some(1),
+                        riot_id: Some("Self#EUW".to_owned()),
+                        summoner_name: None,
+                        champion_id: Some(86),
+                        subteam_id: Some(2),
+                    },
+                    ArenaTrioPlayer {
+                        puuid: Some("p-m1".to_owned()),
+                        summoner_id: Some(2),
+                        riot_id: Some("Mate1#EUW".to_owned()),
+                        summoner_name: None,
+                        champion_id: Some(875),
+                        subteam_id: Some(2),
+                    },
+                    ArenaTrioPlayer {
+                        puuid: Some("p-m2".to_owned()),
+                        summoner_id: Some(3),
+                        riot_id: Some("Mate2#EUW".to_owned()),
+                        summoner_name: None,
+                        champion_id: Some(103),
+                        subteam_id: Some(2),
+                    },
+                ],
+            }),
+        };
+        let verified_snap = parse_all_game_data_with_context(&raw_json, Some(&ctx)).unwrap();
+        assert_eq!(verified_snap.active_player_team, None);
+        assert_eq!(verified_snap.arena_trio_verified, Some(true));
+        assert_eq!(
+            verified_snap.arena_verified_ally_riot_ids,
+            Some(vec![
+                "Self#EUW".to_owned(),
+                "Mate1#EUW".to_owned(),
+                "Mate2#EUW".to_owned()
+            ])
+        );
     }
 }

@@ -31,6 +31,8 @@ export type LiveGameSnapshot = Omit<CoreLiveGameSnapshot, "players"> & {
     detectedMode?: AppGameMode | null;
     activePlayerRunes?: LiveRunes | null;
     players: LivePlayerData[];
+    arenaVerifiedAllyRiotIds?: string[] | null;
+    arenaTrioVerified?: boolean | null;
 };
 
 export const LIVE_GAME_UPDATE_EVENT = "live-game-update";

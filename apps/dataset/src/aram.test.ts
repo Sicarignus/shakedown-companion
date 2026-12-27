@@ -602,6 +602,7 @@ describe("ARAM dataset & build extraction", () => {
         ]);
         expect(cli).toEqual({
             aramOnly: true,
+            arenaOnly: false,
             dryRun: false,
             limit: 3,
             champions: ["aatrox", "lux", "aphelios"],

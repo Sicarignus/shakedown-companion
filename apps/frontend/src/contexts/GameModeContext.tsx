@@ -63,26 +63,35 @@ function createGameModeContext() {
         }),
     );
 
-    // Auto-sync manualMode whenever LCU/Live recognizes SR or ARAM so returning
+    // Auto-sync manualMode whenever LCU/Live recognizes SR, ARAM, or Arena so returning
     // to idle/post-match stays consistent with the active match's mode.
     createEffect(() => {
         const detected = detectedMode();
-        if (detected === "sr" || detected === "aram") {
+        if (detected === "sr" || detected === "aram" || detected === "arena") {
             if (untrack(manualMode) !== detected) {
                 setManualMode(detected);
             }
         }
     });
 
+    const selectManualMode = (mode: ManualGameMode) => {
+        if (untrack(detectedMode) !== null) return false;
+        setManualMode(mode);
+        return true;
+    };
+
     const toggleManualMode = () => {
         if (untrack(detectedMode) !== null) return false;
-        setManualMode((prev) => (prev === "sr" ? "aram" : "sr"));
+        setManualMode((prev) =>
+            prev === "sr" ? "aram" : prev === "aram" ? "arena" : "sr",
+        );
         return true;
     };
 
     return {
         manualMode: manualMode as Accessor<ManualGameMode>,
         setManualMode,
+        selectManualMode,
         toggleManualMode,
         detectedMode,
         effectiveMode,

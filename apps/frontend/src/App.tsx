@@ -32,6 +32,9 @@ import { BuildsView } from "./components/views/builds/BuildsView";
 import { AramDraftView } from "./components/views/aram/AramDraftView";
 import { AramManualDraftView } from "./components/views/aram/AramManualDraftView";
 import { AramTeamSidebar } from "./components/views/aram/AramTeamSidebar";
+import { ArenaBuildsView } from "./components/views/arena/ArenaBuildsView";
+import { ArenaDraftView } from "./components/views/arena/ArenaDraftView";
+import { ArenaTrioSidebar } from "./components/views/arena/ArenaTrioSidebar";
 import { SrAllRandomSidebar } from "./components/views/srAllRandom/SrAllRandomSidebar";
 import { SrAllRandomView } from "./components/views/srAllRandom/SrAllRandomView";
 import { UnsupportedModeView } from "./components/views/unsupported/UnsupportedModeView";
@@ -83,7 +86,7 @@ const App: Component = () => {
         setShowTeamsInGame,
         toggleShowTeamsInGame,
     } = useDraftView();
-    const { dataset, dataset30Days, aramDataset, isLoaded, isError } =
+    const { dataset, dataset30Days, aramDataset, arenaDataset, isLoaded, isError } =
         useDataset();
     const {
         effectiveMode,
@@ -127,6 +130,7 @@ const App: Component = () => {
     const isBanning = () => selection.type === "ban";
     const isSrMode = () => effectiveMode() === "sr";
     const isAramMode = () => effectiveMode() === "aram";
+    const isArenaMode = () => effectiveMode() === "arena";
     const isUnsupportedMode = () => effectiveMode() === "unsupported";
     const isDraftTab = () => currentDraftView().type === "draft";
     const isBuildsTab = () => currentDraftView().type === "builds";
@@ -134,6 +138,28 @@ const App: Component = () => {
     const isInGame = () => phase() === "in_game";
     const shouldCollapseTeams = () =>
         isBuildsTab() && isInGame() && !showTeamsInGame();
+
+    const isArenaMatchActive = () => {
+        if (!isArenaMode()) return false;
+        const currentPhase = phase();
+        const flowPhase = gameflowPhase();
+        return (
+            currentPhase === "loading" ||
+            currentPhase === "in_game" ||
+            flowPhase === "GameStart" ||
+            flowPhase === "InProgress" ||
+            flowPhase === "Reconnect"
+        );
+    };
+
+    const isArenaChampSelectState = () =>
+        isArenaMode() &&
+        !isArenaMatchActive() &&
+        (clientState() === ClientState.InChampSelect ||
+            gameflowPhase() === "ChampSelect");
+
+    const showArenaSidebar = () =>
+        isArenaChampSelectState() && !isHistoryTab() && !isMobileLayout();
 
     const isAramMatchActive = () => {
         if (!isAramMode()) return false;
@@ -188,6 +214,14 @@ const App: Component = () => {
 
     createEffect(() => {
         const view = currentDraftView().type;
+        if (isArenaMode()) {
+            if (view === "analysis") {
+                setCurrentDraftView({
+                    type: isArenaMatchActive() ? "builds" : "draft",
+                });
+            }
+            return;
+        }
         if (!isAramMode()) return;
         if (isAramManualPickMode()) {
             if (view === "analysis") {
@@ -279,7 +313,7 @@ const App: Component = () => {
 
     const syncGameflowRolesIfNeeded = () => {
         const mode = untrack(effectiveMode);
-        if (mode === "unsupported") return;
+        if (mode === "unsupported" || mode === "arena") return;
 
         const currentPhase = untrack(phase);
         const currFlow = untrack(gameflowSession);
@@ -329,7 +363,13 @@ const App: Component = () => {
         }
 
         const currOriginMode = untrack(draftOriginMode);
-        if (mode !== "sr" || currOriginMode === "aram" || !currDataset || !currFullDataset) {
+        if (
+            mode !== "sr" ||
+            currOriginMode === "aram" ||
+            currOriginMode === "arena" ||
+            !currDataset ||
+            !currFullDataset
+        ) {
             return;
         }
 
@@ -382,7 +422,12 @@ const App: Component = () => {
         const currFullDataset = dataset30Days();
         const currAramDataset = aramDataset();
 
-        if (mode === "unsupported" || currentPhase === "not_in_game" || !sig) {
+        if (
+            mode === "unsupported" ||
+            mode === "arena" ||
+            currentPhase === "not_in_game" ||
+            !sig
+        ) {
             lastAppliedGameflowRoleSignature = "";
             return;
         }
@@ -408,7 +453,12 @@ const App: Component = () => {
         const currFullDataset = dataset30Days();
         const currAramDataset = aramDataset();
 
-        if (mode === "unsupported" || currentPhase === "not_in_game" || !sig) {
+        if (
+            mode === "unsupported" ||
+            mode === "arena" ||
+            currentPhase === "not_in_game" ||
+            !sig
+        ) {
             lastAppliedPositionSignature = "";
             return;
         }
@@ -447,7 +497,13 @@ const App: Component = () => {
         }
 
         const currOriginMode = untrack(draftOriginMode);
-        if (mode !== "sr" || currOriginMode === "aram" || !currDataset || !currFullDataset) {
+        if (
+            mode !== "sr" ||
+            currOriginMode === "aram" ||
+            currOriginMode === "arena" ||
+            !currDataset ||
+            !currFullDataset
+        ) {
             return;
         }
 
@@ -510,7 +566,7 @@ const App: Component = () => {
 
         if (
             currentPhase === "not_in_game" &&
-            !(mode === "aram" && aramFlowActive)
+            !((mode === "aram" || mode === "arena") && aramFlowActive)
         ) {
             if (
                 autoSwitchedAnalysisMatchSeq !== undefined ||
@@ -531,6 +587,32 @@ const App: Component = () => {
         }
 
         if (mode === "unsupported") {
+            return;
+        }
+
+        if (mode === "arena") {
+            if (
+                (currentPhase === "in_game" ||
+                    currentPhase === "loading" ||
+                    aramFlowActive) &&
+                !stillInChampSelect
+            ) {
+                if (currentPhase === "in_game") {
+                    matchEnteredInGameSeq = matchSeq;
+                }
+                if (autoResetAramBuildMatchSeq !== matchSeq) {
+                    autoResetAramBuildMatchSeq = matchSeq;
+                    clearBuildLookup();
+                }
+                if (autoSwitchedInGameBuildsMatchSeq !== matchSeq) {
+                    autoSwitchedInGameBuildsMatchSeq = matchSeq;
+                    setShowTeamsInGame(false);
+                    const viewType = untrack(() => currentDraftView().type);
+                    if (viewType !== "builds") {
+                        setCurrentDraftView({ type: "builds" });
+                    }
+                }
+            }
             return;
         }
 
@@ -618,7 +700,11 @@ const App: Component = () => {
     };
 
     const activePatchDataset = () =>
-        isAramMode() && aramDataset() ? aramDataset() : dataset();
+        isArenaMode() && arenaDataset()
+            ? arenaDataset()
+            : isAramMode() && aramDataset()
+              ? aramDataset()
+              : dataset();
 
     const timeAgo = () =>
         activePatchDataset()
@@ -632,6 +718,13 @@ const App: Component = () => {
             : "";
 
     const viewTabs = () => {
+        if (isArenaMode()) {
+            return [
+                { label: "Arena", value: "draft" },
+                { label: "Builds", value: "builds" },
+                { label: "History", value: "history" },
+            ] as const;
+        }
         if (isAramManualPickMode()) {
             return [
                 { label: "Draft", value: "draft" },
@@ -796,6 +889,16 @@ const App: Component = () => {
                         collapsed={shouldCollapseTeams()}
                     />
                 </Show>
+                <Show when={showArenaSidebar()}>
+                    <ArenaTrioSidebar
+                        previewChampionKey={buildTarget().lookupChampionKey}
+                        onSelectAlly={(championKey, isSelf) =>
+                            isSelf
+                                ? clearBuildLookup()
+                                : selectBuildLookup(championKey)
+                        }
+                    />
+                </Show>
                 <Show when={showAramSidebar()}>
                     <AramTeamSidebar
                         team="ally"
@@ -839,6 +942,43 @@ const App: Component = () => {
                     <Switch>
                         <Match when={isUnsupportedMode()}>
                             <UnsupportedModeView />
+                        </Match>
+                        <Match when={isArenaMode()}>
+                            <div
+                                class={cn(
+                                    "flex flex-col flex-1",
+                                    !isArenaMatchActive() &&
+                                        !isHistoryTab() &&
+                                        !isBuildsTab()
+                                        ? "h-full min-h-0 overflow-hidden"
+                                        : "min-h-full",
+                                )}
+                            >
+                                <Switch>
+                                    <Match
+                                        when={
+                                            currentDraftView().type ===
+                                            "history"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto">
+                                            <DraftHistoryView />
+                                        </div>
+                                    </Match>
+                                    <Match
+                                        when={
+                                            currentDraftView().type === "builds"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto overflow-x-hidden">
+                                            <ArenaBuildsView />
+                                        </div>
+                                    </Match>
+                                    <Match when={true}>
+                                        <ArenaDraftView />
+                                    </Match>
+                                </Switch>
+                            </div>
                         </Match>
                         <Match when={isAramMode()}>
                             <div

@@ -113,13 +113,30 @@ describe("gameMode resolution priority (LCU > Live > Manual)", () => {
             }),
         ).toBeNull();
 
-        const manualAram = resolveGameModeState({
+        // LCU Arena (1700 / CHERRY) overrides manualMode and locks mode switcher
+        const arenaState = resolveGameModeState({
+            lcuModeMeta: {
+                queueId: 1700,
+                rawGameMode: "CHERRY",
+                mapId: 30,
+                isCustomGame: false,
+                resolvedMode: "arena",
+            },
+            liveSnapshot: null,
+            manualMode: "sr",
+        });
+        expect(arenaState.detectedMode).toBe("arena");
+        expect(arenaState.effectiveMode).toBe("arena");
+        expect(arenaState.isLocked).toBe(true);
+
+        // Manual Arena toggle works cleanly when idle
+        const manualArena = resolveGameModeState({
             lcuModeMeta: null,
             liveSnapshot: null,
-            manualMode: "aram",
+            manualMode: "arena",
         });
-        expect(manualAram.effectiveMode).toBe("aram");
-        expect(manualAram.isLocked).toBe(false);
+        expect(manualArena.effectiveMode).toBe("arena");
+        expect(manualArena.isLocked).toBe(false);
     });
 
     test("formats human-readable labels for unsupported modes", () => {
@@ -127,8 +144,8 @@ describe("gameMode resolution priority (LCU > Live > Manual)", () => {
             formatUnsupportedModeLabel({ rawGameMode: "KIWI", queueId: 2400 }),
         ).toBe("ARAM: Mayhem · Queue 2400");
         expect(
-            formatUnsupportedModeLabel({ rawGameMode: "CHERRY", queueId: 1700 }),
-        ).toBe("Arena · Queue 1700");
+            formatUnsupportedModeLabel({ rawGameMode: "URF", queueId: 900 }),
+        ).toBe("URF · Queue 900");
         expect(
             formatUnsupportedModeLabel({ rawGameMode: null, queueId: null }),
         ).toBeUndefined();

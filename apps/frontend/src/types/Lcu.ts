@@ -1,4 +1,5 @@
 import type { LcuModeMeta, LolChampSelectBenchChampion } from "./Aram";
+import type { ArenaTrioMeta } from "./Arena";
 
 export type LolChampSelectChampSelectSession = {
     actions: LolChampSelectChampSelectAction[][];
@@ -133,6 +134,10 @@ export type LolGameflowPlayerSelection = {
     summonerId?: number;
     puuid?: string;
     teamId?: number;
+    subteamId?: number;
+    playerSubteamId?: number;
+    riotId?: string;
+    summonerName?: string;
 };
 
 export type LolGameflowSession = {
@@ -140,10 +145,13 @@ export type LolGameflowSession = {
     gameData?: {
         gameId?: number;
         isCustomGame?: boolean;
+        playerSubteamId?: number;
+        subteamId?: number;
         teamOne?: LolGameflowPlayerSelection[];
         teamTwo?: LolGameflowPlayerSelection[];
     };
     modeMeta?: LcuModeMeta;
+    arenaTrio?: ArenaTrioMeta | null;
 };
 
 // lol-end-of-game/v1/eog-stats-block
@@ -151,12 +159,17 @@ export type LolGameflowSession = {
 export type LolEogStatsMap = {
     WIN?: number;
     LOSE?: number;
+    SUBTEAM_PLACEMENT?: number;
+    PLACEMENT?: number;
 };
 
 export type LolEogPlayer = {
     summonerId?: number;
     puuid?: string;
     teamId?: number;
+    subteamId?: number;
+    subteamPlacement?: number;
+    placement?: number;
     championId?: number;
     spell1Id?: number;
     spell2Id?: number;
@@ -178,6 +191,9 @@ export type LolEndOfGameStatsBlock = {
     gameId?: number;
     localPlayer?: LolEogPlayer;
     teams?: LolEogTeam[];
+    subteamPlacement?: number;
+    placement?: number;
+    arenaPlacement?: number | null;
 };
 
 // lol-match-history/v1/products/lol/current-summoner/matches

@@ -22,11 +22,13 @@ export const UnsupportedModeView: Component = () => {
                     Shakedown currently supports{" "}
                     <span class="text-zinc-200 font-medium">
                         Summoner&apos;s Rift
-                    </span>{" "}
+                    </span>
+                    ,{" "}
+                    <span class="text-zinc-200 font-medium">Classic ARAM</span>,
                     and{" "}
-                    <span class="text-zinc-200 font-medium">Classic ARAM</span>
-                    . Draft sync, live tracking, and match history saving stay
-                    paused in other queues.
+                    <span class="text-zinc-200 font-medium">Arena</span>. Draft
+                    sync, live tracking, and match history saving stay paused in
+                    other queues.
                 </p>
 
                 <Show when={modeDetails().source === "live"}>

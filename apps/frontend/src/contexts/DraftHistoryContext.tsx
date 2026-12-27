@@ -38,6 +38,7 @@ import { useGameMode } from "./GameModeContext";
 import type { AppDraftHistoryEntry, StoredHistoryMode } from "../types/Aram";
 import {
     buildAramHistoryEntry,
+    buildArenaHistoryEntry,
     filterHistoryEntriesByMode,
     getHistoryEntryMode,
 } from "../utils/historyMode";
@@ -57,6 +58,7 @@ function createEmptyArchivedStatsByMode(): ArchivedStatsByMode {
     return {
         sr: createEmptyArchivedHistoryStats(),
         aram: createEmptyArchivedHistoryStats(),
+        arena: createEmptyArchivedHistoryStats(),
     };
 }
 
@@ -132,6 +134,7 @@ function hydrateStoredHistory(raw: unknown): {
         rawArchived = {
             sr: sanitizeArchivedStats(archivedObj?.sr),
             aram: sanitizeArchivedStats(archivedObj?.aram),
+            arena: sanitizeArchivedStats(archivedObj?.arena),
         };
     }
 
@@ -167,7 +170,8 @@ function slotsToTeamComp(
 }
 
 export function createDraftHistoryContext() {
-    const { isLoaded, dataset, dataset30Days, aramDataset } = useDataset();
+    const { isLoaded, dataset, dataset30Days, aramDataset, arenaDataset } =
+        useDataset();
     const { effectiveMode } = useGameMode();
     const { allyTeam, opponentTeam, bans, loadDraftFromHistory } = useDraft();
     const {
@@ -364,7 +368,9 @@ export function createDraftHistoryContext() {
             mode?: StoredHistoryMode;
             allyChampionKeys?: readonly string[];
             opponentChampionKeys?: readonly string[];
+            trioChampionKeys?: readonly string[];
             localChampionKey?: string;
+            arenaPlacement?: number;
         },
     ) => {
         const currentMode = effectiveMode();
@@ -374,7 +380,25 @@ export function createDraftHistoryContext() {
         await hydrationPromise;
 
         let snapshot: AppDraftHistoryEntry | undefined;
-        if (targetMode === "aram") {
+        if (targetMode === "arena") {
+            const trioKeys = (
+                options?.trioChampionKeys ??
+                options?.allyChampionKeys ??
+                []
+            )
+                .filter((k) => Boolean(k))
+                .slice(0, 3);
+            if (trioKeys.length === 0) return false;
+            snapshot = buildArenaHistoryEntry({
+                id: generateEntryId(),
+                patch: arenaDataset()?.version ?? dataset()?.version ?? "",
+                gameId,
+                trioChampionKeys: trioKeys,
+                localChampionKey: options?.localChampionKey,
+                arenaPlacement: options?.arenaPlacement,
+                result: "pending",
+            });
+        } else if (targetMode === "aram") {
             const allyKeys =
                 options?.allyChampionKeys ??
                 allyTeam
@@ -418,17 +442,30 @@ export function createDraftHistoryContext() {
         let nextEntries = outcome.entries as AppDraftHistoryEntry[];
         let changed = nextEntries !== entries();
 
-        if (
-            outcome.deduplicated &&
-            snapshot.localChampionKey &&
-            !(outcome.savedEntry as AppDraftHistoryEntry).localChampionKey
-        ) {
-            nextEntries = nextEntries.map((entry) =>
-                entry.id === outcome.savedEntry.id
-                    ? { ...entry, localChampionKey: snapshot!.localChampionKey }
-                    : entry,
-            );
-            changed = true;
+        if (outcome.deduplicated) {
+            const existing = outcome.savedEntry as AppDraftHistoryEntry;
+            const needsLocalKey =
+                Boolean(snapshot.localChampionKey) && !existing.localChampionKey;
+            const needsBetterTrio =
+                targetMode === "arena" &&
+                snapshot.allyTeam.length > existing.allyTeam.length &&
+                snapshot.allyTeam.length <= 3;
+            if (needsLocalKey || needsBetterTrio) {
+                nextEntries = nextEntries.map((entry) =>
+                    entry.id === existing.id
+                        ? {
+                              ...entry,
+                              ...(needsLocalKey
+                                  ? { localChampionKey: snapshot!.localChampionKey }
+                                  : {}),
+                              ...(needsBetterTrio
+                                  ? { allyTeam: snapshot!.allyTeam }
+                                  : {}),
+                          }
+                        : entry,
+                );
+                changed = true;
+            }
         }
 
         if (changed) {
@@ -632,6 +669,35 @@ export function createDraftHistoryContext() {
         return true;
     };
 
+    const resolveArenaMatchResult = async (
+        gameId: number,
+        placement: number,
+    ) => {
+        if (!Number.isInteger(placement) || placement < 1 || placement > 6) {
+            return false;
+        }
+        await hydrationPromise;
+        const outcome: DraftHistoryResult = placement <= 3 ? "win" : "loss";
+        let updated = false;
+        const nextEntries = entries().map((entry) => {
+            if (getHistoryEntryMode(entry) !== "arena") return entry;
+            if (entry.gameId !== gameId) return entry;
+            if (entry.arenaPlacement === placement && entry.result === outcome) {
+                return entry;
+            }
+            updated = true;
+            return {
+                ...entry,
+                arenaPlacement: placement,
+                result: outcome,
+            };
+        });
+        if (!updated) return false;
+        setEntries(nextEntries);
+        await persistEntries(nextEntries);
+        return true;
+    };
+
     const reconcilePostGameRoles = async (
         gameId: number,
         postGamePlayers: readonly PostGamePlayerLike[],
@@ -705,7 +771,9 @@ export function createDraftHistoryContext() {
             nextArchived.sr.overall.wins +
                 nextArchived.sr.overall.losses +
                 nextArchived.aram.overall.wins +
-                nextArchived.aram.overall.losses >
+                nextArchived.aram.overall.losses +
+                nextArchived.arena.overall.wins +
+                nextArchived.arena.overall.losses >
             0;
         if (remaining.length === 0 && !hasAnyArchived) {
             writeQueue = writeQueue
@@ -754,6 +822,7 @@ export function createDraftHistoryContext() {
         updateLoadedDraftEntry,
         updateEntrySlotRole,
         resolveMatchResult,
+        resolveArenaMatchResult,
         reconcilePostGameRoles,
         toggleEntryResult,
         deleteEntry,

@@ -47,7 +47,7 @@ export function BanRow(props: Props) {
 
 function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
     const { bans, selection, select, resetBan } = useDraft();
-    const { dataset, aramDataset, staticGameData } = useDataset();
+    const { dataset, aramDataset, arenaDataset, staticGameData } = useDataset();
     const [menuOpen, setMenuOpen] = createSignal(false);
 
     const championKey = () => bans[props.team][props.index];
@@ -58,6 +58,8 @@ function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
         if (srChamp) return { name: srChamp.name, id: srChamp.id };
         const aramChamp = aramDataset()?.championData[key];
         if (aramChamp) return { name: aramChamp.name, id: aramChamp.id };
+        const arenaChamp = arenaDataset()?.championData[key];
+        if (arenaChamp) return { name: arenaChamp.name, id: arenaChamp.id };
         const stChamp = staticGameData()?.champions[key];
         return stChamp ? { name: stChamp.name, id: stChamp.alias } : undefined;
     };
@@ -65,6 +67,7 @@ function BanSlot(props: { team: Team; index: number; slotClass?: string }) {
         staticGameData()?.ddragonVersion ??
         dataset()?.version ??
         aramDataset()?.version ??
+        arenaDataset()?.version ??
         "";
 
     const isSelected = () =>

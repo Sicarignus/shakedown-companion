@@ -29,6 +29,7 @@ const DETACHED_PROCESS: u32 = 0x00000008;
 
 pub(crate) struct AppState {
     lcu_data: Mutex<Option<LcuData>>,
+    local_summoner: Mutex<Option<game_mode::LocalSummonerIdentity>>,
     client: Client,
 }
 
@@ -185,14 +186,29 @@ pub(crate) async fn fetch_lcu_response(
 #[tauri::command]
 async fn get_champ_select_session(
     state: tauri::State<'_, AppState>,
+    live_state: tauri::State<'_, live_client::LiveGameState>,
 ) -> Result<serde_json::Value, String> {
     let session = get_lcu_response(&state, "lol-champ-select/v1/session").await?;
-    Ok(game_mode::normalize_champ_select_session(session))
+    let normalized = game_mode::normalize_champ_select_session(session);
+    if !normalized.is_null() {
+        let local_id = {
+            let guard = state.local_summoner.lock().await;
+            guard.clone()
+        };
+        let trio = game_mode::extract_arena_trio_from_champ_select(&normalized, local_id.as_ref());
+        live_state.set_champ_select_arena_trio(trio).await;
+    }
+    Ok(normalized)
 }
 
 #[tauri::command]
 async fn get_current_summoner(state: tauri::State<'_, AppState>) -> Result<Value, String> {
-    get_lcu_response(&state, "lol-summoner/v1/current-summoner").await
+    let val = get_lcu_response(&state, "lol-summoner/v1/current-summoner").await?;
+    if let Some(identity) = game_mode::LocalSummonerIdentity::from_lcu_value(&val) {
+        let mut guard = state.local_summoner.lock().await;
+        *guard = Some(identity);
+    }
+    Ok(val)
 }
 
 #[tauri::command]
@@ -201,7 +217,10 @@ async fn get_pickable_champion_ids(state: tauri::State<'_, AppState>) -> Result<
 }
 
 #[tauri::command]
-async fn get_gameflow_session(state: tauri::State<'_, AppState>) -> Result<Value, String> {
+async fn get_gameflow_session(
+    state: tauri::State<'_, AppState>,
+    live_state: tauri::State<'_, live_client::LiveGameState>,
+) -> Result<Value, String> {
     let session = get_lcu_response(&state, "lol-gameflow/v1/session").await?;
     let lobby = if game_mode::needs_lobby_fallback(&session) {
         get_lcu_response(&state, "lol-lobby/v2/lobby").await.ok()
@@ -209,15 +228,66 @@ async fn get_gameflow_session(state: tauri::State<'_, AppState>) -> Result<Value
         None
     };
 
-    Ok(game_mode::enrich_gameflow_session(
-        session,
+    let mut local_id = {
+        let guard = state.local_summoner.lock().await;
+        guard.clone()
+    };
+
+    // Lazily populate local summoner identity only when entering an Arena session without cache.
+    let preview = game_mode::enrich_gameflow_session_with_identity(
+        session.clone(),
         lobby.as_ref(),
-    ))
+        local_id.as_ref(),
+    );
+    let preview_mode = preview
+        .get("modeMeta")
+        .and_then(|m| m.get("resolvedMode"))
+        .and_then(Value::as_str)
+        .and_then(|s| match s {
+            "sr" => Some(game_mode::AppGameMode::Sr),
+            "aram" => Some(game_mode::AppGameMode::Aram),
+            "arena" => Some(game_mode::AppGameMode::Arena),
+            "unsupported" => Some(game_mode::AppGameMode::Unsupported),
+            _ => None,
+        });
+
+    let enriched = if preview_mode == Some(game_mode::AppGameMode::Arena) && local_id.is_none() {
+        if let Ok(sum_val) = get_lcu_response(&state, "lol-summoner/v1/current-summoner").await {
+            if let Some(fetched) = game_mode::LocalSummonerIdentity::from_lcu_value(&sum_val) {
+                let mut guard = state.local_summoner.lock().await;
+                *guard = Some(fetched.clone());
+                local_id = Some(fetched);
+            }
+        }
+        game_mode::enrich_gameflow_session_with_identity(session, lobby.as_ref(), local_id.as_ref())
+    } else {
+        preview
+    };
+
+    let phase = enriched.get("phase").and_then(Value::as_str);
+    let clear_trio = matches!(
+        phase,
+        None | Some("None") | Some("Lobby") | Some("Matchmaking") | Some("ReadyCheck")
+    );
+    let trio = enriched
+        .get("arenaTrio")
+        .cloned()
+        .and_then(|v| serde_json::from_value::<game_mode::ArenaTrioMeta>(v).ok());
+    live_state
+        .set_lcu_mode_and_trio(preview_mode, trio, clear_trio)
+        .await;
+
+    Ok(enriched)
 }
 
 #[tauri::command]
 async fn get_eog_stats_block(state: tauri::State<'_, AppState>) -> Result<Value, String> {
-    get_lcu_response(&state, "lol-end-of-game/v1/eog-stats-block").await
+    let eog = get_lcu_response(&state, "lol-end-of-game/v1/eog-stats-block").await?;
+    let local_id = {
+        let guard = state.local_summoner.lock().await;
+        guard.clone()
+    };
+    Ok(game_mode::enrich_eog_stats_block(eog, local_id.as_ref()))
 }
 
 #[tauri::command]
@@ -610,6 +680,7 @@ fn main() {
 
     let state = AppState {
         lcu_data: Mutex::new(None),
+        local_summoner: Mutex::new(None),
         client,
     };
 

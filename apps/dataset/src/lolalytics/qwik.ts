@@ -17,7 +17,8 @@ export type QwikLolalyticsData = {
     startItem: Array<number[]>;
     skill6: Array<number[]>;
     skill10: Array<number[]>;
-    skill15: Array<number[]>;
+    skill12?: Array<Array<number | string>>;
+    skill15: Array<Array<number | string>>;
     itemSets: ItemSets;
     boots: Array<number[]>;
     supportItem: Array<number[]>;
@@ -29,6 +30,20 @@ export type QwikLolalyticsData = {
     item3: Array<number[]>;
     item4: Array<number[]>;
     item5: Array<number[]>;
+    item6?: Array<number[]>;
+    builtItemSet3?: Array<Array<number | string>>;
+    prismatic?: Array<number[]>;
+    augment?: {
+        augment0?: Array<number[]>;
+        augment1?: Array<number[]>;
+        augment2?: Array<number[]>;
+        augment3?: Array<number[]>;
+        augment4?: Array<number[]>;
+    };
+    team_h?: string[];
+    team?: {
+        middle?: Array<number[]>;
+    };
     skillOrder: Array<Array<number | string>>;
     earlyItem: Array<number[]>;
     startSet: Array<Array<number | string>>;
@@ -84,6 +99,14 @@ export type Header = {
     topWin: number;
     topElo: string;
     damage: Damage;
+    place1?: number;
+    place2?: number;
+    place3?: number;
+    place4?: number;
+    place5?: number;
+    place6?: number;
+    place7?: number;
+    place8?: number;
 };
 
 export type Counters = {
@@ -352,15 +375,31 @@ export async function getLolalyticsQwikAramChampion(
     patch: string,
     championId: string,
 ): Promise<QwikLolalyticsData | undefined> {
+    return fetchLolalyticsModeQwikChampion(patch, championId, "aram");
+}
+
+export async function getLolalyticsQwikArenaChampion(
+    patch: string,
+    championId: string,
+): Promise<QwikLolalyticsData | undefined> {
+    return fetchLolalyticsModeQwikChampion(patch, championId, "arena");
+}
+
+async function fetchLolalyticsModeQwikChampion(
+    patch: string,
+    championId: string,
+    mode: "aram" | "arena",
+): Promise<QwikLolalyticsData | undefined> {
     const slug = normalizeLolalyticsSlug(championId);
     const normalizedPatch = normalizeLolalyticsPatch(patch);
+    const modeLabel = mode.toUpperCase();
 
     const queryParams = new URLSearchParams();
     queryParams.append("tier", "emerald_plus");
     queryParams.append("region", "all");
     queryParams.append("patch", normalizedPatch);
 
-    const url = `https://lolalytics.com/lol/${slug}/aram/build/?${queryParams.toString()}`;
+    const url = `https://lolalytics.com/lol/${slug}/${mode}/build/?${queryParams.toString()}`;
     const maxAttempts = 4;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -381,14 +420,14 @@ export async function getLolalyticsQwikAramChampion(
                     continue;
                 }
                 throw new Error(
-                    `Failed to fetch lolalytics ARAM champion ${url} ${res.status}`,
+                    `Failed to fetch lolalytics ${modeLabel} champion ${url} ${res.status}`,
                 );
             }
 
             const text = await res.text();
             if (!text) {
                 throw new Error(
-                    `No text for lolalytics ARAM champion ${championId}`,
+                    `No text for lolalytics ${modeLabel} champion ${championId}`,
                 );
             }
 
