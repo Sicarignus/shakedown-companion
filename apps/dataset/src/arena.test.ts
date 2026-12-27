@@ -429,6 +429,13 @@ describe("Arena dataset & build extraction", () => {
                     iconPath:
                         "/lol-game-data/assets/ASSETS/Items/Icons2D/Fallback.png",
                 },
+                {
+                    id: 999998,
+                    name: "Absolute CDragon Item",
+                    priceTotal: 2500,
+                    iconPath:
+                        "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/ASSETS/Items/Icons2D/Upper.PNG",
+                },
             ],
             arenaItemBuilds: {
                 updatedAt: new Date().toISOString(),
@@ -442,6 +449,12 @@ describe("Arena dataset & build extraction", () => {
                             prismatics: [
                                 {
                                     itemId: "999999",
+                                    games: 100,
+                                    pickrate: 0.1,
+                                    winrate: 0.55,
+                                },
+                                {
+                                    itemId: "999998",
                                     games: 100,
                                     pickrate: 0.1,
                                     winrate: 0.55,
@@ -470,6 +483,9 @@ describe("Arena dataset & build extraction", () => {
         expect(staticData.items["446671"]?.name).toBe("Galeforce");
         expect(staticData.items["999999"]?.iconUrl).toBe(
             "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/items/icons2d/fallback.png",
+        );
+        expect(staticData.items["999998"]?.iconUrl).toBe(
+            "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/items/icons2d/upper.png",
         );
         expect(staticData.items["3865"]).toBeUndefined();
     });

@@ -1,4 +1,9 @@
-import type { ItemStatEntry } from "@shakedown/core/src/builds/types";
+import type {
+    CoreBuildEntry,
+    ItemStatEntry,
+    SkillMaxOrderEntry,
+    StarterBuildEntry,
+} from "@shakedown/core/src/builds/types";
 import type { SummonerIdentityLike } from "@shakedown/core/src/draft/history";
 import type { LiveGameSnapshot } from "../api/live-api";
 import type {
@@ -20,9 +25,35 @@ import { resolveDatasetChampionKey } from "./loadingRoleSync";
 import { matchesActiveRiotId } from "./matchPhase";
 
 export const ARENA_MIN_PATCH_GAMES = 150;
+export const ARENA_BLEND_MIN_PATCH_GAMES = 2500;
 export const ARENA_SYNERGY_PRIOR_GAMES = 80;
 export const ARENA_MAX_TEAM_SIZE = 3;
-export const ARENA_AUGMENT_MIN_QUALIFY_GAMES = 15;
+
+export const ARENA_AUGMENT_PRIOR_WEIGHT = 120;
+export const ARENA_PRISMATIC_PRIOR_WEIGHT = 120;
+export const ARENA_CORE_PRIOR_WEIGHT = 80;
+export const ARENA_SITUATIONAL_PRIOR_WEIGHT = 80;
+
+export const ARENA_LOW_SAMPLE_MIN_GAMES = 40;
+export const ARENA_LOW_SAMPLE_MIN_PR = 0.004; // 0.4%
+
+export const ARENA_DEFAULT_VISIBLE_AUGMENTS = 10;
+export const ARENA_DEFAULT_VISIBLE_PRISMATICS = 8;
+
+const KNOWN_ARENA_ANVIL_IDS = new Set([
+    "220000", // Stat Bonus
+    "220001", // Legendary Fighter Item Anvil
+    "220002", // Legendary Marksman Item Anvil
+    "220003", // Legendary Assassin Item Anvil
+    "220004", // Legendary Mage Item Anvil
+    "220005", // Legendary Tank Item Anvil
+    "220006", // Legendary Support Item Anvil
+    "220007", // Prismatic Item Anvil
+    "220008", // Anvil Voucher
+    "220009", // Gold Stat Anvil Voucher
+    "220010", // Prismatic Stat Voucher
+    "220011", // Bravery Voucher
+]);
 
 export type ResolvedArenaChampionStats = {
     stats: ArenaChampionStats;
@@ -65,11 +96,112 @@ export type EvaluatedArenaAugmentEntry = {
     iconUrl: string;
     games: number;
     pickrate: number;
-    winrate: number;
-    delta: number; // winrate - championBaseWinrate
+    winrate: number; // Bayesian-adjusted WR used for sorting & primary display
+    rawWinrate: number;
+    priorWinrate: number;
+    delta: number; // adjusted WR - champion base WR
+    rawDelta: number;
+    isLowSample: boolean;
     slots: [number, number, number, number];
     matchesName: boolean;
 };
+
+export type EvaluatedArenaItemEntry = ItemStatEntry & {
+    rawWinrate: number;
+    priorWinrate: number;
+    delta: number; // adjusted WR - champion base WR
+    rawDelta: number;
+    isLowSample: boolean;
+};
+
+export type EvaluatedArenaCoreBuildEntry = CoreBuildEntry & {
+    rawWinrate: number;
+    priorWinrate: number;
+    isLowSample: boolean;
+    hasAnvil: boolean;
+    badge: "popular" | "best_wr" | "rank";
+    rankNumber: number;
+};
+
+/**
+ * Central Bayesian shrinkage formula for Arena winrates:
+ * `adjustedWr = (games * rawWr + priorWeight * priorWr) / (games + priorWeight)`.
+ */
+export function computeBayesianWinrate(
+    rawWinrate: number,
+    games: number,
+    priorWinrate: number,
+    priorWeight: number,
+): number {
+    const safeGames = Number.isFinite(games) && games > 0 ? games : 0;
+    const safePrior = Number.isFinite(priorWinrate)
+        ? Math.min(1, Math.max(0, priorWinrate))
+        : 0.5;
+    const safeRaw = Number.isFinite(rawWinrate)
+        ? Math.min(1, Math.max(0, rawWinrate))
+        : safePrior;
+    const safeWeight = Number.isFinite(priorWeight) && priorWeight > 0 ? priorWeight : 0;
+    const denom = safeGames + safeWeight;
+    if (denom <= 0) return safePrior;
+    return (safeGames * safeRaw + safeWeight * safePrior) / denom;
+}
+
+/**
+ * Computes sample-weighted mean winrate across a group of items/builds
+ * (prevents survivorship bias when shrinking 3-item Core Builds or late Situational items).
+ */
+export function computeWeightedMeanWinrate(
+    entries: readonly { games: number; winrate: number }[],
+    fallbackWinrate = 0.5,
+): number {
+    let totalGames = 0;
+    let totalWins = 0;
+    for (const e of entries) {
+        if (!Number.isFinite(e.games) || e.games <= 0) continue;
+        if (!Number.isFinite(e.winrate)) continue;
+        totalGames += e.games;
+        totalWins += e.games * Math.min(1, Math.max(0, e.winrate));
+    }
+    return totalGames > 0 ? totalWins / totalGames : fallbackWinrate;
+}
+
+export function isLowSampleArenaEntry(
+    games: number,
+    pickrate: number,
+    minGames = ARENA_LOW_SAMPLE_MIN_GAMES,
+    minPickrate = ARENA_LOW_SAMPLE_MIN_PR,
+): boolean {
+    if (!Number.isFinite(games) || games < minGames) return true;
+    if (!Number.isFinite(pickrate) || pickrate < minPickrate) return true;
+    return false;
+}
+
+/**
+ * Identifies Arena Item/Stat Anvil IDs (`220000`..`220011` and metadata fallback)
+ * so Core Build Paths can cap Anvil gambling paths cleanly.
+ */
+export function isArenaAnvilItemId(
+    itemId: string,
+    itemMeta?: Record<string, ArenaStaticItemMeta>,
+): boolean {
+    const clean = itemId.trim();
+    if (KNOWN_ARENA_ANVIL_IDS.has(clean)) return true;
+    const meta = itemMeta?.[clean];
+    if (!meta) return false;
+    const name = meta.name.trim();
+    if (
+        /\banvil\b/i.test(name) ||
+        /^legendary\s+\w+\s+item$/i.test(name) ||
+        /^prismatic\s+item$/i.test(name) ||
+        /^stat\s+bonus$/i.test(name)
+    ) {
+        return true;
+    }
+    if (meta.description && /semi-random selection/i.test(meta.description)) {
+        return true;
+    }
+    return false;
+}
 
 export function formatArenaPlacementOrdinal(placement: number | undefined): string {
     if (placement === 1) return "1st";
@@ -151,7 +283,12 @@ export function computeArenaTrioSynergyScore(params: {
     const priorGames = params.priorGames ?? ARENA_SYNERGY_PRIOR_GAMES;
     const uniqueMates: string[] = [];
     for (const key of params.teammateKeys) {
-        if (!key || key === params.candidateKey || uniqueMates.includes(key)) {
+        if (
+            !key ||
+            key === "0" ||
+            key === params.candidateKey ||
+            uniqueMates.includes(key)
+        ) {
             continue;
         }
         uniqueMates.push(key);
@@ -237,7 +374,7 @@ export function estimateArenaTrioWinrate(
 } {
     const cleanKeys: string[] = [];
     for (const k of trioKeys) {
-        if (!k || cleanKeys.includes(k)) continue;
+        if (!k || k === "0" || cleanKeys.includes(k)) continue;
         cleanKeys.push(k);
         if (cleanKeys.length >= ARENA_MAX_TEAM_SIZE) break;
     }
@@ -359,12 +496,327 @@ export function listSortedArenaChampions(
     return entries;
 }
 
+function blendAugmentLists(
+    current: readonly ArenaAugmentStat[],
+    thirty: readonly ArenaAugmentStat[],
+    totalGamesCur: number,
+    totalGames30: number,
+): ArenaAugmentStat[] {
+    const map = new Map<
+        number,
+        {
+            id: number;
+            gamesWeight: number;
+            weightedWins: number;
+            displayGames: number;
+            slots: [number, number, number, number];
+        }
+    >();
+    const denomGames = Math.max(1, totalGamesCur + totalGames30);
+
+    const add = (list: readonly ArenaAugmentStat[]) => {
+        for (const a of list) {
+            if (!Number.isFinite(a.id) || a.id <= 0 || a.games <= 0) continue;
+            const cur = map.get(a.id) ?? {
+                id: a.id,
+                gamesWeight: 0,
+                weightedWins: 0,
+                displayGames: 0,
+                slots: [0, 0, 0, 0] as [number, number, number, number],
+            };
+            cur.gamesWeight += a.games;
+            cur.weightedWins += a.games * a.winrate;
+            cur.displayGames = Math.max(cur.displayGames, a.games);
+            cur.slots = [
+                cur.slots[0] + a.slots[0],
+                cur.slots[1] + a.slots[1],
+                cur.slots[2] + a.slots[2],
+                cur.slots[3] + a.slots[3],
+            ];
+            map.set(a.id, cur);
+        }
+    };
+
+    add(current);
+    add(thirty);
+
+    return Array.from(map.values())
+        .map((e) => ({
+            id: e.id,
+            games: e.displayGames,
+            pickrate: Math.min(1, e.gamesWeight / denomGames),
+            winrate: e.gamesWeight > 0 ? e.weightedWins / e.gamesWeight : 0.5,
+            slots: e.slots,
+        }))
+        .sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+}
+
+function blendItemStatLists(
+    current: readonly ItemStatEntry[],
+    thirty: readonly ItemStatEntry[],
+    totalGamesCur: number,
+    totalGames30: number,
+): ItemStatEntry[] {
+    const map = new Map<
+        string,
+        { itemId: string; gamesWeight: number; weightedWins: number; displayGames: number }
+    >();
+    const denomGames = Math.max(1, totalGamesCur + totalGames30);
+
+    const add = (list: readonly ItemStatEntry[]) => {
+        for (const item of list) {
+            if (!item.itemId || item.games <= 0) continue;
+            const cur = map.get(item.itemId) ?? {
+                itemId: item.itemId,
+                gamesWeight: 0,
+                weightedWins: 0,
+                displayGames: 0,
+            };
+            cur.gamesWeight += item.games;
+            cur.weightedWins += item.games * item.winrate;
+            cur.displayGames = Math.max(cur.displayGames, item.games);
+            map.set(item.itemId, cur);
+        }
+    };
+
+    add(current);
+    add(thirty);
+
+    return Array.from(map.values())
+        .map((e) => ({
+            itemId: e.itemId,
+            games: e.displayGames,
+            pickrate: Math.min(1, e.gamesWeight / denomGames),
+            winrate: e.gamesWeight > 0 ? e.weightedWins / e.gamesWeight : 0.5,
+        }))
+        .sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+}
+
+function blendStarterLists(
+    current: readonly StarterBuildEntry[],
+    thirty: readonly StarterBuildEntry[],
+    totalGamesCur: number,
+    totalGames30: number,
+): StarterBuildEntry[] {
+    const map = new Map<
+        string,
+        { itemIds: string[]; gamesWeight: number; weightedWins: number; displayGames: number }
+    >();
+    const denomGames = Math.max(1, totalGamesCur + totalGames30);
+
+    const add = (list: readonly StarterBuildEntry[]) => {
+        for (const st of list) {
+            if (!st.itemIds.length || st.games <= 0) continue;
+            const key = st.itemIds.join("_");
+            const cur = map.get(key) ?? {
+                itemIds: [...st.itemIds],
+                gamesWeight: 0,
+                weightedWins: 0,
+                displayGames: 0,
+            };
+            cur.gamesWeight += st.games;
+            cur.weightedWins += st.games * st.winrate;
+            cur.displayGames = Math.max(cur.displayGames, st.games);
+            map.set(key, cur);
+        }
+    };
+
+    add(current);
+    add(thirty);
+
+    return Array.from(map.values())
+        .map((e) => ({
+            itemIds: e.itemIds,
+            games: e.displayGames,
+            pickrate: Math.min(1, e.gamesWeight / denomGames),
+            winrate: e.gamesWeight > 0 ? e.weightedWins / e.gamesWeight : 0.5,
+        }))
+        .sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+}
+
+function blendCoreBuildLists(
+    current: readonly CoreBuildEntry[],
+    thirty: readonly CoreBuildEntry[],
+    totalGamesCur: number,
+    totalGames30: number,
+): CoreBuildEntry[] {
+    const map = new Map<
+        string,
+        {
+            itemIds: [string, string, string];
+            label: CoreBuildEntry["label"];
+            gamesWeight: number;
+            weightedWins: number;
+            displayGames: number;
+        }
+    >();
+    const denomGames = Math.max(1, totalGamesCur + totalGames30);
+
+    const add = (list: readonly CoreBuildEntry[]) => {
+        for (const core of list) {
+            if (core.itemIds.length !== 3 || core.games <= 0) continue;
+            const key = core.itemIds.join("_");
+            const cur = map.get(key) ?? {
+                itemIds: [...core.itemIds] as [string, string, string],
+                label: core.label,
+                gamesWeight: 0,
+                weightedWins: 0,
+                displayGames: 0,
+            };
+            cur.gamesWeight += core.games;
+            cur.weightedWins += core.games * core.winrate;
+            cur.displayGames = Math.max(cur.displayGames, core.games);
+            map.set(key, cur);
+        }
+    };
+
+    add(current);
+    add(thirty);
+
+    return Array.from(map.values())
+        .map((e) => ({
+            label: e.label,
+            itemIds: e.itemIds,
+            games: e.displayGames,
+            pickrate: Math.min(1, e.gamesWeight / denomGames),
+            winrate: e.gamesWeight > 0 ? e.weightedWins / e.gamesWeight : 0.5,
+        }))
+        .sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+}
+
+function blendSkillMaxOrders(
+    current: readonly SkillMaxOrderEntry[] | undefined,
+    thirty: readonly SkillMaxOrderEntry[] | undefined,
+): SkillMaxOrderEntry[] | undefined {
+    const curList = current ?? [];
+    const thirtyList = thirty ?? [];
+    if (curList.length === 0 && thirtyList.length === 0) return undefined;
+
+    const map = new Map<
+        string,
+        {
+            order: string[];
+            gamesWeight: number;
+            weightedWins: number;
+            displayGames: number;
+            earlySkillOrder?: Array<"Q" | "W" | "E" | "R">;
+        }
+    >();
+
+    const add = (list: readonly SkillMaxOrderEntry[]) => {
+        for (const entry of list) {
+            if (!entry.order.length || entry.games <= 0) continue;
+            const key = entry.order.join(">");
+            const cur = map.get(key) ?? {
+                order: [...entry.order],
+                gamesWeight: 0,
+                weightedWins: 0,
+                displayGames: 0,
+                earlySkillOrder: entry.earlySkillOrder,
+            };
+            cur.gamesWeight += entry.games;
+            cur.weightedWins += entry.games * entry.winrate;
+            cur.displayGames = Math.max(cur.displayGames, entry.games);
+            if (!cur.earlySkillOrder && entry.earlySkillOrder) {
+                cur.earlySkillOrder = entry.earlySkillOrder;
+            }
+            map.set(key, cur);
+        }
+    };
+
+    add(curList);
+    add(thirtyList);
+
+    const totalWeight = Array.from(map.values()).reduce(
+        (sum, e) => sum + e.gamesWeight,
+        0,
+    );
+    return Array.from(map.values())
+        .map((e) => ({
+            order: e.order,
+            games: e.displayGames,
+            pickrate: totalWeight > 0 ? e.gamesWeight / totalWeight : 0,
+            winrate: e.gamesWeight > 0 ? e.weightedWins / e.gamesWeight : 0.5,
+            ...(e.earlySkillOrder ? { earlySkillOrder: e.earlySkillOrder } : {}),
+        }))
+        .sort((a, b) => b.games - a.games || b.pickrate - a.pickrate);
+}
+
+/**
+ * Sample-weighted blend of Current Patch and 30-Day Arena build snapshots.
+ */
+export function blendArenaBuildSnapshots(
+    current: ArenaBuildSnapshot,
+    thirty: ArenaBuildSnapshot,
+): ArenaBuildSnapshot {
+    const skillMaxOrders = blendSkillMaxOrders(
+        current.skillMaxOrders,
+        thirty.skillMaxOrders,
+    );
+    return {
+        games: Math.max(current.games, thirty.games),
+        augments: blendAugmentLists(
+            current.augments,
+            thirty.augments,
+            current.games,
+            thirty.games,
+        ),
+        prismatics: blendItemStatLists(
+            current.prismatics,
+            thirty.prismatics,
+            current.games,
+            thirty.games,
+        ),
+        starters: blendStarterLists(
+            current.starters,
+            thirty.starters,
+            current.games,
+            thirty.games,
+        ),
+        boots: blendItemStatLists(
+            current.boots,
+            thirty.boots,
+            current.games,
+            thirty.games,
+        ),
+        coreBuilds: blendCoreBuildLists(
+            current.coreBuilds,
+            thirty.coreBuilds,
+            current.games,
+            thirty.games,
+        ),
+        situational: blendItemStatLists(
+            current.situational,
+            thirty.situational,
+            current.games,
+            thirty.games,
+        ),
+        ...(skillMaxOrders?.[0]?.earlySkillOrder ??
+        current.earlySkillOrder ??
+        thirty.earlySkillOrder
+            ? {
+                  earlySkillOrder:
+                      skillMaxOrders?.[0]?.earlySkillOrder ??
+                      current.earlySkillOrder ??
+                      thirty.earlySkillOrder,
+              }
+            : {}),
+        ...(skillMaxOrders && skillMaxOrders.length > 0
+            ? { skillMaxOrders }
+            : {}),
+    };
+}
+
+/**
+ * Resolves an Arena build with automatic sample-weighted 30D blend whenever
+ * `currentPatch.games < ARENA_BLEND_MIN_PATCH_GAMES` (2500 by default).
+ */
 export function resolveArenaBuild(
     builds: ArenaItemBuildsDataset["builds"] | undefined,
     championId: string | number,
     options?: {
         use30DayStabilize?: boolean;
-        minPatchGames?: number;
+        minBlendPatchGames?: number;
     },
 ): ResolvedArenaBuild | null {
     if (!builds) return null;
@@ -372,51 +824,83 @@ export function resolveArenaBuild(
     if (!entry) return null;
 
     const use30DayStabilize = options?.use30DayStabilize ?? true;
-    const minPatchGames = options?.minPatchGames ?? ARENA_MIN_PATCH_GAMES;
-
-    const wrap = (
-        snapshot: ArenaBuildSnapshot,
-        used30DayData: boolean,
-        source: "current-patch" | "30-days",
-    ): ResolvedArenaBuild => ({
-        snapshot,
-        used30DayData,
-        source,
-    });
+    const minBlendGames =
+        options?.minBlendPatchGames ?? ARENA_BLEND_MIN_PATCH_GAMES;
 
     const current = entry.currentPatch;
     const thirty = entry.thirtyDays;
+    const curGames = current?.games ?? 0;
+    const thirtyGames = thirty?.games ?? 0;
 
     if (!use30DayStabilize) {
-        return current && current.games > 0
-            ? wrap(current, false, "current-patch")
+        return current && curGames > 0
+            ? {
+                  snapshot: current,
+                  used30DayData: false,
+                  source: "current-patch",
+                  currentPatchGames: curGames,
+                  thirtyDayGames: thirtyGames,
+              }
             : null;
     }
 
     if (
         current &&
-        current.games >= minPatchGames &&
+        curGames >= minBlendGames &&
         (current.augments.length > 0 || current.coreBuilds.length > 0)
     ) {
-        return wrap(current, false, "current-patch");
+        return {
+            snapshot: current,
+            used30DayData: false,
+            source: "current-patch",
+            currentPatchGames: curGames,
+            thirtyDayGames: thirtyGames,
+        };
     }
 
-    if (thirty && thirty.games > 0) {
-        return wrap(thirty, true, "30-days");
+    if (
+        current &&
+        curGames > 0 &&
+        thirty &&
+        thirtyGames > 0
+    ) {
+        return {
+            snapshot: blendArenaBuildSnapshots(current, thirty),
+            used30DayData: true,
+            source: "blend",
+            currentPatchGames: curGames,
+            thirtyDayGames: thirtyGames,
+        };
     }
 
-    if (current && current.games > 0) {
-        return wrap(current, false, "current-patch");
+    if (thirty && thirtyGames > 0) {
+        return {
+            snapshot: thirty,
+            used30DayData: true,
+            source: "30-days",
+            currentPatchGames: curGames,
+            thirtyDayGames: thirtyGames,
+        };
+    }
+
+    if (current && curGames > 0) {
+        return {
+            snapshot: current,
+            used30DayData: false,
+            source: "current-patch",
+            currentPatchGames: curGames,
+            thirtyDayGames: 0,
+        };
     }
 
     return null;
 }
 
 /**
- * Filters & sorts Arena augments for the in-game Augment Blitz-Search.
- * - Strictly excludes `id <= 0` (even if ever leaked into a cached dataset).
- * - Filters by rarity chip (`all | prismatic | gold | silver`).
- * - Matches normalized query against augment name (prioritized) and description.
+ * Filters & ranks Arena augments with Bayesian shrinkage (`m = 120` against champion base WR).
+ * - Strictly excludes `id <= 0`.
+ * - Low-sample entries (`< 40` games or `< 0.4%` PR) are hidden in the default list
+ *   (unless no solid entries exist) and remain searchable with `isLowSample: true`.
  */
 export function filterAndSortArenaAugments(params: {
     augments: readonly ArenaAugmentStat[];
@@ -425,13 +909,17 @@ export function filterAndSortArenaAugments(params: {
     query?: string;
     rarity?: ArenaAugmentFilterRarity;
     sortBy?: "winrate" | "delta" | "pickrate";
+    priorWeight?: number;
+    includeLowSample?: boolean;
 }): EvaluatedArenaAugmentEntry[] {
     const query = (params.query ?? "").trim().toLowerCase();
     const rarityFilter = params.rarity ?? "all";
     const sortBy = params.sortBy ?? "winrate";
+    const priorWeight = params.priorWeight ?? ARENA_AUGMENT_PRIOR_WEIGHT;
     const metaMap = params.augmentMeta ?? {};
+    const hasSearch = query.length > 0;
 
-    const results: EvaluatedArenaAugmentEntry[] = [];
+    const allCandidates: EvaluatedArenaAugmentEntry[] = [];
     for (const aug of params.augments) {
         if (!Number.isFinite(aug.id) || aug.id <= 0 || aug.games <= 0) continue;
         const meta = metaMap[String(aug.id)];
@@ -440,13 +928,22 @@ export function filterAndSortArenaAugments(params: {
 
         const name = meta?.name ?? `Augment ${aug.id}`;
         const description = meta?.description;
-        const matchesName = query.length === 0 || name.toLowerCase().includes(query);
+        const matchesName =
+            query.length === 0 || name.toLowerCase().includes(query);
         const matchesDesc =
             !matchesName &&
             Boolean(description && description.toLowerCase().includes(query));
-        if (query.length > 0 && !matchesName && !matchesDesc) continue;
+        if (hasSearch && !matchesName && !matchesDesc) continue;
 
-        results.push({
+        const adjustedWr = computeBayesianWinrate(
+            aug.winrate,
+            aug.games,
+            params.baseWinrate,
+            priorWeight,
+        );
+        const isLowSample = isLowSampleArenaEntry(aug.games, aug.pickrate);
+
+        allCandidates.push({
             id: aug.id,
             name,
             ...(description ? { description } : {}),
@@ -454,24 +951,36 @@ export function filterAndSortArenaAugments(params: {
             iconUrl: meta?.iconUrl ?? "",
             games: aug.games,
             pickrate: aug.pickrate,
-            winrate: aug.winrate,
-            delta: aug.winrate - params.baseWinrate,
+            winrate: adjustedWr,
+            rawWinrate: aug.winrate,
+            priorWinrate: params.baseWinrate,
+            delta: adjustedWr - params.baseWinrate,
+            rawDelta: aug.winrate - params.baseWinrate,
+            isLowSample,
             slots: aug.slots,
             matchesName,
         });
     }
 
+    const shouldKeepLow =
+        params.includeLowSample === true ||
+        hasSearch ||
+        !allCandidates.some((e) => !e.isLowSample);
+
+    const results = shouldKeepLow
+        ? allCandidates
+        : allCandidates.filter((e) => !e.isLowSample);
+
     results.sort((a, b) => {
-        if (query.length > 0 && a.matchesName !== b.matchesName) {
+        if (hasSearch && a.matchesName !== b.matchesName) {
             return a.matchesName ? -1 : 1;
+        }
+        if (a.isLowSample !== b.isLowSample) {
+            return a.isLowSample ? 1 : -1;
         }
         if (sortBy === "pickrate") {
             return b.pickrate - a.pickrate || b.games - a.games;
         }
-        // Keep >=15-game augments ahead of tiny-sample flukes when sorting by WR/delta.
-        const aQual = a.games >= ARENA_AUGMENT_MIN_QUALIFY_GAMES;
-        const bQual = b.games >= ARENA_AUGMENT_MIN_QUALIFY_GAMES;
-        if (aQual !== bQual) return aQual ? -1 : 1;
         if (sortBy === "delta") {
             return b.delta - a.delta || b.games - a.games;
         }
@@ -481,34 +990,250 @@ export function filterAndSortArenaAugments(params: {
     return results;
 }
 
+/**
+ * Filters & ranks Arena Prismatic items with Bayesian shrinkage (`m = 120` against champion base WR).
+ * Low-sample items are hidden by default (unless searching or all items are low-sample).
+ */
 export function filterArenaPrismatics(params: {
     prismatics: readonly ItemStatEntry[];
     itemMeta: Record<string, ArenaStaticItemMeta> | undefined;
+    baseWinrate?: number;
     query?: string;
     sortBy?: "winrate" | "pickrate";
-}): ItemStatEntry[] {
+    priorWeight?: number;
+    includeLowSample?: boolean;
+}): EvaluatedArenaItemEntry[] {
     const query = (params.query ?? "").trim().toLowerCase();
     const sortBy = params.sortBy ?? "winrate";
+    const priorWeight = params.priorWeight ?? ARENA_PRISMATIC_PRIOR_WEIGHT;
+    const priorWr =
+        params.baseWinrate !== undefined
+            ? params.baseWinrate
+            : computeWeightedMeanWinrate(params.prismatics, 0.5);
     const metaMap = params.itemMeta ?? {};
+    const hasSearch = query.length > 0;
 
-    const filtered = params.prismatics.filter((entry) => {
-        if (!entry.itemId || entry.games <= 0) return false;
-        if (!query) return true;
+    const allCandidates: EvaluatedArenaItemEntry[] = [];
+    for (const entry of params.prismatics) {
+        if (!entry.itemId || entry.games <= 0) continue;
         const name = metaMap[entry.itemId]?.name ?? entry.itemId;
-        return name.toLowerCase().includes(query);
-    });
+        if (hasSearch && !name.toLowerCase().includes(query)) continue;
+
+        const adjustedWr = computeBayesianWinrate(
+            entry.winrate,
+            entry.games,
+            priorWr,
+            priorWeight,
+        );
+        allCandidates.push({
+            ...entry,
+            winrate: adjustedWr,
+            rawWinrate: entry.winrate,
+            priorWinrate: priorWr,
+            delta: adjustedWr - priorWr,
+            rawDelta: entry.winrate - priorWr,
+            isLowSample: isLowSampleArenaEntry(entry.games, entry.pickrate),
+        });
+    }
+
+    const shouldKeepLow =
+        params.includeLowSample === true ||
+        hasSearch ||
+        !allCandidates.some((e) => !e.isLowSample);
+
+    const filtered = shouldKeepLow
+        ? allCandidates
+        : allCandidates.filter((e) => !e.isLowSample);
 
     filtered.sort((a, b) => {
+        if (a.isLowSample !== b.isLowSample) {
+            return a.isLowSample ? 1 : -1;
+        }
         if (sortBy === "pickrate") {
             return b.pickrate - a.pickrate || b.games - a.games;
         }
-        const aQual = a.games >= ARENA_AUGMENT_MIN_QUALIFY_GAMES;
-        const bQual = b.games >= ARENA_AUGMENT_MIN_QUALIFY_GAMES;
-        if (aQual !== bQual) return aQual ? -1 : 1;
         return b.winrate - a.winrate || b.games - a.games;
     });
 
     return filtered;
+}
+
+/**
+ * Ranks Arena Core Build Paths with:
+ * 1. Survivorship-bias-safe Bayesian shrinkage against the sample-weighted mean of
+ *    this champion's own Core Builds (`m = 80`), NEVER against the lower champion base WR.
+ * 2. Hard Anvil cap: at most **1** build containing any Arena Anvil ID (`220000`–`220011` etc.).
+ * 3. Honest `Popular` / `Best WR` badges computed strictly from Bayesian-adjusted WR
+ *    and excluding low-sample builds from `Best WR`.
+ */
+export function selectArenaCoreBuilds(params: {
+    coreBuilds: readonly CoreBuildEntry[];
+    itemMeta: Record<string, ArenaStaticItemMeta> | undefined;
+    fallbackBaseWinrate?: number;
+    maxBuilds?: number;
+    maxAnvilBuilds?: number;
+    priorWeight?: number;
+}): EvaluatedArenaCoreBuildEntry[] {
+    const maxBuilds = params.maxBuilds ?? 5;
+    const maxAnvilBuilds = params.maxAnvilBuilds ?? 1;
+    const priorWeight = params.priorWeight ?? ARENA_CORE_PRIOR_WEIGHT;
+    const priorWr = computeWeightedMeanWinrate(
+        params.coreBuilds,
+        params.fallbackBaseWinrate ?? 0.5,
+    );
+
+    const enriched = params.coreBuilds
+        .filter((c) => c.itemIds.length === 3 && c.games > 0)
+        .map((c) => {
+            const adjustedWr = computeBayesianWinrate(
+                c.winrate,
+                c.games,
+                priorWr,
+                priorWeight,
+            );
+            const hasAnvil = c.itemIds.some((id) =>
+                isArenaAnvilItemId(id, params.itemMeta),
+            );
+            return {
+                ...c,
+                winrate: adjustedWr,
+                rawWinrate: c.winrate,
+                priorWinrate: priorWr,
+                isLowSample: isLowSampleArenaEntry(c.games, c.pickrate),
+                hasAnvil,
+            };
+        });
+
+    if (enriched.length === 0) return [];
+
+    // Prefer solid sample builds first, then popularity (games/pickrate)
+    enriched.sort((a, b) => {
+        if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
+        return b.games - a.games || b.pickrate - a.pickrate;
+    });
+
+    const selected: typeof enriched = [];
+    let anvilCount = 0;
+
+    for (const candidate of enriched) {
+        if (selected.length >= maxBuilds) break;
+        if (candidate.hasAnvil) {
+            if (anvilCount >= maxAnvilBuilds) continue;
+            anvilCount += 1;
+        }
+        selected.push(candidate);
+    }
+
+    if (selected.length === 0) return [];
+
+    const popularWr = selected[0]!.winrate;
+    let bestWrIdx = -1;
+    let bestWrVal = popularWr;
+
+    for (let i = 1; i < selected.length; i++) {
+        const entry = selected[i]!;
+        if (entry.isLowSample) continue;
+        if (entry.winrate > bestWrVal + 1e-4) {
+            bestWrVal = entry.winrate;
+            bestWrIdx = i;
+        }
+    }
+
+    return selected.map((entry, idx) => ({
+        ...entry,
+        badge: idx === 0 ? "popular" : idx === bestWrIdx ? "best_wr" : "rank",
+        rankNumber: idx + 1,
+    }));
+}
+
+/**
+ * Evaluates Arena Situational items with Bayesian shrinkage (`m = 80`) against
+ * the sample-weighted mean of situational items (survivorship-bias safe).
+ */
+export function evaluateArenaSituationalItems(params: {
+    situational: readonly ItemStatEntry[];
+    fallbackBaseWinrate?: number;
+    priorWeight?: number;
+    maxItems?: number;
+}): EvaluatedArenaItemEntry[] {
+    const priorWeight = params.priorWeight ?? ARENA_SITUATIONAL_PRIOR_WEIGHT;
+    const maxItems = params.maxItems ?? 6;
+    const priorWr = computeWeightedMeanWinrate(
+        params.situational,
+        params.fallbackBaseWinrate ?? 0.5,
+    );
+
+    const enriched = params.situational
+        .filter((s) => Boolean(s.itemId) && s.games > 0)
+        .map((s) => {
+            const adjustedWr = computeBayesianWinrate(
+                s.winrate,
+                s.games,
+                priorWr,
+                priorWeight,
+            );
+            return {
+                ...s,
+                winrate: adjustedWr,
+                rawWinrate: s.winrate,
+                priorWinrate: priorWr,
+                delta: adjustedWr - priorWr,
+                rawDelta: s.winrate - priorWr,
+                isLowSample: isLowSampleArenaEntry(s.games, s.pickrate),
+            };
+        });
+
+    enriched.sort((a, b) => {
+        if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
+        return b.winrate - a.winrate || b.games - a.games;
+    });
+
+    const solid = enriched.filter((e) => !e.isLowSample);
+    return (solid.length > 0 ? solid : enriched).slice(0, maxItems);
+}
+
+/**
+ * Evaluates Arena Boots with Bayesian shrinkage (`m = 80`) against sample-weighted boots mean.
+ */
+export function evaluateArenaBoots(params: {
+    boots: readonly ItemStatEntry[];
+    fallbackBaseWinrate?: number;
+    priorWeight?: number;
+    maxItems?: number;
+}): EvaluatedArenaItemEntry[] {
+    const priorWeight = params.priorWeight ?? ARENA_SITUATIONAL_PRIOR_WEIGHT;
+    const maxItems = params.maxItems ?? 4;
+    const priorWr = computeWeightedMeanWinrate(
+        params.boots,
+        params.fallbackBaseWinrate ?? 0.5,
+    );
+
+    const enriched = params.boots
+        .filter((b) => Boolean(b.itemId) && b.games > 0)
+        .map((b) => {
+            const adjustedWr = computeBayesianWinrate(
+                b.winrate,
+                b.games,
+                priorWr,
+                priorWeight,
+            );
+            return {
+                ...b,
+                winrate: adjustedWr,
+                rawWinrate: b.winrate,
+                priorWinrate: priorWr,
+                delta: adjustedWr - priorWr,
+                rawDelta: b.winrate - priorWr,
+                isLowSample: isLowSampleArenaEntry(b.games, b.pickrate),
+            };
+        });
+
+    enriched.sort((a, b) => {
+        if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
+        return b.pickrate - a.pickrate || b.games - a.games;
+    });
+
+    return enriched.slice(0, maxItems);
 }
 
 function normalizeRiotId(raw: string | null | undefined) {
@@ -547,7 +1272,8 @@ export function resolveArenaVerifiedTeammateKeys(params: {
 
     const champData = params.championData;
     const snap = params.snapshot;
-    const snapActive = snap && snap.phase !== "not_in_game" && snap.players.length > 0;
+    const snapActive =
+        snap && snap.phase !== "not_in_game" && snap.players.length > 0;
 
     // 1. Prefer verified Riot IDs emitted by Rust's strict Arena resolver (<= 3).
     if (
@@ -581,7 +1307,11 @@ export function resolveArenaVerifiedTeammateKeys(params: {
 
     // 2. Next, use verified LCU trio (gameflow subteamId or champ-select myTeam <= 3).
     const trio = params.arenaTrio;
-    if (trio?.verified && trio.players.length > 0 && trio.players.length <= ARENA_MAX_TEAM_SIZE) {
+    if (
+        trio?.verified &&
+        trio.players.length > 0 &&
+        trio.players.length <= ARENA_MAX_TEAM_SIZE
+    ) {
         if (trio.localPlayerChampionId && trio.localPlayerChampionId > 0) {
             cleanPush(result, String(trio.localPlayerChampionId));
         }
@@ -598,14 +1328,20 @@ export function resolveArenaVerifiedTeammateKeys(params: {
                     (p) => normalizeRiotId(p.riotId) === targetRiot,
                 );
                 if (exact.length === 1) {
-                    cleanPush(result, resolveDatasetChampionKey(exact[0]!, champData));
+                    cleanPush(
+                        result,
+                        resolveDatasetChampionKey(exact[0]!, champData),
+                    );
                 }
             } else if (targetName) {
                 const byName = snap.players.filter(
                     (p) => stripTag(p.riotId) === targetName,
                 );
                 if (byName.length === 1) {
-                    cleanPush(result, resolveDatasetChampionKey(byName[0]!, champData));
+                    cleanPush(
+                        result,
+                        resolveDatasetChampionKey(byName[0]!, champData),
+                    );
                 }
             }
         }
@@ -658,7 +1394,9 @@ export function extractArenaEogPlacement(
 
     if (isValidPlace(eog.arenaPlacement)) return eog.arenaPlacement;
 
-    const readPlayerPlace = (p: NonNullable<LolEndOfGameStatsBlock["localPlayer"]>) => {
+    const readPlayerPlace = (
+        p: NonNullable<LolEndOfGameStatsBlock["localPlayer"]>,
+    ) => {
         if (isValidPlace(p.subteamPlacement)) return p.subteamPlacement;
         if (isValidPlace(p.placement)) return p.placement;
         if (isValidPlace(p.stats?.SUBTEAM_PLACEMENT)) {

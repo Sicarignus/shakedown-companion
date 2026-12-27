@@ -16,7 +16,6 @@ import {
     resolveActiveSkillOrderView,
 } from "@shakedown/core/src/builds";
 import type {
-    CoreBuildEntry,
     StaticAbilityDetail,
     StaticSpellData,
 } from "@shakedown/core/src/builds/types";
@@ -32,13 +31,18 @@ import type {
     ResolvedArenaBuild,
 } from "../../../types/Arena";
 import {
-    ARENA_MIN_PATCH_GAMES,
+    ARENA_BLEND_MIN_PATCH_GAMES,
+    ARENA_DEFAULT_VISIBLE_AUGMENTS,
+    ARENA_DEFAULT_VISIBLE_PRISMATICS,
+    evaluateArenaBoots,
+    evaluateArenaSituationalItems,
     filterAndSortArenaAugments,
     filterArenaPrismatics,
     listSortedArenaChampions,
     resolveArenaBuild,
     resolveArenaChampionStats,
     resolveArenaVerifiedTeammateKeys,
+    selectArenaCoreBuilds,
 } from "../../../utils/arena";
 import {
     copyArenaBuildCardPng,
@@ -89,10 +93,10 @@ const RARITY_CHIPS: ReadonlyArray<{
 
 const RARITY_CARD_STYLES: Record<string, string> = {
     prismatic:
-        "bg-[#171224] border-violet-400/30 hover:border-violet-400/55",
-    gold: "bg-[#19150E] border-amber-400/25 hover:border-amber-400/50",
-    silver: "bg-[#13151B] border-white/[0.08] hover:border-white/[0.2]",
-    event: "bg-[#111722] border-sky-400/25 hover:border-sky-400/50",
+        "bg-[#171224] border-violet-400/28 hover:border-violet-400/50",
+    gold: "bg-[#19150E] border-amber-400/22 hover:border-amber-400/45",
+    silver: "bg-[#13151B] border-white/[0.08] hover:border-white/[0.18]",
+    event: "bg-[#111722] border-sky-400/25 hover:border-sky-400/45",
 };
 
 const RARITY_DOT_STYLES: Record<string, string> = {
@@ -155,6 +159,16 @@ function getTierBadgeClasses(tier: string | undefined) {
         return "bg-violet-500/15 border-violet-400/35 text-violet-200";
     }
     return "bg-[#171A23] border-white/[0.08] text-zinc-400";
+}
+
+function getBadgeStyle(badge: "popular" | "best_wr" | "rank") {
+    if (badge === "popular") {
+        return "bg-violet-500/14 border-violet-400/35 text-violet-200";
+    }
+    if (badge === "best_wr") {
+        return "bg-emerald-500/12 border-emerald-500/25 text-emerald-400";
+    }
+    return "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums";
 }
 
 function AugmentIcon(props: {
@@ -351,7 +365,9 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         const selfPlayer = snap.players.find((p) =>
             matchesActiveRiotId(p, snap.activePlayerRiotId),
         );
-        return selfPlayer ? resolveDatasetChampionKey(selfPlayer, map) : undefined;
+        return selfPlayer
+            ? resolveDatasetChampionKey(selfPlayer, map)
+            : undefined;
     });
 
     createEffect(() => {
@@ -436,12 +452,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         const snap = snapshot();
         const key = activeChampionKey();
         const map = champLookupData();
-        if (
-            !key ||
-            !isViewingSelf() ||
-            snap.phase !== "in_game" ||
-            !map
-        ) {
+        if (!key || !isViewingSelf() || snap.phase !== "in_game" || !map) {
             return [];
         }
         const selfPlayer = snap.players.find(
@@ -471,7 +482,8 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         return {
             champId: key,
             name: resolved?.stats.name ?? srChamp?.name ?? key,
-            alias: staticChamp?.alias ?? resolved?.stats.id ?? srChamp?.id ?? key,
+            alias:
+                staticChamp?.alias ?? resolved?.stats.id ?? srChamp?.id ?? key,
             tier: resolved?.stats.tier,
             winrate: resolved?.stats.winrate ?? 0.5,
             firstPlaceRate: resolved?.stats.firstPlaceRate,
@@ -520,7 +532,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         const list = filteredAugments();
         const hasSearch = arenaAugmentQuery().trim().length > 0;
         if (hasSearch || showAllAugments()) return list;
-        return list.slice(0, 18);
+        return list.slice(0, ARENA_DEFAULT_VISIBLE_AUGMENTS);
     });
 
     const filteredPrismatics = createMemo(() => {
@@ -529,6 +541,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         return filterArenaPrismatics({
             prismatics: res.snapshot.prismatics,
             itemMeta: arenaItemMeta(),
+            baseWinrate: activeChampMeta()?.winrate ?? 0.5,
             query: arenaPrismaticQuery(),
             sortBy: "winrate",
         });
@@ -538,7 +551,35 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         const list = filteredPrismatics();
         const hasSearch = arenaPrismaticQuery().trim().length > 0;
         if (hasSearch || showAllPrismatics()) return list;
-        return list.slice(0, 12);
+        return list.slice(0, ARENA_DEFAULT_VISIBLE_PRISMATICS);
+    });
+
+    const evaluatedCoreBuilds = createMemo(() => {
+        const res = resolvedBuild();
+        if (!res) return [];
+        return selectArenaCoreBuilds({
+            coreBuilds: res.snapshot.coreBuilds,
+            itemMeta: arenaItemMeta(),
+            fallbackBaseWinrate: activeChampMeta()?.winrate ?? 0.5,
+        });
+    });
+
+    const evaluatedBoots = createMemo(() => {
+        const res = resolvedBuild();
+        if (!res) return [];
+        return evaluateArenaBoots({
+            boots: res.snapshot.boots,
+            fallbackBaseWinrate: activeChampMeta()?.winrate ?? 0.5,
+        });
+    });
+
+    const evaluatedSituational = createMemo(() => {
+        const res = resolvedBuild();
+        if (!res) return [];
+        return evaluateArenaSituationalItems({
+            situational: res.snapshot.situational,
+            fallbackBaseWinrate: activeChampMeta()?.winrate ?? 0.5,
+        });
     });
 
     const selectedChampSpellsBySlot = createMemo(() => {
@@ -623,31 +664,27 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         }
     };
 
-    const renderCoreBadges = (coreBuilds: readonly CoreBuildEntry[]) => {
-        if (coreBuilds.length === 0) return [];
-        const row0Wr = coreBuilds[0]!.winrate;
-        return coreBuilds.map((c, idx) => {
-            if (idx === 0) {
-                return {
-                    text: "Popular",
-                    classes:
-                        "bg-violet-500/14 border-violet-400/35 text-violet-200",
-                };
-            }
-            if (c.label === "HIGHEST_WR" && c.winrate > row0Wr) {
-                return {
-                    text: "Best WR",
-                    classes:
-                        "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
-                };
-            }
-            return {
-                text: `#${idx + 1}`,
-                classes:
-                    "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
-            };
+    const skillView = createMemo(() => {
+        const res = resolvedBuild();
+        if (!res) return undefined;
+        return resolveActiveSkillOrderView({
+            earlySkillOrder: res.snapshot.earlySkillOrder,
+            skillMaxOrders: res.snapshot.skillMaxOrders,
+            selectedIndex: skillMaxIndex(),
         });
-    };
+    });
+
+    const skillAnalysis = createMemo(() =>
+        analyzeSkillOrder(skillView()?.activeSequence),
+    );
+
+    const skillPivotLevels = createMemo(() => {
+        const s = new Set<number>();
+        for (const a of skillAnalysis().anomalies) {
+            for (const l of a.pivotLevels) s.add(l);
+        }
+        return s;
+    });
 
     return (
         <div
@@ -957,7 +994,12 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                     games
                                                 </span>
                                                 <Show
-                                                    when={res().used30DayData}
+                                                    when={
+                                                        res().source ===
+                                                            "blend" ||
+                                                        res().source ===
+                                                            "30-days"
+                                                    }
                                                 >
                                                     <span
                                                         data-tooltip-delay="100"
@@ -966,18 +1008,19 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                         use:tooltip={{
                                                             content: () => (
                                                                 <span class="block max-w-xs text-xs text-zinc-100 leading-snug">
-                                                                    30D Data
-                                                                    fallback
-                                                                    active
-                                                                    (current
-                                                                    patch &lt;{" "}
-                                                                    {ARENA_MIN_PATCH_GAMES}{" "}
-                                                                    games).
+                                                                    {res()
+                                                                        .source ===
+                                                                    "blend"
+                                                                        ? `Sample-weighted 30D Blend: ${res().currentPatchGames.toLocaleString()} current-patch + ${res().thirtyDayGames.toLocaleString()} 30-day games (below ${ARENA_BLEND_MIN_PATCH_GAMES.toLocaleString()} patch games).`
+                                                                        : `30D fallback active (${res().thirtyDayGames.toLocaleString()} 30-day games; current patch has insufficient Arena data).`}
                                                                 </span>
                                                             ),
                                                         }}
                                                     >
-                                                        30D Data
+                                                        {res().source ===
+                                                        "blend"
+                                                            ? "30D Blend"
+                                                            : "30D"}
                                                     </span>
                                                 </Show>
                                             </>
@@ -994,31 +1037,38 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                 </div>
                             </div>
 
+                            {/* Responsive Side-by-Side Layout (matches SR/ARAM breakpoints) */}
                             <Show when={resolvedBuild()}>
                                 {(res) => (
-                                    <div class="space-y-3 min-w-0">
-                                        {/* 1. HERO: Augment Blitz-Search */}
-                                        <section class="rounded-xl bg-[#101218] border border-white/[0.08] p-3.5 space-y-3">
-                                            <div class="flex flex-wrap items-center justify-between gap-2.5">
-                                                <div class="flex items-center gap-2">
-                                                    <h3 class="text-xs font-semibold text-zinc-100 uppercase tracking-wider">
-                                                        Augment Blitz-Search
+                                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start min-w-0">
+                                        {/* LEFT COLUMN: Augments Blitz-Search */}
+                                        <section class="lg:col-span-5 rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2.5 min-w-0">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <div class="flex items-center gap-1.5 min-w-0">
+                                                    <h3 class="text-xs font-semibold text-zinc-200">
+                                                        Augments
                                                     </h3>
                                                     <span class="text-[11px] text-zinc-500 tabular-nums">
                                                         {
                                                             filteredAugments()
                                                                 .length
-                                                        }{" "}
-                                                        augments
+                                                        }
                                                     </span>
                                                     <InfoTooltip
                                                         placement="right"
                                                         content={
                                                             <div class="max-w-xs text-xs text-zinc-200 leading-snug">
-                                                                Type to compare
-                                                                your 3 offered
-                                                                Augments in 2
-                                                                seconds. Press{" "}
+                                                                Winrates use
+                                                                Bayesian
+                                                                shrinkage toward{" "}
+                                                                {meta().name}
+                                                                &apos;s base
+                                                                Top-3 WR to
+                                                                suppress tiny
+                                                                samples. Low
+                                                                samples stay
+                                                                hidden until you
+                                                                search. Press{" "}
                                                                 <span class="text-zinc-100 font-medium">
                                                                     /
                                                                 </span>{" "}
@@ -1026,87 +1076,55 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                                 <span class="text-zinc-100 font-medium">
                                                                     Ctrl+K
                                                                 </span>{" "}
-                                                                to focus.
+                                                                to search.
                                                             </div>
                                                         }
                                                     />
                                                 </div>
 
-                                                <div class="flex flex-wrap items-center gap-1.5">
-                                                    <For each={RARITY_CHIPS}>
-                                                        {(chip) => {
-                                                            const active = () =>
-                                                                arenaAugmentRarity() ===
-                                                                chip.value;
-                                                            return (
-                                                                <button
-                                                                    type="button"
-                                                                    aria-pressed={active()}
-                                                                    onClick={() =>
-                                                                        setArenaAugmentRarity(
-                                                                            chip.value,
-                                                                        )
-                                                                    }
-                                                                    class={cn(
-                                                                        "h-7 px-2.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer",
-                                                                        active()
-                                                                            ? chip.activeClass
-                                                                            : "bg-[#171A23] border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]",
-                                                                    )}
-                                                                >
-                                                                    {chip.label}
-                                                                </button>
-                                                            );
-                                                        }}
-                                                    </For>
-
-                                                    <div class="h-7 inline-flex items-center p-0.5 rounded-md bg-[#0C0E14] border border-white/[0.06] gap-0.5 ml-1">
-                                                        <For
-                                                            each={
+                                                <div class="h-6 inline-flex items-center p-0.5 rounded-md bg-[#0C0E14] border border-white/[0.06] gap-0.5 shrink-0">
+                                                    <For
+                                                        each={
+                                                            [
                                                                 [
-                                                                    [
-                                                                        "winrate",
-                                                                        "WR",
-                                                                    ],
-                                                                    [
-                                                                        "delta",
-                                                                        "Δ",
-                                                                    ],
-                                                                    [
-                                                                        "pickrate",
-                                                                        "PR",
-                                                                    ],
-                                                                ] as const
-                                                            }
-                                                        >
-                                                            {([val, lbl]) => (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        setArenaAugmentSort(
-                                                                            val,
-                                                                        )
-                                                                    }
-                                                                    class={cn(
-                                                                        "h-[22px] px-2 rounded-[4px] text-[10px] font-semibold transition-colors cursor-pointer",
-                                                                        arenaAugmentSort() ===
-                                                                            val
-                                                                            ? "bg-[#1F2430] text-zinc-100"
-                                                                            : "text-zinc-500 hover:text-zinc-300",
-                                                                    )}
-                                                                >
-                                                                    {lbl}
-                                                                </button>
-                                                            )}
-                                                        </For>
-                                                    </div>
+                                                                    "winrate",
+                                                                    "WR",
+                                                                ],
+                                                                ["delta", "Δ"],
+                                                                [
+                                                                    "pickrate",
+                                                                    "PR",
+                                                                ],
+                                                            ] as const
+                                                        }
+                                                    >
+                                                        {([val, lbl]) => (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setArenaAugmentSort(
+                                                                        val,
+                                                                    )
+                                                                }
+                                                                class={cn(
+                                                                    "h-[18px] px-1.5 rounded-[4px] text-[10px] font-semibold transition-colors cursor-pointer",
+                                                                    arenaAugmentSort() ===
+                                                                        val
+                                                                        ? "bg-[#1F2430] text-zinc-100"
+                                                                        : "text-zinc-500 hover:text-zinc-300",
+                                                                )}
+                                                            >
+                                                                {lbl}
+                                                            </button>
+                                                        )}
+                                                    </For>
                                                 </div>
                                             </div>
 
-                                            <div class="flex items-center gap-2 h-9 rounded-lg bg-[#171A23] border border-white/[0.11] focus-within:border-violet-400/55 px-3 transition-colors">
+                                            <div class="flex items-center gap-2 h-8 rounded-lg bg-[#171A23] border border-white/[0.11] focus-within:border-violet-400/55 px-2.5 transition-colors">
                                                 <Icon
                                                     path={magnifyingGlass}
-                                                    class="w-4 h-4 text-zinc-400 shrink-0"
+                                                    class="w-3.5 h-3.5 text-zinc-400 shrink-0"
                                                 />
                                                 <input
                                                     ref={augmentSearchEl}
@@ -1118,7 +1136,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                                 .value,
                                                         )
                                                     }
-                                                    placeholder="Search Augment name or effect (e.g. Blade Waltz, Goliath, crit)…"
+                                                    placeholder="Search augment name or effect…"
                                                     class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
                                                 />
                                                 <Show
@@ -1145,6 +1163,35 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                 </Show>
                                             </div>
 
+                                            <div class="flex flex-wrap items-center gap-1">
+                                                <For each={RARITY_CHIPS}>
+                                                    {(chip) => {
+                                                        const active = () =>
+                                                            arenaAugmentRarity() ===
+                                                            chip.value;
+                                                        return (
+                                                            <button
+                                                                type="button"
+                                                                aria-pressed={active()}
+                                                                onClick={() =>
+                                                                    setArenaAugmentRarity(
+                                                                        chip.value,
+                                                                    )
+                                                                }
+                                                                class={cn(
+                                                                    "h-6 px-2 rounded-md border text-[11px] font-medium transition-colors cursor-pointer",
+                                                                    active()
+                                                                        ? chip.activeClass
+                                                                        : "bg-[#171A23] border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]",
+                                                                )}
+                                                            >
+                                                                {chip.label}
+                                                            </button>
+                                                        );
+                                                    }}
+                                                </For>
+                                            </div>
+
                                             <Show
                                                 when={
                                                     displayedAugments().length >
@@ -1157,7 +1204,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                     </div>
                                                 }
                                             >
-                                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                                <div class="flex flex-col gap-1.5">
                                                     <For
                                                         each={displayedAugments()}
                                                     >
@@ -1165,19 +1212,21 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                             <div
                                                                 data-tooltip-delay="100"
                                                                 class={cn(
-                                                                    "rounded-lg border px-2.5 py-2 flex items-center gap-2.5 min-w-0 transition-colors cursor-default",
+                                                                    "rounded-lg border px-2.5 py-1.5 flex items-center gap-2.5 min-w-0 transition-colors cursor-default",
                                                                     RARITY_CARD_STYLES[
                                                                         aug
                                                                             .rarity
                                                                     ] ??
                                                                         RARITY_CARD_STYLES.silver,
+                                                                    aug.isLowSample &&
+                                                                        "opacity-85",
                                                                 )}
                                                                 // @ts-ignore
                                                                 use:tooltip={{
                                                                     variant:
                                                                         "rich",
                                                                     placement:
-                                                                        "top",
+                                                                        "right",
                                                                     content:
                                                                         () => (
                                                                             <ArenaAugmentRichTooltipContent
@@ -1195,6 +1244,12 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                                                 }
                                                                                 winrate={
                                                                                     aug.winrate
+                                                                                }
+                                                                                rawWinrate={
+                                                                                    aug.rawWinrate
+                                                                                }
+                                                                                isLowSample={
+                                                                                    aug.isLowSample
                                                                                 }
                                                                                 delta={
                                                                                     aug.delta
@@ -1240,40 +1295,35 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                                                 aug.name
                                                                             }
                                                                         </span>
+                                                                        <Show
+                                                                            when={
+                                                                                aug.isLowSample
+                                                                            }
+                                                                        >
+                                                                            <span class="px-1 py-0 rounded bg-amber-500/12 border border-amber-400/30 text-[9px] font-semibold text-amber-300 leading-tight shrink-0">
+                                                                                Low
+                                                                            </span>
+                                                                        </Show>
                                                                     </div>
-                                                                    <div class="flex items-center gap-1.5 mt-0.5 text-[10px] text-zinc-400 tabular-nums">
-                                                                        <span>
+                                                                </div>
+                                                                <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
+                                                                    <div class="text-right leading-tight">
+                                                                        <div class="text-[11px] text-zinc-300 whitespace-nowrap">
                                                                             {formatPct(
                                                                                 aug.pickrate,
                                                                             )}{" "}
                                                                             PR
-                                                                        </span>
-                                                                        <span>
-                                                                            ·
-                                                                        </span>
-                                                                        <span>
+                                                                        </div>
+                                                                        <div class="text-[10px] text-zinc-500 whitespace-nowrap">
                                                                             {formatCompactGames(
                                                                                 aug.games,
-                                                                            )}
-                                                                        </span>
-                                                                    </div>
-                                                                </div>
-                                                                <div class="text-right tabular-nums leading-tight shrink-0">
-                                                                    <div
-                                                                        class={cn(
-                                                                            "text-xs font-semibold",
-                                                                            getArenaWrClass(
-                                                                                aug.winrate,
-                                                                            ),
-                                                                        )}
-                                                                    >
-                                                                        {formatPct(
-                                                                            aug.winrate,
-                                                                        )}
+                                                                            )}{" "}
+                                                                            games
+                                                                        </div>
                                                                     </div>
                                                                     <div
                                                                         class={cn(
-                                                                            "text-[10px] font-medium",
+                                                                            "text-[11px] font-medium min-w-[40px] text-right whitespace-nowrap",
                                                                             getDeltaClass(
                                                                                 aug.delta,
                                                                             ),
@@ -1281,6 +1331,18 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                                     >
                                                                         {formatSignedDeltaPct(
                                                                             aug.delta,
+                                                                        )}
+                                                                    </div>
+                                                                    <div
+                                                                        class={cn(
+                                                                            "text-[13px] font-semibold min-w-[46px] text-right whitespace-nowrap",
+                                                                            getArenaWrClass(
+                                                                                aug.winrate,
+                                                                            ),
+                                                                        )}
+                                                                    >
+                                                                        {formatPct(
+                                                                            aug.winrate,
                                                                         )}
                                                                     </div>
                                                                 </div>
@@ -1293,10 +1355,11 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                     when={
                                                         !arenaAugmentQuery().trim() &&
                                                         filteredAugments()
-                                                            .length > 18
+                                                            .length >
+                                                            ARENA_DEFAULT_VISIBLE_AUGMENTS
                                                     }
                                                 >
-                                                    <div class="flex justify-center pt-1">
+                                                    <div class="flex justify-center pt-0.5">
                                                         <button
                                                             type="button"
                                                             onClick={() =>
@@ -1307,860 +1370,187 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                             class="h-7 px-3 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-[11px] font-medium text-zinc-300 transition-colors cursor-pointer"
                                                         >
                                                             {showAllAugments()
-                                                                ? "Show Top 18"
-                                                                : `Show All (${filteredAugments().length})`}
+                                                                ? `Show top ${ARENA_DEFAULT_VISIBLE_AUGMENTS}`
+                                                                : `Show all (${filteredAugments().length})`}
                                                         </button>
                                                     </div>
                                                 </Show>
                                             </Show>
                                         </section>
 
-                                        {/* 2. Prismatic Items (Anvil Decisions) */}
-                                        <Show
-                                            when={
-                                                res().snapshot.prismatics
-                                                    .length > 0
-                                            }
-                                        >
-                                            <section class="rounded-xl bg-[#101218] border border-violet-400/18 p-3.5 space-y-2.5">
-                                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                                    <div class="flex items-center gap-2">
-                                                        <h3 class="text-xs font-semibold text-violet-200 uppercase tracking-wider">
-                                                            Prismatic Items
-                                                        </h3>
-                                                        <span class="text-[11px] text-zinc-500 tabular-nums">
-                                                            {
-                                                                filteredPrismatics()
-                                                                    .length
-                                                            }{" "}
-                                                            items
-                                                        </span>
-                                                    </div>
+                                        {/* RIGHT COLUMN: Prismatics, Core Builds, Boots & Situational, Skill Order */}
+                                        <div class="lg:col-span-7 space-y-3 min-w-0">
+                                            {/* Prismatic Items */}
+                                            <Show
+                                                when={
+                                                    res().snapshot.prismatics
+                                                        .length > 0
+                                                }
+                                            >
+                                                <section class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2.5 min-w-0">
+                                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                                        <div class="flex items-center gap-1.5">
+                                                            <h3 class="text-xs font-semibold text-violet-200">
+                                                                Prismatic Items
+                                                            </h3>
+                                                            <span class="text-[11px] text-zinc-500 tabular-nums">
+                                                                {
+                                                                    filteredPrismatics()
+                                                                        .length
+                                                                }
+                                                            </span>
+                                                        </div>
 
-                                                    <div class="flex items-center gap-1.5 h-7 rounded-md bg-[#171A23] border border-white/[0.09] focus-within:border-violet-400/50 px-2 transition-colors w-full sm:w-56">
-                                                        <Icon
-                                                            path={magnifyingGlass}
-                                                            class="w-3.5 h-3.5 text-zinc-400 shrink-0"
-                                                        />
-                                                        <input
-                                                            type="text"
-                                                            value={arenaPrismaticQuery()}
-                                                            onInput={(e) =>
-                                                                setArenaPrismaticQuery(
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value,
-                                                                )
-                                                            }
-                                                            placeholder="Filter prismatic anvil…"
-                                                            class="bg-transparent text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
-                                                        />
-                                                        <Show
-                                                            when={
-                                                                arenaPrismaticQuery()
-                                                                    .length > 0
-                                                            }
-                                                        >
-                                                            <button
-                                                                type="button"
-                                                                aria-label="Clear prismatic search"
-                                                                onClick={() =>
+                                                        <div class="flex items-center gap-1.5 h-7 rounded-md bg-[#171A23] border border-white/[0.09] focus-within:border-violet-400/50 px-2 transition-colors w-full sm:w-48">
+                                                            <Icon
+                                                                path={magnifyingGlass}
+                                                                class="w-3.5 h-3.5 text-zinc-400 shrink-0"
+                                                            />
+                                                            <input
+                                                                type="text"
+                                                                value={arenaPrismaticQuery()}
+                                                                onInput={(e) =>
                                                                     setArenaPrismaticQuery(
-                                                                        "",
+                                                                        e
+                                                                            .currentTarget
+                                                                            .value,
                                                                     )
                                                                 }
-                                                                class="text-zinc-400 hover:text-zinc-100"
-                                                            >
-                                                                <Icon
-                                                                    path={xMark}
-                                                                    class="w-3 h-3"
-                                                                />
-                                                            </button>
-                                                        </Show>
-                                                    </div>
-                                                </div>
-
-                                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                                                    <For
-                                                        each={displayedPrismatics()}
-                                                    >
-                                                        {(item) => {
-                                                            const itemName =
-                                                                () =>
-                                                                    arenaItemMeta()[
-                                                                        item
-                                                                            .itemId
-                                                                    ]?.name ??
-                                                                    `Item ${item.itemId}`;
-                                                            const delta = () =>
-                                                                item.winrate -
-                                                                meta().winrate;
-                                                            return (
-                                                                <div class="rounded-lg bg-[#151220] border border-violet-400/18 hover:border-violet-400/40 px-2.5 py-2 flex items-center gap-2 min-w-0 transition-colors">
-                                                                    <ArenaItemIcon
-                                                                        itemId={
-                                                                            item.itemId
-                                                                        }
-                                                                        inventoryIds={activeInventoryIds()}
-                                                                        itemMeta={arenaItemMeta()}
-                                                                        ddragonVersion={ddragonVersion()}
-                                                                        sizeClass="w-8 h-8"
-                                                                    />
-                                                                    <div class="min-w-0 flex-1">
-                                                                        <div class="text-xs font-medium text-zinc-100 truncate">
-                                                                            {itemName()}
-                                                                        </div>
-                                                                        <div class="text-[10px] text-zinc-400 tabular-nums">
-                                                                            {formatPct(
-                                                                                item.pickrate,
-                                                                            )}{" "}
-                                                                            PR ·{" "}
-                                                                            <span
-                                                                                class={getDeltaClass(
-                                                                                    delta(),
-                                                                                )}
-                                                                            >
-                                                                                {formatSignedDeltaPct(
-                                                                                    delta(),
-                                                                                )}
-                                                                            </span>
-                                                                        </div>
-                                                                    </div>
-                                                                    <span
-                                                                        class={cn(
-                                                                            "text-xs font-semibold tabular-nums shrink-0",
-                                                                            getArenaWrClass(
-                                                                                item.winrate,
-                                                                            ),
-                                                                        )}
-                                                                    >
-                                                                        {formatPct(
-                                                                            item.winrate,
-                                                                        )}
-                                                                    </span>
-                                                                </div>
-                                                            );
-                                                        }}
-                                                    </For>
-                                                </div>
-
-                                                <Show
-                                                    when={
-                                                        !arenaPrismaticQuery().trim() &&
-                                                        filteredPrismatics()
-                                                            .length > 12
-                                                    }
-                                                >
-                                                    <div class="flex justify-center pt-0.5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                setShowAllPrismatics(
-                                                                    (v) => !v,
-                                                                )
-                                                            }
-                                                            class="h-7 px-3 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-[11px] font-medium text-zinc-300 transition-colors cursor-pointer"
-                                                        >
-                                                            {showAllPrismatics()
-                                                                ? "Show Top 12"
-                                                                : `Show All (${filteredPrismatics().length})`}
-                                                        </button>
-                                                    </div>
-                                                </Show>
-                                            </section>
-                                        </Show>
-
-                                        {/* 3. Core Builds, Starter, Boots, Situational & Skill Order */}
-                                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start min-w-0">
-                                            {/* Left: Starter, Boots, Skill Order */}
-                                            <div class="lg:col-span-5 space-y-3 min-w-0">
-                                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
-                                                    <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3 flex flex-col gap-2 min-w-0">
-                                                        <span class="text-xs font-semibold text-zinc-300">
-                                                            Starter &amp; Anvils
-                                                        </span>
-                                                        <Show
-                                                            when={
-                                                                res().snapshot
-                                                                    .starters
-                                                                    .length > 0
-                                                            }
-                                                            fallback={
-                                                                <span class="text-xs text-zinc-500">
-                                                                    —
-                                                                </span>
-                                                            }
-                                                        >
-                                                            <div class="flex flex-col gap-1.5">
-                                                                <For
-                                                                    each={res().snapshot.starters.slice(
-                                                                        0,
-                                                                        4,
-                                                                    )}
-                                                                >
-                                                                    {(st) => (
-                                                                        <div class="flex items-center justify-between gap-2 min-w-0">
-                                                                            <div class="flex items-center gap-2 min-w-0">
-                                                                                <ArenaItemIcon
-                                                                                    itemId={
-                                                                                        st
-                                                                                            .itemIds[0]!
-                                                                                    }
-                                                                                    inventoryIds={activeInventoryIds()}
-                                                                                    itemMeta={arenaItemMeta()}
-                                                                                    ddragonVersion={ddragonVersion()}
-                                                                                    sizeClass="w-8 h-8"
-                                                                                />
-                                                                                <span class="text-xs text-zinc-200 truncate">
-                                                                                    {arenaItemMeta()[
-                                                                                        st
-                                                                                            .itemIds[0]!
-                                                                                    ]
-                                                                                        ?.name ??
-                                                                                        st
-                                                                                            .itemIds[0]}
-                                                                                </span>
-                                                                            </div>
-                                                                            <div class="text-right tabular-nums leading-tight shrink-0">
-                                                                                <div
-                                                                                    class={cn(
-                                                                                        "text-xs font-semibold",
-                                                                                        getArenaWrClass(
-                                                                                            st.winrate,
-                                                                                        ),
-                                                                                    )}
-                                                                                >
-                                                                                    {formatPct(
-                                                                                        st.winrate,
-                                                                                    )}
-                                                                                </div>
-                                                                                <div class="text-[10px] text-zinc-400">
-                                                                                    {formatPct(
-                                                                                        st.pickrate,
-                                                                                    )}
-                                                                                </div>
-                                                                            </div>
-                                                                        </div>
-                                                                    )}
-                                                                </For>
-                                                            </div>
-                                                        </Show>
-                                                    </div>
-
-                                                    <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3 flex flex-col gap-2 min-w-0">
-                                                        <span class="text-xs font-semibold text-zinc-300">
-                                                            Boots
-                                                        </span>
-                                                        <Show
-                                                            when={
-                                                                res().snapshot
-                                                                    .boots
-                                                                    .length > 0
-                                                            }
-                                                            fallback={
-                                                                <span class="text-xs text-zinc-500">
-                                                                    —
-                                                                </span>
-                                                            }
-                                                        >
-                                                            <div class="flex flex-col gap-1.5">
-                                                                <For
-                                                                    each={res().snapshot.boots.slice(
-                                                                        0,
-                                                                        4,
-                                                                    )}
-                                                                >
-                                                                    {(boot) => (
-                                                                        <div class="flex items-center justify-between gap-2 min-w-0">
-                                                                            <div class="flex items-center gap-2 min-w-0">
-                                                                                <ArenaItemIcon
-                                                                                    itemId={
-                                                                                        boot.itemId
-                                                                                    }
-                                                                                    inventoryIds={activeInventoryIds()}
-                                                                                    itemMeta={arenaItemMeta()}
-                                                                                    ddragonVersion={ddragonVersion()}
-                                                                                    sizeClass="w-8 h-8"
-                                                                                />
-                                                                                <span class="text-xs text-zinc-200 truncate">
-                                                                                    {arenaItemMeta()[
-                                                                                        boot
-                                                                                            .itemId
-                                                                                    ]
-                                                                                        ?.name ??
-                                                                                        boot.itemId}
-                                                                                </span>
-                                                                            </div>
-                                                                            <div class="text-right tabular-nums leading-tight shrink-0">
-                                                                                <div
-                                                                                    class={cn(
-                                                                                        "text-xs font-semibold",
-                                                                                        getArenaWrClass(
-                                                                                            boot.winrate,
-                                                                                        ),
-                                                                                    )}
-                                                                                >
-                                                                                    {formatPct(
-                                                                                        boot.winrate,
-                                                                                    )}
-                                                                                </div>
-                                                                                <div class="text-[10px] text-zinc-400">
-                                                                                    {formatPct(
-                                                                                        boot.pickrate,
-                                                                                    )}
-                                                                                </div>
-                                                                            </div>
-                                                                        </div>
-                                                                    )}
-                                                                </For>
-                                                            </div>
-                                                        </Show>
-                                                    </div>
-                                                </div>
-
-                                                {/* Skill Order (strictly NO SR static fallback) */}
-                                                {(() => {
-                                                    const skillView =
-                                                        createMemo(() =>
-                                                            resolveActiveSkillOrderView(
-                                                                {
-                                                                    earlySkillOrder:
-                                                                        res()
-                                                                            .snapshot
-                                                                            .earlySkillOrder,
-                                                                    skillMaxOrders:
-                                                                        res()
-                                                                            .snapshot
-                                                                            .skillMaxOrders,
-                                                                    selectedIndex:
-                                                                        skillMaxIndex(),
-                                                                },
-                                                            ),
-                                                        );
-                                                    const analysis = createMemo(
-                                                        () =>
-                                                            analyzeSkillOrder(
-                                                                skillView()
-                                                                    .activeSequence,
-                                                            ),
-                                                    );
-                                                    const pivotLevels =
-                                                        createMemo(() => {
-                                                            const s =
-                                                                new Set<number>();
-                                                            for (const a of analysis()
-                                                                .anomalies) {
-                                                                for (const l of a.pivotLevels) {
-                                                                    s.add(l);
+                                                                placeholder="Filter prismatic…"
+                                                                class="bg-transparent text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
+                                                            />
+                                                            <Show
+                                                                when={
+                                                                    arenaPrismaticQuery()
+                                                                        .length >
+                                                                    0
                                                                 }
-                                                            }
-                                                            return s;
-                                                        });
-
-                                                    return (
-                                                        <Show
-                                                            when={
-                                                                skillView()
-                                                                    .activeOrder ||
-                                                                (skillView()
-                                                                    .activeSequence
-                                                                    ?.length ??
-                                                                    0) > 0
-                                                            }
-                                                        >
-                                                            <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2.5 min-w-0">
-                                                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                                                    <div class="flex items-center gap-2">
-                                                                        <span class="text-xs font-semibold text-zinc-300">
-                                                                            Skill
-                                                                            Max
-                                                                        </span>
-                                                                        <div class="flex items-center gap-1.5">
-                                                                            <For
-                                                                                each={
-                                                                                    skillView()
-                                                                                        .activeOrder ??
-                                                                                    []
-                                                                                }
-                                                                            >
-                                                                                {(
-                                                                                    slot,
-                                                                                    idx,
-                                                                                ) => {
-                                                                                    const spell =
-                                                                                        () =>
-                                                                                            selectedChampSpellsBySlot().get(
-                                                                                                slot,
-                                                                                            );
-                                                                                    const ability =
-                                                                                        () =>
-                                                                                            selectedChampAbilityMetaBySlot().get(
-                                                                                                slot,
-                                                                                            );
-                                                                                    const typedSlot =
-                                                                                        () =>
-                                                                                            (slot ===
-                                                                                                "Q" ||
-                                                                                            slot ===
-                                                                                                "W" ||
-                                                                                            slot ===
-                                                                                                "E" ||
-                                                                                            slot ===
-                                                                                                "R"
-                                                                                                ? slot
-                                                                                                : "Q") as
-                                                                                                | "Q"
-                                                                                                | "W"
-                                                                                                | "E"
-                                                                                                | "R";
-                                                                                    return (
-                                                                                        <>
-                                                                                            <Show
-                                                                                                when={
-                                                                                                    idx() >
-                                                                                                    0
-                                                                                                }
-                                                                                            >
-                                                                                                <span class="text-zinc-500 text-xs">
-                                                                                                    &rarr;
-                                                                                                </span>
-                                                                                            </Show>
-                                                                                            <Show
-                                                                                                when={spell()}
-                                                                                                fallback={
-                                                                                                    <span class="w-7 h-7 rounded-md border border-white/[0.11] bg-[#171A23] flex items-center justify-center text-xs font-semibold text-zinc-100">
-                                                                                                        {
-                                                                                                            slot
-                                                                                                        }
-                                                                                                    </span>
-                                                                                                }
-                                                                                            >
-                                                                                                {(
-                                                                                                    s,
-                                                                                                ) => (
-                                                                                                    <div
-                                                                                                        data-tooltip-delay="100"
-                                                                                                        class="relative w-7 h-7 rounded-md overflow-hidden border border-white/[0.11] bg-[#090A0E] shrink-0"
-                                                                                                        // @ts-ignore
-                                                                                                        use:tooltip={{
-                                                                                                            variant:
-                                                                                                                "rich",
-                                                                                                            placement:
-                                                                                                                "top",
-                                                                                                            content:
-                                                                                                                () => (
-                                                                                                                    <AbilityRichTooltipContent
-                                                                                                                        slot={typedSlot()}
-                                                                                                                        name={
-                                                                                                                            ability()
-                                                                                                                                ?.name ??
-                                                                                                                            s()
-                                                                                                                                .name
-                                                                                                                        }
-                                                                                                                        icon={
-                                                                                                                            ability()
-                                                                                                                                ?.icon ??
-                                                                                                                            s()
-                                                                                                                                .icon
-                                                                                                                        }
-                                                                                                                        ddragonVersion={ddragonVersion()}
-                                                                                                                        cooldownBurn={
-                                                                                                                            ability()
-                                                                                                                                ?.cooldownBurn
-                                                                                                                        }
-                                                                                                                        costBurn={
-                                                                                                                            ability()
-                                                                                                                                ?.costBurn
-                                                                                                                        }
-                                                                                                                        rangeBurn={
-                                                                                                                            ability()
-                                                                                                                                ?.rangeBurn
-                                                                                                                        }
-                                                                                                                        description={
-                                                                                                                            ability()
-                                                                                                                                ?.description
-                                                                                                                        }
-                                                                                                                    />
-                                                                                                                ),
-                                                                                                        }}
-                                                                                                    >
-                                                                                                        <img
-                                                                                                            src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
-                                                                                                            alt={
-                                                                                                                s()
-                                                                                                                    .name
-                                                                                                            }
-                                                                                                            class="w-full h-full object-cover"
-                                                                                                        />
-                                                                                                        <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-zinc-100 rounded-tl">
-                                                                                                            {
-                                                                                                                slot
-                                                                                                            }
-                                                                                                        </span>
-                                                                                                    </div>
-                                                                                                )}
-                                                                                            </Show>
-                                                                                        </>
-                                                                                    );
-                                                                                }}
-                                                                            </For>
-                                                                        </div>
-                                                                    </div>
-                                                                    <Show
-                                                                        when={
-                                                                            skillView()
-                                                                                .activeStat
-                                                                        }
-                                                                    >
-                                                                        {(
-                                                                            stat,
-                                                                        ) => (
-                                                                            <span class="text-xs tabular-nums text-zinc-400">
-                                                                                <span
-                                                                                    class={cn(
-                                                                                        "font-semibold",
-                                                                                        getArenaWrClass(
-                                                                                            stat()
-                                                                                                .winrate,
-                                                                                        ),
-                                                                                    )}
-                                                                                >
-                                                                                    {formatPct(
-                                                                                        stat()
-                                                                                            .winrate,
-                                                                                    )}
-                                                                                </span>{" "}
-                                                                                (
-                                                                                {formatPct(
-                                                                                    stat()
-                                                                                        .pickrate,
-                                                                                )}
-                                                                                )
-                                                                            </span>
-                                                                        )}
-                                                                    </Show>
-                                                                </div>
-
-                                                                <Show
-                                                                    when={
-                                                                        (skillView()
-                                                                            .activeSequence
-                                                                            ?.length ??
-                                                                            0) >
-                                                                        0
-                                                                    }
-                                                                >
-                                                                    <div class="flex flex-wrap items-center gap-1.5">
-                                                                        <For
-                                                                            each={
-                                                                                skillView()
-                                                                                    .activeSequence ??
-                                                                                []
-                                                                            }
-                                                                        >
-                                                                            {(
-                                                                                slot,
-                                                                                idx,
-                                                                            ) => {
-                                                                                const lvl =
-                                                                                    () =>
-                                                                                        idx() +
-                                                                                        1;
-                                                                                return (
-                                                                                    <div
-                                                                                        class={cn(
-                                                                                            "relative w-7 h-7 rounded-md border flex flex-col items-center justify-center leading-none tabular-nums",
-                                                                                            SKILL_CHIP_STYLES[
-                                                                                                slot
-                                                                                            ],
-                                                                                            pivotLevels().has(
-                                                                                                lvl(),
-                                                                                            ) &&
-                                                                                                "ring-1 ring-amber-400/70",
-                                                                                        )}
-                                                                                    >
-                                                                                        <span class="text-[8px] text-zinc-400">
-                                                                                            {lvl()}
-                                                                                        </span>
-                                                                                        <span class="text-[11px] font-bold">
-                                                                                            {
-                                                                                                slot
-                                                                                            }
-                                                                                        </span>
-                                                                                    </div>
-                                                                                );
-                                                                            }}
-                                                                        </For>
-                                                                    </div>
-                                                                </Show>
-
-                                                                <Show
-                                                                    when={
-                                                                        (res()
-                                                                            .snapshot
-                                                                            .skillMaxOrders
-                                                                            ?.length ??
-                                                                            0) >
-                                                                        1
-                                                                    }
-                                                                >
-                                                                    <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/[0.06]">
-                                                                        <span class="text-[11px] text-zinc-500">
-                                                                            Alt:
-                                                                        </span>
-                                                                        <For
-                                                                            each={
-                                                                                res()
-                                                                                    .snapshot
-                                                                                    .skillMaxOrders
-                                                                            }
-                                                                        >
-                                                                            {(
-                                                                                order,
-                                                                                idx,
-                                                                            ) => (
-                                                                                <Show
-                                                                                    when={
-                                                                                        idx() !==
-                                                                                        skillView()
-                                                                                            .activeIndex
-                                                                                    }
-                                                                                >
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={() =>
-                                                                                            setSkillMaxIndex(
-                                                                                                idx(),
-                                                                                            )
-                                                                                        }
-                                                                                        class="px-2 py-0.5 rounded bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-[11px] tabular-nums transition-colors cursor-pointer"
-                                                                                    >
-                                                                                        <For
-                                                                                            each={
-                                                                                                order.order
-                                                                                            }
-                                                                                        >
-                                                                                            {(
-                                                                                                s,
-                                                                                                si,
-                                                                                            ) => (
-                                                                                                <>
-                                                                                                    <Show
-                                                                                                        when={
-                                                                                                            si() >
-                                                                                                            0
-                                                                                                        }
-                                                                                                    >
-                                                                                                        <span class="text-zinc-500 mx-0.5">
-                                                                                                            &gt;
-                                                                                                        </span>
-                                                                                                    </Show>
-                                                                                                    <span
-                                                                                                        class={
-                                                                                                            SKILL_LETTER_TEXT_COLORS[
-                                                                                                                s
-                                                                                                            ] ??
-                                                                                                            "text-zinc-200"
-                                                                                                        }
-                                                                                                    >
-                                                                                                        {
-                                                                                                            s
-                                                                                                        }
-                                                                                                    </span>
-                                                                                                </>
-                                                                                            )}
-                                                                                        </For>{" "}
-                                                                                        <span class="text-zinc-400">
-                                                                                            {formatPct(
-                                                                                                order.winrate,
-                                                                                            )}
-                                                                                        </span>
-                                                                                    </button>
-                                                                                </Show>
-                                                                            )}
-                                                                        </For>
-                                                                    </div>
-                                                                </Show>
-                                                            </div>
-                                                        </Show>
-                                                    );
-                                                })()}
-                                            </div>
-
-                                            {/* Right: Core Build Paths & Situational Items */}
-                                            <div class="lg:col-span-7 space-y-3 min-w-0">
-                                                <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2 min-w-0">
-                                                    <div class="flex items-center gap-1.5">
-                                                        <h3 class="text-xs font-semibold text-zinc-300">
-                                                            Core Build Paths
-                                                        </h3>
-                                                        <InfoTooltip
-                                                            placement="right"
-                                                            content={
-                                                                <div class="max-w-xs text-xs text-zinc-200 leading-snug">
-                                                                    Most common
-                                                                    first 3
-                                                                    Arena
-                                                                    purchases
-                                                                    (includes
-                                                                    Round-1
-                                                                    boots and
-                                                                    Anvils when
-                                                                    meta).
-                                                                </div>
-                                                            }
-                                                        />
-                                                    </div>
-                                                    <div class="flex flex-col divide-y divide-white/[0.05]">
-                                                        <For
-                                                            each={res().snapshot.coreBuilds.slice(
-                                                                0,
-                                                                5,
-                                                            )}
-                                                        >
-                                                            {(core, idx) => {
-                                                                const badges =
-                                                                    createMemo(
-                                                                        () =>
-                                                                            renderCoreBadges(
-                                                                                res()
-                                                                                    .snapshot
-                                                                                    .coreBuilds,
-                                                                            ),
-                                                                    );
-                                                                const badge =
-                                                                    () =>
-                                                                        badges()[
-                                                                            idx()
-                                                                        ]!;
-                                                                return (
-                                                                    <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2 py-2 first:pt-0.5 last:pb-0 min-w-0">
-                                                                        <div class="flex items-center gap-3 min-w-0">
-                                                                            <span
-                                                                                class={cn(
-                                                                                    "w-20 text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap",
-                                                                                    badge()
-                                                                                        .classes,
-                                                                                )}
-                                                                            >
-                                                                                {
-                                                                                    badge()
-                                                                                        .text
-                                                                                }
-                                                                            </span>
-                                                                            <div class="flex items-center gap-1.5 shrink-0">
-                                                                                <For
-                                                                                    each={
-                                                                                        core.itemIds
-                                                                                    }
-                                                                                >
-                                                                                    {(
-                                                                                        id,
-                                                                                        ii,
-                                                                                    ) => (
-                                                                                        <>
-                                                                                            <Show
-                                                                                                when={
-                                                                                                    ii() >
-                                                                                                    0
-                                                                                                }
-                                                                                            >
-                                                                                                <span class="text-zinc-500 text-xs">
-                                                                                                    &rarr;
-                                                                                                </span>
-                                                                                            </Show>
-                                                                                            <ArenaItemIcon
-                                                                                                itemId={
-                                                                                                    id
-                                                                                                }
-                                                                                                inventoryIds={activeInventoryIds()}
-                                                                                                itemMeta={arenaItemMeta()}
-                                                                                                ddragonVersion={ddragonVersion()}
-                                                                                                sizeClass="w-9 h-9"
-                                                                                            />
-                                                                                        </>
-                                                                                    )}
-                                                                                </For>
-                                                                            </div>
-                                                                        </div>
-                                                                        <div class="flex items-center gap-4 shrink-0 ml-auto tabular-nums">
-                                                                            <div class="text-right leading-tight">
-                                                                                <div class="text-xs text-zinc-300">
-                                                                                    {formatPct(
-                                                                                        core.pickrate,
-                                                                                    )}{" "}
-                                                                                    PR
-                                                                                </div>
-                                                                                <div class="text-[10px] text-zinc-500">
-                                                                                    {formatCompactGames(
-                                                                                        core.games,
-                                                                                    )}{" "}
-                                                                                    games
-                                                                                </div>
-                                                                            </div>
-                                                                            <div
-                                                                                class={cn(
-                                                                                    "text-sm font-semibold min-w-[50px] text-right",
-                                                                                    getArenaWrClass(
-                                                                                        core.winrate,
-                                                                                    ),
-                                                                                )}
-                                                                            >
-                                                                                {formatPct(
-                                                                                    core.winrate,
-                                                                                )}
-                                                                            </div>
-                                                                        </div>
-                                                                    </div>
-                                                                );
-                                                            }}
-                                                        </For>
-                                                    </div>
-                                                </div>
-
-                                                <Show
-                                                    when={
-                                                        res().snapshot
-                                                            .situational
-                                                            .length > 0
-                                                    }
-                                                >
-                                                    <div class="space-y-2 min-w-0">
-                                                        <h3 class="text-xs font-semibold text-zinc-300 px-0.5">
-                                                            Situational &amp;
-                                                            Late Items
-                                                        </h3>
-                                                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                                            <For
-                                                                each={res().snapshot.situational.slice(
-                                                                    0,
-                                                                    6,
-                                                                )}
                                                             >
-                                                                {(item) => (
-                                                                    <div class="bg-[#101218] border border-white/[0.06] rounded-lg px-2.5 py-2 flex items-center gap-2 min-w-0">
-                                                                        <ArenaItemIcon
-                                                                            itemId={
-                                                                                item.itemId
-                                                                            }
-                                                                            inventoryIds={activeInventoryIds()}
-                                                                            itemMeta={arenaItemMeta()}
-                                                                            ddragonVersion={ddragonVersion()}
-                                                                            sizeClass="w-8 h-8 rounded-md"
-                                                                        />
-                                                                        <div class="min-w-0 flex-1">
-                                                                            <div class="text-xs font-medium text-zinc-100 truncate">
-                                                                                {arenaItemMeta()[
-                                                                                    item
-                                                                                        .itemId
-                                                                                ]
-                                                                                    ?.name ??
-                                                                                    item.itemId}
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label="Clear prismatic search"
+                                                                    onClick={() =>
+                                                                        setArenaPrismaticQuery(
+                                                                            "",
+                                                                        )
+                                                                    }
+                                                                    class="text-zinc-400 hover:text-zinc-100"
+                                                                >
+                                                                    <Icon
+                                                                        path={
+                                                                            xMark
+                                                                        }
+                                                                        class="w-3 h-3"
+                                                                    />
+                                                                </button>
+                                                            </Show>
+                                                        </div>
+                                                    </div>
+
+                                                    <Show
+                                                        when={
+                                                            displayedPrismatics()
+                                                                .length > 0
+                                                        }
+                                                        fallback={
+                                                            <div class="py-4 text-center text-xs text-zinc-500">
+                                                                No matching
+                                                                Prismatic items.
+                                                            </div>
+                                                        }
+                                                    >
+                                                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                            <For
+                                                                each={displayedPrismatics()}
+                                                            >
+                                                                {(item) => {
+                                                                    const itemName =
+                                                                        () =>
+                                                                            arenaItemMeta()[
+                                                                                item
+                                                                                    .itemId
+                                                                            ]
+                                                                                ?.name ??
+                                                                            `Item ${item.itemId}`;
+                                                                    return (
+                                                                        <div
+                                                                            data-tooltip-delay="100"
+                                                                            class={cn(
+                                                                                "rounded-lg bg-[#151220] border border-violet-400/16 hover:border-violet-400/38 px-2.5 py-1.5 flex items-center gap-2 min-w-0 transition-colors",
+                                                                                item.isLowSample &&
+                                                                                    "opacity-85",
+                                                                            )}
+                                                                            // @ts-ignore
+                                                                            use:tooltip={{
+                                                                                content:
+                                                                                    () => (
+                                                                                        <span class="block text-xs text-zinc-100 tabular-nums">
+                                                                                            <span class="font-semibold">
+                                                                                                {itemName()}
+                                                                                            </span>
+                                                                                            {item.isLowSample
+                                                                                                ? " · Low sample"
+                                                                                                : ""}
+                                                                                            <br />
+                                                                                            Adj.
+                                                                                            WR{" "}
+                                                                                            {formatPct(
+                                                                                                item.winrate,
+                                                                                            )}{" "}
+                                                                                            (Raw{" "}
+                                                                                            {formatPct(
+                                                                                                item.rawWinrate,
+                                                                                            )}
+                                                                                            ) ·{" "}
+                                                                                            {item.games.toLocaleString()}{" "}
+                                                                                            games
+                                                                                        </span>
+                                                                                    ),
+                                                                            }}
+                                                                        >
+                                                                            <ArenaItemIcon
+                                                                                itemId={
+                                                                                    item.itemId
+                                                                                }
+                                                                                inventoryIds={activeInventoryIds()}
+                                                                                itemMeta={arenaItemMeta()}
+                                                                                ddragonVersion={ddragonVersion()}
+                                                                                sizeClass="w-8 h-8"
+                                                                            />
+                                                                            <div class="min-w-0 flex-1">
+                                                                                <div class="flex items-center gap-1 min-w-0">
+                                                                                    <span class="text-xs font-medium text-zinc-100 truncate">
+                                                                                        {itemName()}
+                                                                                    </span>
+                                                                                    <Show
+                                                                                        when={
+                                                                                            item.isLowSample
+                                                                                        }
+                                                                                    >
+                                                                                        <span class="px-1 py-0 rounded bg-amber-500/12 border border-amber-400/30 text-[9px] font-semibold text-amber-300 leading-tight shrink-0">
+                                                                                            Low
+                                                                                        </span>
+                                                                                    </Show>
+                                                                                </div>
                                                                             </div>
-                                                                            <div class="text-[10.5px] tabular-nums flex items-center gap-1">
-                                                                                <span
+                                                                            <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
+                                                                                <div class="text-right leading-tight">
+                                                                                    <div class="text-[11px] text-zinc-300 whitespace-nowrap">
+                                                                                        {formatPct(
+                                                                                            item.pickrate,
+                                                                                        )}{" "}
+                                                                                        PR
+                                                                                    </div>
+                                                                                    <div class="text-[10px] text-zinc-500 whitespace-nowrap">
+                                                                                        {formatCompactGames(
+                                                                                            item.games,
+                                                                                        )}{" "}
+                                                                                        games
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div
                                                                                     class={cn(
-                                                                                        "font-medium",
+                                                                                        "text-[13px] font-semibold min-w-[44px] text-right whitespace-nowrap",
                                                                                         getArenaWrClass(
                                                                                             item.winrate,
                                                                                         ),
@@ -2169,24 +1559,732 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                                                     {formatPct(
                                                                                         item.winrate,
                                                                                     )}
-                                                                                </span>
-                                                                                <span class="text-zinc-500">
-                                                                                    ·
-                                                                                </span>
-                                                                                <span class="text-zinc-400">
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+                                                                    );
+                                                                }}
+                                                            </For>
+                                                        </div>
+
+                                                        <Show
+                                                            when={
+                                                                !arenaPrismaticQuery().trim() &&
+                                                                filteredPrismatics()
+                                                                    .length >
+                                                                    ARENA_DEFAULT_VISIBLE_PRISMATICS
+                                                            }
+                                                        >
+                                                            <div class="flex justify-center pt-0.5">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        setShowAllPrismatics(
+                                                                            (
+                                                                                v,
+                                                                            ) =>
+                                                                                !v,
+                                                                        )
+                                                                    }
+                                                                    class="h-7 px-3 rounded-md bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-[11px] font-medium text-zinc-300 transition-colors cursor-pointer"
+                                                                >
+                                                                    {showAllPrismatics()
+                                                                        ? `Show top ${ARENA_DEFAULT_VISIBLE_PRISMATICS}`
+                                                                        : `Show more (${filteredPrismatics().length})`}
+                                                                </button>
+                                                            </div>
+                                                        </Show>
+                                                    </Show>
+                                                </section>
+                                            </Show>
+
+                                            {/* Core Build Paths (Anvil-capped max 1, shrunk vs Core mean) */}
+                                            <section class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2 min-w-0">
+                                                <div class="flex items-center gap-1.5">
+                                                    <h3 class="text-xs font-semibold text-zinc-200">
+                                                        Core Build Paths
+                                                    </h3>
+                                                    <InfoTooltip
+                                                        placement="right"
+                                                        content={
+                                                            <div class="max-w-xs text-xs text-zinc-200 leading-snug">
+                                                                Top 3-item Arena
+                                                                paths with
+                                                                Bayesian
+                                                                shrinkage
+                                                                calibrated
+                                                                against this
+                                                                champion&apos;s
+                                                                core mean (at
+                                                                most 1 Anvil
+                                                                gamble path).
+                                                            </div>
+                                                        }
+                                                    />
+                                                </div>
+                                                <Show
+                                                    when={
+                                                        evaluatedCoreBuilds()
+                                                            .length > 0
+                                                    }
+                                                    fallback={
+                                                        <p class="text-xs text-zinc-500">
+                                                            No core build paths
+                                                            recorded.
+                                                        </p>
+                                                    }
+                                                >
+                                                    <div class="flex flex-col divide-y divide-white/[0.05]">
+                                                        <For
+                                                            each={evaluatedCoreBuilds()}
+                                                        >
+                                                            {(core) => (
+                                                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 py-2 first:pt-0.5 last:pb-0 min-w-0">
+                                                                    <div class="flex items-center gap-2.5 min-w-0">
+                                                                        <span
+                                                                            class={cn(
+                                                                                "w-[72px] text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap",
+                                                                                getBadgeStyle(
+                                                                                    core.badge,
+                                                                                ),
+                                                                            )}
+                                                                        >
+                                                                            {core.badge ===
+                                                                            "popular"
+                                                                                ? "Popular"
+                                                                                : core.badge ===
+                                                                                    "best_wr"
+                                                                                  ? "Best WR"
+                                                                                  : `#${core.rankNumber}`}
+                                                                        </span>
+                                                                        <div class="flex items-center gap-1.5 shrink-0">
+                                                                            <For
+                                                                                each={
+                                                                                    core.itemIds
+                                                                                }
+                                                                            >
+                                                                                {(
+                                                                                    id,
+                                                                                    ii,
+                                                                                ) => (
+                                                                                    <>
+                                                                                        <Show
+                                                                                            when={
+                                                                                                ii() >
+                                                                                                0
+                                                                                            }
+                                                                                        >
+                                                                                            <span class="text-zinc-500 text-xs">
+                                                                                                &rarr;
+                                                                                            </span>
+                                                                                        </Show>
+                                                                                        <ArenaItemIcon
+                                                                                            itemId={
+                                                                                                id
+                                                                                            }
+                                                                                            inventoryIds={activeInventoryIds()}
+                                                                                            itemMeta={arenaItemMeta()}
+                                                                                            ddragonVersion={ddragonVersion()}
+                                                                                            sizeClass="w-9 h-9"
+                                                                                        />
+                                                                                    </>
+                                                                                )}
+                                                                            </For>
+                                                                        </div>
+                                                                        <Show
+                                                                            when={
+                                                                                core.hasAnvil
+                                                                            }
+                                                                        >
+                                                                            <span class="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-400/25 text-[10px] font-medium text-amber-300 leading-none shrink-0">
+                                                                                Anvil
+                                                                            </span>
+                                                                        </Show>
+                                                                    </div>
+                                                                    <div
+                                                                        data-tooltip-delay="100"
+                                                                        class="flex items-center gap-4 shrink-0 ml-auto tabular-nums cursor-default"
+                                                                        // @ts-ignore
+                                                                        use:tooltip={{
+                                                                            content:
+                                                                                () => (
+                                                                                    <span class="block text-xs text-zinc-100 tabular-nums">
+                                                                                        Adj.
+                                                                                        WR{" "}
+                                                                                        {formatPct(
+                                                                                            core.winrate,
+                                                                                        )}{" "}
+                                                                                        (Raw{" "}
+                                                                                        {formatPct(
+                                                                                            core.rawWinrate,
+                                                                                        )}
+                                                                                        )
+                                                                                        <br />
+                                                                                        Core
+                                                                                        mean
+                                                                                        prior:{" "}
+                                                                                        {formatPct(
+                                                                                            core.priorWinrate,
+                                                                                        )}{" "}
+                                                                                        ·{" "}
+                                                                                        {core.games.toLocaleString()}{" "}
+                                                                                        games
+                                                                                    </span>
+                                                                                ),
+                                                                        }}
+                                                                    >
+                                                                        <div class="text-right leading-tight">
+                                                                            <div class="text-xs text-zinc-300 whitespace-nowrap">
+                                                                                {formatPct(
+                                                                                    core.pickrate,
+                                                                                )}{" "}
+                                                                                PR
+                                                                            </div>
+                                                                            <div class="text-[11px] text-zinc-500 whitespace-nowrap">
+                                                                                {formatCompactGames(
+                                                                                    core.games,
+                                                                                )}{" "}
+                                                                                games
+                                                                            </div>
+                                                                        </div>
+                                                                        <div
+                                                                            class={cn(
+                                                                                "text-sm font-semibold min-w-[50px] text-right whitespace-nowrap",
+                                                                                getArenaWrClass(
+                                                                                    core.winrate,
+                                                                                ),
+                                                                            )}
+                                                                        >
+                                                                            {formatPct(
+                                                                                core.winrate,
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </For>
+                                                    </div>
+                                                </Show>
+                                            </section>
+
+                                            {/* Boots & Situational Items (full-width 2-col cards for clean horizontal WR/PR alignment at 1024-1280px) */}
+                                            <section class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2 min-w-0">
+                                                <h3 class="text-xs font-semibold text-zinc-200">
+                                                    Boots
+                                                </h3>
+                                                <Show
+                                                    when={
+                                                        evaluatedBoots()
+                                                            .length > 0
+                                                    }
+                                                    fallback={
+                                                        <p class="text-xs text-zinc-500">
+                                                            —
+                                                        </p>
+                                                    }
+                                                >
+                                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                        <For
+                                                            each={evaluatedBoots()}
+                                                        >
+                                                            {(boot) => (
+                                                                <div class="rounded-lg bg-[#151821] border border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                                                                    <div class="flex items-center gap-2 min-w-0">
+                                                                        <ArenaItemIcon
+                                                                            itemId={
+                                                                                boot.itemId
+                                                                            }
+                                                                            inventoryIds={activeInventoryIds()}
+                                                                            itemMeta={arenaItemMeta()}
+                                                                            ddragonVersion={ddragonVersion()}
+                                                                            sizeClass="w-8 h-8"
+                                                                        />
+                                                                        <span class="text-xs text-zinc-200 truncate">
+                                                                            {arenaItemMeta()[
+                                                                                boot
+                                                                                    .itemId
+                                                                            ]
+                                                                                ?.name ??
+                                                                                boot.itemId}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div
+                                                                        data-tooltip-delay="100"
+                                                                        class="flex items-center gap-2.5 shrink-0 tabular-nums cursor-default"
+                                                                        // @ts-ignore
+                                                                        use:tooltip={{
+                                                                            content:
+                                                                                () => (
+                                                                                    <span class="block text-xs text-zinc-100 tabular-nums">
+                                                                                        Adj.{" "}
+                                                                                        {formatPct(
+                                                                                            boot.winrate,
+                                                                                        )}{" "}
+                                                                                        (Raw{" "}
+                                                                                        {formatPct(
+                                                                                            boot.rawWinrate,
+                                                                                        )}
+                                                                                        ) ·{" "}
+                                                                                        {boot.games.toLocaleString()}{" "}
+                                                                                        g
+                                                                                    </span>
+                                                                                ),
+                                                                        }}
+                                                                    >
+                                                                        <div class="text-right leading-tight">
+                                                                            <div class="text-[11px] text-zinc-300 whitespace-nowrap">
+                                                                                {formatPct(
+                                                                                    boot.pickrate,
+                                                                                )}{" "}
+                                                                                PR
+                                                                            </div>
+                                                                            <div class="text-[10px] text-zinc-500 whitespace-nowrap">
+                                                                                {formatCompactGames(
+                                                                                    boot.games,
+                                                                                )}{" "}
+                                                                                games
+                                                                            </div>
+                                                                        </div>
+                                                                        <div
+                                                                            class={cn(
+                                                                                "text-[13px] font-semibold min-w-[44px] text-right whitespace-nowrap",
+                                                                                getArenaWrClass(
+                                                                                    boot.winrate,
+                                                                                ),
+                                                                            )}
+                                                                        >
+                                                                            {formatPct(
+                                                                                boot.winrate,
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </For>
+                                                    </div>
+                                                </Show>
+                                            </section>
+
+                                            <section class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2 min-w-0">
+                                                <h3 class="text-xs font-semibold text-zinc-200">
+                                                    Situational Items
+                                                </h3>
+                                                <Show
+                                                    when={
+                                                        evaluatedSituational()
+                                                            .length > 0
+                                                    }
+                                                    fallback={
+                                                        <p class="text-xs text-zinc-500">
+                                                            —
+                                                        </p>
+                                                    }
+                                                >
+                                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                        <For
+                                                            each={evaluatedSituational()}
+                                                        >
+                                                            {(item) => {
+                                                                const itemName =
+                                                                    () =>
+                                                                        arenaItemMeta()[
+                                                                            item
+                                                                                .itemId
+                                                                        ]
+                                                                            ?.name ??
+                                                                        `Item ${item.itemId}`;
+                                                                return (
+                                                                    <div
+                                                                        data-tooltip-delay="100"
+                                                                        class="rounded-lg bg-[#151821] border border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
+                                                                        // @ts-ignore
+                                                                        use:tooltip={{
+                                                                            content:
+                                                                                () => (
+                                                                                    <span class="block text-xs text-zinc-100 tabular-nums">
+                                                                                        <span class="font-semibold">
+                                                                                            {itemName()}
+                                                                                        </span>
+                                                                                        <br />
+                                                                                        Adj.{" "}
+                                                                                        {formatPct(
+                                                                                            item.winrate,
+                                                                                        )}{" "}
+                                                                                        (Raw{" "}
+                                                                                        {formatPct(
+                                                                                            item.rawWinrate,
+                                                                                        )}
+                                                                                        ) ·{" "}
+                                                                                        {item.games.toLocaleString()}{" "}
+                                                                                        g
+                                                                                    </span>
+                                                                                ),
+                                                                        }}
+                                                                    >
+                                                                        <div class="flex items-center gap-2 min-w-0">
+                                                                            <ArenaItemIcon
+                                                                                itemId={
+                                                                                    item.itemId
+                                                                                }
+                                                                                inventoryIds={activeInventoryIds()}
+                                                                                itemMeta={arenaItemMeta()}
+                                                                                ddragonVersion={ddragonVersion()}
+                                                                                sizeClass="w-8 h-8"
+                                                                            />
+                                                                            <span class="text-xs text-zinc-200 truncate">
+                                                                                {itemName()}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
+                                                                            <div class="text-right leading-tight">
+                                                                                <div class="text-[11px] text-zinc-300 whitespace-nowrap">
                                                                                     {formatPct(
                                                                                         item.pickrate,
-                                                                                    )}
-                                                                                </span>
+                                                                                    )}{" "}
+                                                                                    PR
+                                                                                </div>
+                                                                                <div class="text-[10px] text-zinc-500 whitespace-nowrap">
+                                                                                    {formatCompactGames(
+                                                                                        item.games,
+                                                                                    )}{" "}
+                                                                                    games
+                                                                                </div>
+                                                                            </div>
+                                                                            <div
+                                                                                class={cn(
+                                                                                    "text-[13px] font-semibold min-w-[44px] text-right whitespace-nowrap",
+                                                                                    getArenaWrClass(
+                                                                                        item.winrate,
+                                                                                    ),
+                                                                                )}
+                                                                            >
+                                                                                {formatPct(
+                                                                                    item.winrate,
+                                                                                )}
                                                                             </div>
                                                                         </div>
                                                                     </div>
+                                                                );
+                                                            }}
+                                                        </For>
+                                                    </div>
+                                                </Show>
+                                            </section>
+
+                                            {/* Skill Order (strictly NO SR static fallback) */}
+                                            <Show
+                                                when={
+                                                    skillView()?.activeOrder ||
+                                                    (skillView()?.activeSequence
+                                                        ?.length ?? 0) > 0
+                                                }
+                                            >
+                                                <section class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 space-y-2.5 min-w-0">
+                                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                                        <div class="flex items-center gap-2">
+                                                            <h3 class="text-xs font-semibold text-zinc-200">
+                                                                Skill Max
+                                                            </h3>
+                                                            <div class="flex items-center gap-1.5">
+                                                                <For
+                                                                    each={
+                                                                        skillView()
+                                                                            ?.activeOrder ??
+                                                                        []
+                                                                    }
+                                                                >
+                                                                    {(
+                                                                        slot,
+                                                                        idx,
+                                                                    ) => {
+                                                                        const spell =
+                                                                            () =>
+                                                                                selectedChampSpellsBySlot().get(
+                                                                                    slot,
+                                                                                );
+                                                                        const ability =
+                                                                            () =>
+                                                                                selectedChampAbilityMetaBySlot().get(
+                                                                                    slot,
+                                                                                );
+                                                                        const typedSlot =
+                                                                            () =>
+                                                                                (slot ===
+                                                                                    "Q" ||
+                                                                                slot ===
+                                                                                    "W" ||
+                                                                                slot ===
+                                                                                    "E" ||
+                                                                                slot ===
+                                                                                    "R"
+                                                                                    ? slot
+                                                                                    : "Q") as
+                                                                                    | "Q"
+                                                                                    | "W"
+                                                                                    | "E"
+                                                                                    | "R";
+                                                                        return (
+                                                                            <>
+                                                                                <Show
+                                                                                    when={
+                                                                                        idx() >
+                                                                                        0
+                                                                                    }
+                                                                                >
+                                                                                    <span class="text-zinc-500 text-xs">
+                                                                                        &rarr;
+                                                                                    </span>
+                                                                                </Show>
+                                                                                <Show
+                                                                                    when={spell()}
+                                                                                    fallback={
+                                                                                        <span class="w-7 h-7 rounded-md border border-white/[0.11] bg-[#171A23] flex items-center justify-center text-xs font-semibold text-zinc-100">
+                                                                                            {
+                                                                                                slot
+                                                                                            }
+                                                                                        </span>
+                                                                                    }
+                                                                                >
+                                                                                    {(
+                                                                                        s,
+                                                                                    ) => (
+                                                                                        <div
+                                                                                            data-tooltip-delay="100"
+                                                                                            class="relative w-7 h-7 rounded-md overflow-hidden border border-white/[0.11] bg-[#090A0E] shrink-0"
+                                                                                            // @ts-ignore
+                                                                                            use:tooltip={{
+                                                                                                variant:
+                                                                                                    "rich",
+                                                                                                placement:
+                                                                                                    "top",
+                                                                                                content:
+                                                                                                    () => (
+                                                                                                        <AbilityRichTooltipContent
+                                                                                                            slot={typedSlot()}
+                                                                                                            name={
+                                                                                                                ability()
+                                                                                                                    ?.name ??
+                                                                                                                s()
+                                                                                                                    .name
+                                                                                                            }
+                                                                                                            icon={
+                                                                                                                ability()
+                                                                                                                    ?.icon ??
+                                                                                                                s()
+                                                                                                                    .icon
+                                                                                                            }
+                                                                                                            ddragonVersion={ddragonVersion()}
+                                                                                                            cooldownBurn={
+                                                                                                                ability()
+                                                                                                                    ?.cooldownBurn
+                                                                                                            }
+                                                                                                            costBurn={
+                                                                                                                ability()
+                                                                                                                    ?.costBurn
+                                                                                                            }
+                                                                                                            rangeBurn={
+                                                                                                                ability()
+                                                                                                                    ?.rangeBurn
+                                                                                                            }
+                                                                                                            description={
+                                                                                                                ability()
+                                                                                                                    ?.description
+                                                                                                            }
+                                                                                                        />
+                                                                                                    ),
+                                                                                            }}
+                                                                                        >
+                                                                                            <img
+                                                                                                src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${s().icon}`}
+                                                                                                alt={
+                                                                                                    s()
+                                                                                                        .name
+                                                                                                }
+                                                                                                class="w-full h-full object-cover"
+                                                                                            />
+                                                                                            <span class="absolute bottom-0 right-0 px-1 py-0 text-[9px] font-bold leading-tight bg-black/85 text-zinc-100 rounded-tl">
+                                                                                                {
+                                                                                                    slot
+                                                                                                }
+                                                                                            </span>
+                                                                                        </div>
+                                                                                    )}
+                                                                                </Show>
+                                                                            </>
+                                                                        );
+                                                                    }}
+                                                                </For>
+                                                            </div>
+                                                        </div>
+                                                        <Show
+                                                            when={
+                                                                skillView()
+                                                                    ?.activeStat
+                                                            }
+                                                        >
+                                                            {(stat) => (
+                                                                <span class="text-xs tabular-nums text-zinc-400">
+                                                                    <span
+                                                                        class={cn(
+                                                                            "font-semibold",
+                                                                            getArenaWrClass(
+                                                                                stat()
+                                                                                    .winrate,
+                                                                            ),
+                                                                        )}
+                                                                    >
+                                                                        {formatPct(
+                                                                            stat()
+                                                                                .winrate,
+                                                                        )}
+                                                                    </span>{" "}
+                                                                    (
+                                                                    {formatPct(
+                                                                        stat()
+                                                                            .pickrate,
+                                                                    )}
+                                                                    )
+                                                                </span>
+                                                            )}
+                                                        </Show>
+                                                    </div>
+
+                                                    <Show
+                                                        when={
+                                                            (skillView()
+                                                                ?.activeSequence
+                                                                ?.length ?? 0) >
+                                                            0
+                                                        }
+                                                    >
+                                                        <div class="flex flex-wrap items-center gap-1.5">
+                                                            <For
+                                                                each={
+                                                                    skillView()
+                                                                        ?.activeSequence ??
+                                                                    []
+                                                                }
+                                                            >
+                                                                {(slot, idx) => {
+                                                                    const lvl =
+                                                                        () =>
+                                                                            idx() +
+                                                                            1;
+                                                                    return (
+                                                                        <div
+                                                                            class={cn(
+                                                                                "relative w-7 h-7 rounded-md border flex flex-col items-center justify-center leading-none tabular-nums",
+                                                                                SKILL_CHIP_STYLES[
+                                                                                    slot
+                                                                                ],
+                                                                                skillPivotLevels().has(
+                                                                                    lvl(),
+                                                                                ) &&
+                                                                                    "ring-1 ring-amber-400/70",
+                                                                            )}
+                                                                        >
+                                                                            <span class="text-[8px] text-zinc-400">
+                                                                                {lvl()}
+                                                                            </span>
+                                                                            <span class="text-[11px] font-bold">
+                                                                                {
+                                                                                    slot
+                                                                                }
+                                                                            </span>
+                                                                        </div>
+                                                                    );
+                                                                }}
+                                                            </For>
+                                                        </div>
+                                                    </Show>
+
+                                                    <Show
+                                                        when={
+                                                            (res().snapshot
+                                                                .skillMaxOrders
+                                                                ?.length ?? 0) >
+                                                            1
+                                                        }
+                                                    >
+                                                        <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/[0.06]">
+                                                            <span class="text-[11px] text-zinc-500">
+                                                                Alt:
+                                                            </span>
+                                                            <For
+                                                                each={
+                                                                    res()
+                                                                        .snapshot
+                                                                        .skillMaxOrders
+                                                                }
+                                                            >
+                                                                {(
+                                                                    order,
+                                                                    idx,
+                                                                ) => (
+                                                                    <Show
+                                                                        when={
+                                                                            idx() !==
+                                                                            skillView()
+                                                                                ?.activeIndex
+                                                                        }
+                                                                    >
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() =>
+                                                                                setSkillMaxIndex(
+                                                                                    idx(),
+                                                                                )
+                                                                            }
+                                                                            class="px-2 py-0.5 rounded bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-[11px] tabular-nums transition-colors cursor-pointer"
+                                                                        >
+                                                                            <For
+                                                                                each={
+                                                                                    order.order
+                                                                                }
+                                                                            >
+                                                                                {(
+                                                                                    s,
+                                                                                    si,
+                                                                                ) => (
+                                                                                    <>
+                                                                                        <Show
+                                                                                            when={
+                                                                                                si() >
+                                                                                                0
+                                                                                            }
+                                                                                        >
+                                                                                            <span class="text-zinc-500 mx-0.5">
+                                                                                                &gt;
+                                                                                            </span>
+                                                                                        </Show>
+                                                                                        <span
+                                                                                            class={
+                                                                                                SKILL_LETTER_TEXT_COLORS[
+                                                                                                    s
+                                                                                                ] ??
+                                                                                                "text-zinc-200"
+                                                                                            }
+                                                                                        >
+                                                                                            {
+                                                                                                s
+                                                                                            }
+                                                                                        </span>
+                                                                                    </>
+                                                                                )}
+                                                                            </For>{" "}
+                                                                            <span class="text-zinc-400">
+                                                                                {formatPct(
+                                                                                    order.winrate,
+                                                                                )}
+                                                                            </span>
+                                                                        </button>
+                                                                    </Show>
                                                                 )}
                                                             </For>
                                                         </div>
-                                                    </div>
-                                                </Show>
-                                            </div>
+                                                    </Show>
+                                                </section>
+                                            </Show>
                                         </div>
                                     </div>
                                 )}

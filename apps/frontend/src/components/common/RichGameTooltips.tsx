@@ -1,4 +1,4 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import { evaluateItemRecipe } from "@shakedown/core/src/builds/itemBuilds";
@@ -376,22 +376,33 @@ export function ArenaAugmentRichTooltipContent(props: {
     iconUrl: string;
     description?: string;
     winrate: number;
+    rawWinrate?: number;
+    isLowSample?: boolean;
     delta: number;
     pickrate: number;
     games: number;
     slots?: readonly [number, number, number, number];
 }) {
+    const [iconFailed, setIconFailed] = createSignal(false);
+    createEffect(() => {
+        void props.iconUrl;
+        setIconFailed(false);
+    });
     const rarityBadge = () =>
         AUGMENT_RARITY_BADGE[props.rarity] ?? AUGMENT_RARITY_BADGE.silver!;
     const deltaPct = () => props.delta * 100;
     const totalSlotPicks = () =>
         props.slots ? props.slots.reduce((a, b) => a + b, 0) : 0;
+    const showShrinkageLine = () =>
+        props.isLowSample ||
+        (props.rawWinrate !== undefined &&
+            Math.abs(props.rawWinrate - props.winrate) >= 0.004);
 
     return (
         <div class="flex flex-col gap-2 min-w-[230px] max-w-[335px] text-xs font-body">
             <div class="flex items-start gap-2.5 border-b border-white/10 pb-2">
                 <Show
-                    when={props.iconUrl}
+                    when={props.iconUrl && !iconFailed()}
                     fallback={
                         <div class="w-9 h-9 rounded-md border border-white/15 bg-neutral-950 flex items-center justify-center text-[11px] font-bold text-zinc-300 shrink-0">
                             {props.name.slice(0, 2).toUpperCase()}
@@ -401,6 +412,7 @@ export function ArenaAugmentRichTooltipContent(props: {
                     <img
                         src={props.iconUrl}
                         alt={props.name}
+                        onError={() => setIconFailed(true)}
                         class="w-9 h-9 rounded-md border border-white/20 bg-neutral-950 object-contain p-0.5 shrink-0"
                     />
                 </Show>
@@ -417,6 +429,11 @@ export function ArenaAugmentRichTooltipContent(props: {
                         >
                             {rarityBadge().label}
                         </span>
+                        <Show when={props.isLowSample}>
+                            <span class="px-1.5 py-0.5 rounded border bg-amber-500/12 border-amber-400/35 text-amber-300 text-[10px] font-semibold leading-none">
+                                Low sample
+                            </span>
+                        </Show>
                         <span class="text-[10px] text-neutral-400 tabular-nums">
                             {props.games.toLocaleString()} picks
                         </span>
@@ -424,29 +441,45 @@ export function ArenaAugmentRichTooltipContent(props: {
                 </div>
             </div>
 
-            <div class="flex items-center justify-between gap-3 bg-white/[0.04] border border-white/10 rounded px-2.5 py-1.5 tabular-nums text-[11px]">
-                <div>
-                    <span class="text-neutral-400">Top-3 WR </span>
-                    <span class="font-semibold text-neutral-100">
-                        {(props.winrate * 100).toFixed(1)}%
-                    </span>
+            <div class="flex flex-col gap-1 bg-white/[0.04] border border-white/10 rounded px-2.5 py-1.5 tabular-nums text-[11px]">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <span class="text-neutral-400">
+                            {showShrinkageLine() ? "Adj. WR " : "Top-3 WR "}
+                        </span>
+                        <span class="font-semibold text-neutral-100">
+                            {(props.winrate * 100).toFixed(1)}%
+                        </span>
+                    </div>
+                    <div
+                        class={cn(
+                            "font-semibold",
+                            deltaPct() >= 0.05
+                                ? "text-emerald-400"
+                                : deltaPct() <= -0.05
+                                  ? "text-rose-400"
+                                  : "text-neutral-400",
+                        )}
+                    >
+                        {deltaPct() > 0 ? "+" : ""}
+                        {deltaPct().toFixed(1)}%
+                    </div>
+                    <div class="text-neutral-300">
+                        {(props.pickrate * 100).toFixed(1)}% PR
+                    </div>
                 </div>
-                <div
-                    class={cn(
-                        "font-semibold",
-                        deltaPct() >= 0.05
-                            ? "text-emerald-400"
-                            : deltaPct() <= -0.05
-                              ? "text-rose-400"
-                              : "text-neutral-400",
-                    )}
-                >
-                    {deltaPct() > 0 ? "+" : ""}
-                    {deltaPct().toFixed(1)}%
-                </div>
-                <div class="text-neutral-300">
-                    {(props.pickrate * 100).toFixed(1)}% PR
-                </div>
+                <Show when={showShrinkageLine() && props.rawWinrate !== undefined}>
+                    <div class="text-[10px] text-neutral-400 border-t border-white/[0.07] pt-1 flex items-center justify-between gap-2">
+                        <span>
+                            Raw:{" "}
+                            <span class="text-neutral-200 font-medium">
+                                {(props.rawWinrate! * 100).toFixed(1)}%
+                            </span>{" "}
+                            · Bayesian-adjusted
+                        </span>
+                        <span>{props.games.toLocaleString()}g</span>
+                    </div>
+                </Show>
             </div>
 
             <Show when={props.description}>

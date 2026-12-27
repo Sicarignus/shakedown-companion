@@ -33,6 +33,12 @@ import {
     loadRemoteBitmap,
     saveRenderedCanvasPng,
 } from "./pngExport";
+import {
+    SCALING_BUCKET_SHORT_LABELS,
+    type ScalingBadgeTone,
+    analyzeScalingCurve,
+    formatScalingPhaseLabels,
+} from "./scalingCurve";
 import { formatPatch } from "./strings";
 
 export type DraftCardRenderInput = {
@@ -784,9 +790,37 @@ async function renderDraftCardCanvas(
     );
 
     const tempo = scalingCurve.tempoCallout;
+    const scalingSummary = analyzeScalingCurve(scalingCurve);
+    const phaseLabels = formatScalingPhaseLabels();
     const hasCurve = scalingCurve.points.some(
         (p) => p.allyValidCount > 0 || p.enemyValidCount > 0,
     );
+
+    const scalingBadgeColors: Record<
+        ScalingBadgeTone,
+        { bg: string; border: string; text: string }
+    > = {
+        positive: {
+            bg: "rgba(59, 130, 246, 0.14)",
+            border: "rgba(96, 165, 250, 0.38)",
+            text: "#93C5FD",
+        },
+        danger: {
+            bg: "rgba(244, 63, 94, 0.14)",
+            border: "rgba(251, 113, 133, 0.38)",
+            text: "#FDA4AF",
+        },
+        mixed: {
+            bg: "rgba(245, 158, 11, 0.14)",
+            border: "rgba(251, 191, 36, 0.38)",
+            text: "#FCD34D",
+        },
+        neutral: {
+            bg: "#171A23",
+            border: "rgba(255, 255, 255, 0.09)",
+            text: "#D4D4D8",
+        },
+    };
 
     // Header Row (32px)
     const curveHeaderMidY = curveY + 17;
@@ -797,13 +831,39 @@ async function renderDraftCardCanvas(
     ctx.fillText("Power Curve", padX + 18, curveHeaderMidY);
     const titleW = ctx.measureText("Power Curve").width;
 
+    let afterTitleX = padX + 18 + titleW + 10;
+    if (hasCurve && scalingSummary.badgeLabel) {
+        const badgeText =
+            scalingSummary.breakpoints.length === 0 && scalingSummary.peakLabel
+                ? `${scalingSummary.badgeLabel} · ${scalingSummary.peakLabel}`
+                : scalingSummary.badgeLabel;
+        ctx.font = `600 10px ${FONT_SANS}`;
+        const bw = ctx.measureText(badgeText).width + 12;
+        const bStyle = scalingBadgeColors[scalingSummary.badgeTone];
+        fillStrokeRoundedRect(
+            ctx,
+            afterTitleX,
+            curveHeaderMidY - 8.5,
+            bw,
+            17,
+            4,
+            bStyle.bg,
+            bStyle.border,
+        );
+        ctx.fillStyle = bStyle.text;
+        ctx.textAlign = "center";
+        ctx.fillText(badgeText, afterTitleX + bw / 2, curveHeaderMidY + 0.5);
+        ctx.textAlign = "left";
+        afterTitleX += bw + 10;
+    }
+
     // Right-aligned Early / Mid / Late stats (measure first so headline truncates cleanly)
     let phaseStripLeftX = padX + contentW - 18;
     if (hasCurve) {
         const phases = [
-            { label: "Early (0–20m) ", val: tempo.earlyDeltaPct },
-            { label: "Mid (25–30m) ", val: tempo.midDeltaPct },
-            { label: "Late (35+m) ", val: tempo.lateDeltaPct },
+            { label: `${phaseLabels.early} `, val: tempo.earlyDeltaPct },
+            { label: `${phaseLabels.mid} `, val: tempo.midDeltaPct },
+            { label: `${phaseLabels.late} `, val: tempo.lateDeltaPct },
         ];
         const parts: { text: string; color: string; font: string; width: number }[] = [];
         for (let idx = 0; idx < phases.length; idx++) {
@@ -856,12 +916,12 @@ async function renderDraftCardCanvas(
     }
 
     if (hasCurve && tempo.headline) {
-        const headlineX = padX + 18 + titleW + 12;
+        const headlineX = afterTitleX;
         const maxHeadlineW = phaseStripLeftX - headlineX;
-        if (maxHeadlineW > 60) {
+        if (maxHeadlineW > 70) {
             ctx.textAlign = "left";
             ctx.fillStyle = "#9CA3AF";
-            ctx.font = `500 12px ${FONT_SANS}`;
+            ctx.font = `500 11.5px ${FONT_SANS}`;
             drawTruncatedText(
                 ctx,
                 tempo.headline,
@@ -891,7 +951,6 @@ async function renderDraftCardCanvas(
             curveY + 32 + (curveH - 32) / 2,
         );
     } else {
-        const bucketLabels = ["0–20m", "20–25m", "25–30m", "30–35m", "35+m"];
         const curvePts = scalingCurve.points.slice(0, 5);
         const vals = curvePts.map((p) => p.anchoredWinratePct);
 
@@ -923,7 +982,7 @@ async function renderDraftCardCanvas(
             x: plotLeft + xPadding + idx * stepX,
             y: valToY(p.anchoredWinratePct),
             val: p.anchoredWinratePct,
-            label: bucketLabels[idx] ?? `T${idx + 1}`,
+            label: SCALING_BUCKET_SHORT_LABELS[idx] ?? `T${idx + 1}`,
         }));
 
         // Faint horizontal gridlines (top, upper-mid, lower-mid, bottom)
@@ -1021,6 +1080,65 @@ async function renderDraftCardCanvas(
         drawHalf(true);
         drawHalf(false);
 
+        // 50% Breakpoint vertical dashed markers + ~XXm tag pills
+        for (const bp of scalingSummary.breakpoints) {
+            const low = Math.floor(bp.indexPos);
+            const high = Math.ceil(bp.indexPos);
+            const c0 = coords[Math.max(0, Math.min(coords.length - 1, low))];
+            const c1 = coords[Math.max(0, Math.min(coords.length - 1, high))];
+            if (!c0 || !c1) continue;
+            const frac = bp.indexPos - low;
+            const bx = c0.x + frac * (c1.x - c0.x);
+            const accent = bp.direction === "up" ? "#60A5FA" : "#F87171";
+            const strokeSoft =
+                bp.direction === "up"
+                    ? "rgba(96, 165, 250, 0.45)"
+                    : "rgba(248, 113, 113, 0.45)";
+
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = strokeSoft;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(bx, plotTop);
+            ctx.lineTo(bx, plotBottom);
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(bx, y50, 3.75, 0, Math.PI * 2);
+            ctx.fillStyle = "#101218";
+            ctx.fill();
+            ctx.lineWidth = 1.75;
+            ctx.strokeStyle = accent;
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.font = `600 9.5px ${FONT_SANS}`;
+            const tagW = ctx.measureText(bp.label).width + 9;
+            const tagH = 14;
+            const tagX = Math.max(
+                plotLeft + 2,
+                Math.min(plotRight - tagW - 2, bx - tagW / 2),
+            );
+            const tagY = Math.max(plotTop - 2, y50 - tagH - 6);
+            fillStrokeRoundedRect(
+                ctx,
+                tagX,
+                tagY,
+                tagW,
+                tagH,
+                4,
+                "rgba(16, 18, 24, 0.94)",
+                strokeSoft,
+            );
+            ctx.fillStyle = accent;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(bp.label, tagX + tagW / 2, tagY + tagH / 2 + 0.5);
+        }
+
         // 5 Data points & X-axis labels
         for (const pt of coords) {
             ctx.save();
@@ -1035,7 +1153,7 @@ async function renderDraftCardCanvas(
 
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.fillStyle = "#71717A";
+            ctx.fillStyle = "#9CA3AF";
             ctx.font = `500 10.5px ${FONT_SANS}`;
             ctx.fillText(pt.label, pt.x, plotBottom + 13);
         }

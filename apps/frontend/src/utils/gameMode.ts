@@ -107,6 +107,43 @@ export function isAramManualPickModeResolved(params: {
     );
 }
 
+export const ARENA_QUEUE_IDS = new Set([1700, 1710, 1750]);
+
+const EXPLICIT_UNSUPPORTED_QUEUE_IDS = new Set([
+    480, 490, 900, 1020, 1300, 1400, 1900, 2300, 2400,
+]);
+
+function isExplicitUnsupportedQueueId(qid: number): boolean {
+    if (EXPLICIT_UNSUPPORTED_QUEUE_IDS.has(qid)) return true;
+    if (qid >= 830 && qid <= 899) return true;
+    if (qid >= 1090 && qid <= 1220) return true;
+    return false;
+}
+
+/**
+ * Classifies Arena queue IDs (`1700`, `1710`, `1750`) and future `CHERRY` queues
+ * (e.g. `1760`) safely as `"arena"` while keeping explicitly blocked non-Arena queues rejected.
+ */
+export function isArenaQueueOrMode(params: {
+    queueId?: number | null;
+    rawGameMode?: string | null;
+}): boolean {
+    const qid =
+        params.queueId !== null &&
+        params.queueId !== undefined &&
+        params.queueId > 0
+            ? params.queueId
+            : null;
+    if (qid !== null && isExplicitUnsupportedQueueId(qid)) {
+        return false;
+    }
+    if (qid !== null && ARENA_QUEUE_IDS.has(qid)) {
+        return true;
+    }
+    const norm = params.rawGameMode?.trim().toUpperCase();
+    return norm === "CHERRY";
+}
+
 function isValidAppGameMode(value: unknown): value is AppGameMode {
     return (
         value === "sr" ||
@@ -119,6 +156,7 @@ function isValidAppGameMode(value: unknown): value is AppGameMode {
 /**
  * Resolves the automatically detected game mode using strict authority priority:
  * 1. LCU gameflow `modeMeta.resolvedMode` (authoritative; e.g. queueId 2400 Mayhem beats Live "ARAM")
+ *    — plus Arena allowlist parity for `1700`/`1710`/`1750` and `CHERRY` queues.
  * 2. Live Client API `detectedMode` (only when LCU has no resolved mode and phase !== "not_in_game")
  * 3. `null` when idle / outside an active match
  */
@@ -126,14 +164,45 @@ export function resolveDetectedGameMode(params: {
     lcuModeMeta?: LcuModeMeta | null;
     liveSnapshot?: LiveModeInput | null;
 }): AppGameMode | null {
-    const lcuResolved = params.lcuModeMeta?.resolvedMode;
+    const lcuMeta = params.lcuModeMeta;
+    const lcuResolved = lcuMeta?.resolvedMode;
     if (isValidAppGameMode(lcuResolved)) {
+        if (
+            lcuResolved === "unsupported" &&
+            isArenaQueueOrMode({
+                queueId: lcuMeta?.queueId,
+                rawGameMode: lcuMeta?.rawGameMode,
+            })
+        ) {
+            return "arena";
+        }
         return lcuResolved;
     }
 
+    if (
+        lcuMeta &&
+        isArenaQueueOrMode({
+            queueId: lcuMeta.queueId,
+            rawGameMode: lcuMeta.rawGameMode,
+        })
+    ) {
+        return "arena";
+    }
+
     const snap = params.liveSnapshot;
-    if (snap && snap.phase !== "not_in_game" && isValidAppGameMode(snap.detectedMode)) {
-        return snap.detectedMode;
+    if (snap && snap.phase !== "not_in_game") {
+        if (isValidAppGameMode(snap.detectedMode)) {
+            if (
+                snap.detectedMode === "unsupported" &&
+                isArenaQueueOrMode({ rawGameMode: snap.gameMode })
+            ) {
+                return "arena";
+            }
+            return snap.detectedMode;
+        }
+        if (isArenaQueueOrMode({ rawGameMode: snap.gameMode })) {
+            return "arena";
+        }
     }
 
     return null;
@@ -147,35 +216,76 @@ export function resolveGameModeState(
 ): ResolvedGameModeState {
     const pickType = inputs.lcuModeMeta?.pickType?.trim() || null;
 
-    const lcuResolved = inputs.lcuModeMeta?.resolvedMode;
+    const lcuMeta = inputs.lcuModeMeta;
+    const lcuResolved = lcuMeta?.resolvedMode;
     if (isValidAppGameMode(lcuResolved)) {
+        const effective: AppGameMode =
+            lcuResolved === "unsupported" &&
+            isArenaQueueOrMode({
+                queueId: lcuMeta?.queueId,
+                rawGameMode: lcuMeta?.rawGameMode,
+            })
+                ? "arena"
+                : lcuResolved;
         return {
-            detectedMode: lcuResolved,
-            effectiveMode: lcuResolved,
+            detectedMode: effective,
+            effectiveMode: effective,
             source: "lcu",
             isLocked: true,
-            queueId: inputs.lcuModeMeta?.queueId ?? null,
-            rawGameMode: inputs.lcuModeMeta?.rawGameMode ?? null,
-            mapId: inputs.lcuModeMeta?.mapId ?? null,
-            isCustomGame: Boolean(inputs.lcuModeMeta?.isCustomGame),
+            queueId: lcuMeta?.queueId ?? null,
+            rawGameMode: lcuMeta?.rawGameMode ?? null,
+            mapId: lcuMeta?.mapId ?? null,
+            isCustomGame: Boolean(lcuMeta?.isCustomGame),
+            pickType,
+        };
+    }
+
+    if (
+        lcuMeta &&
+        isArenaQueueOrMode({
+            queueId: lcuMeta.queueId,
+            rawGameMode: lcuMeta.rawGameMode,
+        })
+    ) {
+        return {
+            detectedMode: "arena",
+            effectiveMode: "arena",
+            source: "lcu",
+            isLocked: true,
+            queueId: lcuMeta.queueId ?? null,
+            rawGameMode: lcuMeta.rawGameMode ?? null,
+            mapId: lcuMeta.mapId ?? null,
+            isCustomGame: Boolean(lcuMeta.isCustomGame),
             pickType,
         };
     }
 
     const snap = inputs.liveSnapshot;
-    if (snap && snap.phase !== "not_in_game" && isValidAppGameMode(snap.detectedMode)) {
-        return {
-            detectedMode: snap.detectedMode,
-            effectiveMode: snap.detectedMode,
-            source: "live",
-            isLocked: true,
-            queueId: inputs.lcuModeMeta?.queueId ?? null,
-            rawGameMode:
-                snap.gameMode ?? inputs.lcuModeMeta?.rawGameMode ?? null,
-            mapId: snap.mapNumber ?? inputs.lcuModeMeta?.mapId ?? null,
-            isCustomGame: Boolean(inputs.lcuModeMeta?.isCustomGame),
-            pickType,
-        };
+    if (snap && snap.phase !== "not_in_game") {
+        const liveResolved: AppGameMode | null = isValidAppGameMode(
+            snap.detectedMode,
+        )
+            ? snap.detectedMode === "unsupported" &&
+              isArenaQueueOrMode({ rawGameMode: snap.gameMode })
+                ? "arena"
+                : snap.detectedMode
+            : isArenaQueueOrMode({ rawGameMode: snap.gameMode })
+              ? "arena"
+              : null;
+
+        if (liveResolved) {
+            return {
+                detectedMode: liveResolved,
+                effectiveMode: liveResolved,
+                source: "live",
+                isLocked: true,
+                queueId: lcuMeta?.queueId ?? null,
+                rawGameMode: snap.gameMode ?? lcuMeta?.rawGameMode ?? null,
+                mapId: snap.mapNumber ?? lcuMeta?.mapId ?? null,
+                isCustomGame: Boolean(lcuMeta?.isCustomGame),
+                pickType,
+            };
+        }
     }
 
     return {

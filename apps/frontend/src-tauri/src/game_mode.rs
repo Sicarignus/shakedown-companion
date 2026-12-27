@@ -141,10 +141,17 @@ pub fn classify_game_mode_with_custom(
         if matches!(qid, 450 | 720) || is_known_custom_aram_queue(qid) {
             return AppGameMode::Aram;
         }
-        if qid == 1700 {
+        if matches!(qid, 1700 | 1710 | 1750) {
             return AppGameMode::Arena;
         }
-        if is_explicit_non_custom_unsupported_queue(qid) || !is_custom_game {
+        if is_explicit_non_custom_unsupported_queue(qid) {
+            return AppGameMode::Unsupported;
+        }
+        // Future Arena queues (e.g. 1760 for full-lobby 3v3) resolve to Arena when gameMode == "CHERRY"
+        if normalized_mode.as_deref() == Some("CHERRY") {
+            return AppGameMode::Arena;
+        }
+        if !is_custom_game {
             return AppGameMode::Unsupported;
         }
         // Unknown positive queue IDs in confirmed custom sessions fall through to strict game_mode check
@@ -884,6 +891,37 @@ mod tests {
         assert_eq!(
             classify_game_mode(Some(1700), Some("CHERRY"), Some(30)),
             AppGameMode::Arena
+        );
+        // 16-player Arena lobby (1710) and 3v3 Arena (1750)
+        assert_eq!(
+            classify_game_mode(Some(1710), Some("CHERRY"), Some(30)),
+            AppGameMode::Arena
+        );
+        assert_eq!(
+            classify_game_mode(Some(1750), Some("CHERRY"), Some(30)),
+            AppGameMode::Arena
+        );
+        assert_eq!(
+            classify_game_mode(Some(1750), None, Some(30)),
+            AppGameMode::Arena
+        );
+        // Future Arena queue ID (e.g. 1760 full-lobby 3v3) with gameMode="CHERRY"
+        assert_eq!(
+            classify_game_mode(Some(1760), Some("CHERRY"), Some(30)),
+            AppGameMode::Arena
+        );
+        assert_eq!(
+            classify_game_mode(Some(1760), Some("cherry"), None),
+            AppGameMode::Arena
+        );
+        // Explicitly blocked non-Arena queues stay Unsupported even if gameMode="CHERRY"
+        assert_eq!(
+            classify_game_mode(Some(2400), Some("CHERRY"), Some(30)),
+            AppGameMode::Unsupported
+        );
+        assert_eq!(
+            classify_game_mode(Some(900), Some("CHERRY"), Some(30)),
+            AppGameMode::Unsupported
         );
         assert_eq!(
             classify_game_mode(None, Some("CHERRY"), Some(30)),

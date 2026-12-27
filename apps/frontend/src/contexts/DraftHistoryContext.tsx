@@ -450,7 +450,11 @@ export function createDraftHistoryContext() {
                 targetMode === "arena" &&
                 snapshot.allyTeam.length > existing.allyTeam.length &&
                 snapshot.allyTeam.length <= 3;
-            if (needsLocalKey || needsBetterTrio) {
+            const needsArenaPlacement =
+                targetMode === "arena" &&
+                snapshot.arenaPlacement !== undefined &&
+                existing.arenaPlacement === undefined;
+            if (needsLocalKey || needsBetterTrio || needsArenaPlacement) {
                 nextEntries = nextEntries.map((entry) =>
                     entry.id === existing.id
                         ? {
@@ -460,6 +464,12 @@ export function createDraftHistoryContext() {
                                   : {}),
                               ...(needsBetterTrio
                                   ? { allyTeam: snapshot!.allyTeam }
+                                  : {}),
+                              ...(needsArenaPlacement
+                                  ? {
+                                        arenaPlacement: snapshot!.arenaPlacement,
+                                        result: snapshot!.result,
+                                    }
                                   : {}),
                           }
                         : entry,
@@ -678,10 +688,12 @@ export function createDraftHistoryContext() {
         }
         await hydrationPromise;
         const outcome: DraftHistoryResult = placement <= 3 ? "win" : "loss";
+        let matchedByGameId = false;
         let updated = false;
-        const nextEntries = entries().map((entry) => {
+        let nextEntries = entries().map((entry) => {
             if (getHistoryEntryMode(entry) !== "arena") return entry;
             if (entry.gameId !== gameId) return entry;
+            matchedByGameId = true;
             if (entry.arenaPlacement === placement && entry.result === outcome) {
                 return entry;
             }
@@ -692,6 +704,36 @@ export function createDraftHistoryContext() {
                 result: outcome,
             };
         });
+
+        // Early-elimination fallback: if Champ Select / InProgress saved a single recent
+        // pending Arena entry without gameId, attach gameId + placement instead of dropping it.
+        if (!matchedByGameId && gameId > 0) {
+            const nowMs = Date.now();
+            const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
+            const fallbackIdx = nextEntries.findIndex((entry) => {
+                if (getHistoryEntryMode(entry) !== "arena") return false;
+                if (entry.gameId !== undefined || entry.result !== "pending") {
+                    return false;
+                }
+                const createdMs = Date.parse(entry.createdAt);
+                return (
+                    Number.isFinite(createdMs) &&
+                    Math.abs(nowMs - createdMs) <= THREE_HOURS_MS
+                );
+            });
+            if (fallbackIdx !== -1) {
+                const target = nextEntries[fallbackIdx]!;
+                nextEntries = [...nextEntries];
+                nextEntries[fallbackIdx] = {
+                    ...target,
+                    gameId,
+                    arenaPlacement: placement,
+                    result: outcome,
+                };
+                updated = true;
+            }
+        }
+
         if (!updated) return false;
         setEntries(nextEntries);
         await persistEntries(nextEntries);

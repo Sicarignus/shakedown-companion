@@ -4,6 +4,7 @@ import {
     formatUnsupportedDebugBadge,
     formatUnsupportedModeLabel,
     isAramManualPickModeResolved,
+    isArenaQueueOrMode,
     isSrAllRandomModeResolved,
     resolveDetectedGameMode,
     resolveGameModeState,
@@ -137,6 +138,46 @@ describe("gameMode resolution priority (LCU > Live > Manual)", () => {
         });
         expect(manualArena.effectiveMode).toBe("arena");
         expect(manualArena.isLocked).toBe(false);
+    });
+
+    test("classifies Arena queues 1700/1710/1750 and future CHERRY queues while keeping Mayhem 2400 unsupported", () => {
+        for (const qid of [1700, 1710, 1750, 1760]) {
+            expect(isArenaQueueOrMode({ queueId: qid, rawGameMode: "CHERRY" })).toBe(true);
+            const state = resolveGameModeState({
+                lcuModeMeta: {
+                    queueId: qid,
+                    rawGameMode: "CHERRY",
+                    mapId: 30,
+                    isCustomGame: false,
+                    resolvedMode: "unsupported",
+                },
+                liveSnapshot: null,
+                manualMode: "sr",
+            });
+            expect(state.effectiveMode).toBe("arena");
+            expect(state.detectedMode).toBe("arena");
+            expect(state.isLocked).toBe(true);
+        }
+
+        expect(isArenaQueueOrMode({ queueId: 1750, rawGameMode: null })).toBe(true);
+        expect(isArenaQueueOrMode({ queueId: 1710, rawGameMode: null })).toBe(true);
+        expect(isArenaQueueOrMode({ queueId: 2400, rawGameMode: "KIWI" })).toBe(false);
+        expect(isArenaQueueOrMode({ queueId: 2400, rawGameMode: "CHERRY" })).toBe(false);
+        expect(isArenaQueueOrMode({ queueId: 900, rawGameMode: "CHERRY" })).toBe(false);
+
+        const mayhem = resolveGameModeState({
+            lcuModeMeta: {
+                queueId: 2400,
+                rawGameMode: "KIWI",
+                mapId: 12,
+                isCustomGame: false,
+                resolvedMode: "unsupported",
+            },
+            liveSnapshot: null,
+            manualMode: "arena",
+        });
+        expect(mayhem.effectiveMode).toBe("unsupported");
+        expect(mayhem.isLocked).toBe(true);
     });
 
     test("formats human-readable labels for unsupported modes", () => {

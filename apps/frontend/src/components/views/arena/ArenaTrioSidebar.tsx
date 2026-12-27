@@ -47,7 +47,7 @@ export const ArenaTrioSidebar: Component<Props> = (props) => {
         return [0, 1, 2].map((index) => {
             const pick = allyTeam[index];
             const key = pick?.championKey;
-            if (!key) {
+            if (!key || key === "0") {
                 return { index, championKey: undefined as string | undefined };
             }
             const resolved = resolveArenaChampionStats(key, primary, fallback30);

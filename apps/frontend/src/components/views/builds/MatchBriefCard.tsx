@@ -22,6 +22,10 @@ import {
     buildEnemyMatchCallouts,
 } from "../../../utils/matchCallouts";
 import { getRatingClass } from "../../../utils/rating";
+import {
+    analyzeScalingCurve,
+    getScalingBadgeClasses,
+} from "../../../utils/scalingCurve";
 import { cn } from "../../../utils/style";
 import { ScalingChart } from "../analysis/ScalingChart";
 // eslint-disable-next-line
@@ -413,15 +417,30 @@ export function MatchBriefCard() {
                         >
                             {(curve) => {
                                 const tempo = () => curve().tempoCallout;
+                                const summary = createMemo(() =>
+                                    analyzeScalingCurve(curve()),
+                                );
                                 const deltaText = (v: number) =>
                                     `${formatSignedDelta(v, 1)}%`;
                                 return (
                                     <>
-                                        <div class="flex items-center justify-between gap-2 text-[11px]">
-                                            <span class="font-medium text-zinc-400">
-                                                Early &rarr; Late
-                                            </span>
-                                            <div class="flex items-center gap-2.5 tabular-nums text-zinc-400">
+                                        <div class="flex items-center justify-between gap-2 text-[11px] flex-wrap">
+                                            <div class="flex items-center gap-1.5 min-w-0">
+                                                <span class="font-medium text-zinc-400">
+                                                    Early &rarr; Late
+                                                </span>
+                                                <span
+                                                    class={cn(
+                                                        "px-1.5 py-0.5 rounded border text-[10px] font-medium tabular-nums leading-none whitespace-nowrap",
+                                                        getScalingBadgeClasses(
+                                                            summary().badgeTone,
+                                                        ),
+                                                    )}
+                                                >
+                                                    {summary().badgeLabel}
+                                                </span>
+                                            </div>
+                                            <div class="flex items-center gap-2 tabular-nums text-zinc-400">
                                                 <span>
                                                     E{" "}
                                                     <span class="text-zinc-200 font-medium">
@@ -450,7 +469,7 @@ export function MatchBriefCard() {
                                                 </span>
                                             </div>
                                         </div>
-                                        <div class="h-[62px] w-full min-w-0">
+                                        <div class="h-[78px] w-full min-w-0">
                                             <ScalingChart
                                                 curve={curve()}
                                                 compact

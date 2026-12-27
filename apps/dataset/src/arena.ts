@@ -141,7 +141,7 @@ const CDRAGON_LEGACY_ARENA_URL =
 const DEFAULT_BATCH_SIZE = 10;
 const MIN_PATCH_SNAPSHOT_GAMES = 15;
 const FALLBACK_MIN_CHAMP_GAMES = 30;
-const STABILIZE_MIN_PATCH_GAMES = 150;
+const STABILIZE_MIN_PATCH_GAMES = 2500;
 const MAX_CORE_BUILDS = 5;
 const MAX_STARTERS = 4;
 const MAX_BOOTS = 4;
@@ -1047,6 +1047,15 @@ function toCDragonAssetUrl(rawPath: string | undefined) {
     const trimmed = rawPath.trim();
     if (!trimmed) return "";
     if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.hostname.toLowerCase().includes("communitydragon.org")) {
+                parsed.pathname = parsed.pathname.toLowerCase();
+                return parsed.toString();
+            }
+        } catch {
+            // Fall through to trimmed URL
+        }
         return trimmed;
     }
     const lower = trimmed.toLowerCase();

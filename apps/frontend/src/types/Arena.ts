@@ -115,5 +115,7 @@ export type ArenaTrioMeta = {
 export type ResolvedArenaBuild = {
     snapshot: ArenaBuildSnapshot;
     used30DayData: boolean;
-    source: "current-patch" | "30-days";
+    source: "current-patch" | "blend" | "30-days";
+    currentPatchGames: number;
+    thirtyDayGames: number;
 };
