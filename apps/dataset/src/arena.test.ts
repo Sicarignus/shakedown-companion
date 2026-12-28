@@ -567,4 +567,67 @@ describe("Arena dataset & build extraction", () => {
             "Sett",
         ]);
     });
+
+    it("resolves augment description cascade: desc -> tooltip -> name fallback -> stringtable", () => {
+        const staticData = buildArenaStaticData({
+            ddragonVersion: "16.24.1",
+            ddragonItems: {},
+            cherryAugments: [
+                // 1. Direct ID match where desc is blank -> falls back to tooltip with dataValues
+                {
+                    id: 50,
+                    nameTRA: "Tooltip Only",
+                    rarity: "kGold",
+                },
+                // 2. ID offset (1205 vs legacy 205) -> matches by normalized name + dataValues!
+                {
+                    id: 1205,
+                    nameTRA: "ADAPt",
+                    rarity: "kGold",
+                },
+                // 3. Missing from legacy entirely (Titan's Resolve) -> resolves from stringtable
+                {
+                    id: 1001,
+                    augmentNameId: "ARAM_ImTheJuggernaut",
+                    nameTRA: "Titan's Resolve",
+                    rarity: "kPrismatic",
+                    summaryDescription: "",
+                    augmentSmallIconPath:
+                        "/lol-game-data/assets/ASSETS/UX/Kiwi/Augments/Icons/IAmTheJuggernaut_small.png",
+                },
+            ],
+            legacyArenaAugments: [
+                {
+                    id: 50,
+                    name: "Tooltip Only",
+                    desc: "",
+                    tooltip: "Gain @Bonus*100@% Attack Speed.",
+                    dataValues: { Bonus: [0.25] },
+                    rarity: 1,
+                },
+                {
+                    id: 205,
+                    name: "ADAPt",
+                    desc: "Convert Bonus AD to AP. Gain @APMod*100@% AP.",
+                    dataValues: { APMod: [0.15] },
+                    rarity: 1,
+                },
+            ],
+            stringtableEntries: {
+                kiwi_augment_imthejuggernaut_summary:
+                    "Gain stacks when taking or dealing damage. For every @Stacks_Max@ stacks, gain <scaleAF>Adaptive Force</scaleAF>, <scaleArmor>Armor</scaleArmor>, <scaleMR>Magic Resist</scaleMR>, <attention>Size</attention>, and <status>Tenacity</status>.",
+                kiwi_augment_imthejuggernaut_name: "Titan's Resolve",
+            },
+        });
+
+        expect(staticData.augments["50"]?.description).toBe(
+            "Gain 25% Attack Speed.",
+        );
+        expect(staticData.augments["1205"]?.description).toBe(
+            "Convert Bonus AD to AP. Gain 15% AP.",
+        );
+        expect(staticData.augments["1001"]?.description).toBe(
+            "Gain stacks when taking or dealing damage. As you gain stacks, gain Adaptive Force, Armor, Magic Resist, Size, and Tenacity.",
+        );
+    });
 });

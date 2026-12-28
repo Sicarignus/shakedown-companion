@@ -12,6 +12,7 @@ import {
     evaluateArenaSituationalItems,
     extractArenaAllBans,
     extractArenaEogPlacement,
+    extractArenaTeammateKeysForSlot,
     filterAndOrderArenaSuggestions,
     filterAndSortArenaAugments,
     filterArenaPrismatics,
@@ -332,6 +333,34 @@ describe("Arena frontend utilities", () => {
             itemMeta: meta,
         });
         expect(boots.map((b) => b.itemId)).toEqual(["223006"]);
+    });
+
+    test("sorts Arena situational items strictly descending by pickrate (WR as tie-breaker)", () => {
+        const meta: ArenaStaticData["items"] = {
+            "223031": { name: "Infinity Edge", icon: "223031.png", goldTotal: 2500 },
+            "223036": { name: "Lord Dominik's Regards", icon: "223036.png", goldTotal: 2500 },
+            "223072": { name: "Bloodthirster", icon: "223072.png", goldTotal: 2500 },
+            "223026": { name: "Guardian Angel", icon: "223026.png", goldTotal: 2500 },
+        };
+        const sorted = evaluateArenaSituationalItems({
+            situational: [
+                // Highest WR, lowest PR -> MUST sort last!
+                { itemId: "223026", games: 300, pickrate: 0.04, winrate: 0.72 },
+                // Highest PR, lower WR -> MUST sort first!
+                { itemId: "223031", games: 2500, pickrate: 0.3, winrate: 0.59 },
+                // Tied PR (0.15) -> higher adjusted WR wins tie-break
+                { itemId: "223036", games: 1200, pickrate: 0.15, winrate: 0.61 },
+                { itemId: "223072", games: 1200, pickrate: 0.15, winrate: 0.66 },
+            ],
+            itemMeta: meta,
+            maxItems: 6,
+        });
+        expect(sorted.map((i) => i.itemId)).toEqual([
+            "223031",
+            "223072",
+            "223036",
+            "223026",
+        ]);
     });
 
     test("filters prismatic items with shrinkage and blends 30D builds below 2500 patch games", () => {
@@ -1182,5 +1211,39 @@ describe("Arena frontend utilities", () => {
         expect(afterSwitch).not.toContain("99");
         expect(afterSwitch).toContain("117");
         expect(afterSwitch).toContain("103");
+    });
+
+    test("extracts manual Arena draft synergy mates as index !== activeSlotIndex for slots 0, 1, and 2", () => {
+        const slots = [
+            { championKey: "86", isBravery: false }, // Pick 1
+            { championKey: "875", isBravery: false }, // Pick 2
+            { championKey: "103", isBravery: false }, // Pick 3
+        ];
+
+        // Picking slot 0 -> mates are slots 1 & 2
+        expect(
+            extractArenaTeammateKeysForSlot({ slots, activeSlotIndex: 0 }),
+        ).toEqual(["875", "103"]);
+        // Picking slot 1 -> mates are slots 0 & 2
+        expect(
+            extractArenaTeammateKeysForSlot({ slots, activeSlotIndex: 1 }),
+        ).toEqual(["86", "103"]);
+        // Picking slot 2 -> mates are slots 0 & 1
+        expect(
+            extractArenaTeammateKeysForSlot({ slots, activeSlotIndex: 2 }),
+        ).toEqual(["86", "875"]);
+
+        // Filling slots 2 & 3 first while slot 1 (index 0) is empty
+        const partialSlots = [
+            { championKey: undefined, isBravery: false },
+            { championKey: "875", isBravery: false },
+            { championKey: "103", isBravery: false },
+        ];
+        expect(
+            extractArenaTeammateKeysForSlot({
+                slots: partialSlots,
+                activeSlotIndex: 0,
+            }),
+        ).toEqual(["875", "103"]);
     });
 });

@@ -39,7 +39,7 @@ import {
 } from "../types/Lcu";
 import {
     resolveAramGameflowTeams,
-    shouldClearDraftOnGameflowTransition,
+    shouldClearDraftOnIdlePoll,
 } from "../utils/aramSync";
 import {
     ARENA_BRAVERY_KEY,
@@ -837,17 +837,15 @@ export const createLolClientContext = () => {
                         activeChampSelectGameId = 0;
 
                         const transitionedFromMatchOrSelect =
-                            shouldClearDraftOnGameflowTransition({
+                            shouldClearDraftOnIdlePoll({
                                 wasInChampSelect,
                                 prevGameflowPhase: lastGameflowPhase,
                                 nextGameflowPhase: phase,
                                 hasChampSelectSession: false,
                             });
-                        if (
-                            transitionedFromMatchOrSelect ||
-                            draftOriginMode() === "aram" ||
-                            draftOriginMode() === "arena"
-                        ) {
+                        // Only clear once on a real transition out of Champ Select / match;
+                        // never wipe manual SR/ARAM/Arena theorycraft drafts during idle polls.
+                        if (transitionedFromMatchOrSelect) {
                             clearDraftState({ preserveView: true });
                             setArenaTrioMeta(null);
                             lastEogResolvedKey = undefined;
@@ -1334,9 +1332,7 @@ export const createLolClientContext = () => {
             } catch (e) {
                 if (generation !== pollGeneration) return;
                 if (
-                    draftOriginMode() === "aram" ||
-                    draftOriginMode() === "arena" ||
-                    shouldClearDraftOnGameflowTransition({
+                    shouldClearDraftOnIdlePoll({
                         wasInChampSelect:
                             clientState() === ClientState.InChampSelect,
                         prevGameflowPhase: lastGameflowPhase,
@@ -1373,9 +1369,20 @@ export const createLolClientContext = () => {
     const stopLolClientIntegration = () => {
         pollGeneration++;
         clearIntegrationTimeout();
-        if (draftOriginMode() === "aram" || draftOriginMode() === "arena") {
+        if (
+            shouldClearDraftOnIdlePoll({
+                wasInChampSelect: clientState() === ClientState.InChampSelect,
+                prevGameflowPhase: lastGameflowPhase,
+                nextGameflowPhase: "None",
+                hasChampSelectSession: false,
+            })
+        ) {
             clearDraftState({ preserveView: true });
         }
+        lastGameflowPhase = undefined;
+        activeChampSelectGameId = 0;
+        awaitingMatchStartCapture = false;
+        awaitingGameIdAttach = false;
         setChampSelectBenchEnabled(false);
         setChampSelectCustomGame(false);
         setChampSelectSession(reconcile(createChampSelectSession()));

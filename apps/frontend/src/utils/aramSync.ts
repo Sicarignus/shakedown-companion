@@ -25,9 +25,19 @@ const IDLE_OR_LOBBY_PHASES = new Set([
 ]);
 
 /**
- * Returns true when LCU transitioned out of Champ Select or a finished/aborted match
- * back into an idle or lobby phase, requiring local draft slots to be cleared.
+ * Returns true when an idle/lobby LCU poll (or disconnect/disable transition) should
+ * clear local draft slots — strictly on a real transition out of Champ Select or an
+ * active/post-game match, never repeatedly during idle/main-menu polls so manual
+ * theorycraft drafts (SR, ARAM, Arena) stay intact while League Client is open.
  */
+export function shouldClearDraftOnIdlePoll(params: {
+    wasInChampSelect: boolean;
+    prevGameflowPhase?: string | null;
+    nextGameflowPhase?: string | null;
+    hasChampSelectSession: boolean;
+}): boolean {
+    return shouldClearDraftOnGameflowTransition(params);
+}
 export function shouldClearDraftOnGameflowTransition(params: {
     wasInChampSelect: boolean;
     prevGameflowPhase?: string | null;

@@ -309,14 +309,42 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
         }
     }
 
-    // RIGHT: Prismatics (up to 6, 3x2 grid)
-    const prisY = 76;
-    const prisH = 136;
+    // RIGHT TOP: Boots (Arena Round 2, compact — matching SR/ARAM)
+    const bootsY = 76;
+    const bootsH = 68;
+    fillStrokeRoundedRect(ctx, rightX, bootsY, rightW, bootsH, 12, "#101218", "rgba(255, 255, 255, 0.08)");
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = `600 11.5px ${FONT_SANS}`;
+    ctx.fillText("Boots", rightX + 14, bootsY + 17);
+
+    const bootGap = 8;
+    const bootCount = Math.max(1, Math.min(4, boots.length));
+    const bootTileW = (rightW - 28 - (bootCount - 1) * bootGap) / bootCount;
+    boots.slice(0, 4).forEach((b, idx) => {
+        const bx = rightX + 14 + idx * (bootTileW + bootGap);
+        const by = bootsY + 29;
+        fillStrokeRoundedRect(ctx, bx, by, bootTileW, 30, 6, "#151821", "rgba(255, 255, 255, 0.07)");
+        const url = itemUrl(b.itemId);
+        const name = staticItems[b.itemId]?.name ?? b.itemId;
+        drawBitmapTile(ctx, url ? (bitmapByUrl.get(url) ?? null) : null, name, bx + 4, by + 3, 24, 5);
+        ctx.textAlign = "right";
+        ctx.fillStyle = wrColorHex(b.winrate);
+        ctx.font = `600 10.5px ${FONT_SANS}`;
+        ctx.fillText(formatPct(b.winrate), bx + bootTileW - 8, by + 10.5);
+        ctx.fillStyle = "#9CA3AF";
+        ctx.font = `500 9.5px ${FONT_SANS}`;
+        ctx.fillText(formatPct(b.pickrate), bx + bootTileW - 8, by + 22);
+    });
+
+    // RIGHT: Prismatics (Arena Round 3, up to 6, 3x2 grid)
+    const prisY = 152;
+    const prisH = 132;
     fillStrokeRoundedRect(ctx, rightX, prisY, rightW, prisH, 12, "#101218", "rgba(167, 139, 250, 0.25)");
     ctx.textAlign = "left";
     ctx.fillStyle = "#DDD6FE";
     ctx.font = `600 11.5px ${FONT_SANS}`;
-    ctx.fillText("Top Prismatic Items", rightX + 14, prisY + 18);
+    ctx.fillText("Top Prismatic Items", rightX + 14, prisY + 17);
 
     const prisGap = 8;
     const prisTileW = (rightW - 28 - prisGap) / 2;
@@ -324,7 +352,7 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
         const col = idx % 2;
         const row = Math.floor(idx / 2);
         const tx = rightX + 14 + col * (prisTileW + prisGap);
-        const ty = prisY + 32 + row * 32;
+        const ty = prisY + 30 + row * 31;
         fillStrokeRoundedRect(ctx, tx, ty, prisTileW, 27, 6, "#171422", "rgba(167, 139, 250, 0.2)");
         const url = itemUrl(p.itemId);
         const name = staticItems[p.itemId]?.name ?? p.itemId;
@@ -339,9 +367,9 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
         ctx.fillText(formatPct(p.winrate), tx + prisTileW - 8, ty + 13.5);
     });
 
-    // RIGHT: Core Builds (boot-free, anvil-free, sorted strictly descending by PR with natural Best WR)
-    const coreY = 222;
-    const coreH = 172;
+    // RIGHT BOTTOM: Core Builds (boot-free, anvil-free, sorted strictly descending by PR with natural Best WR)
+    const coreY = 292;
+    const coreH = 184;
     fillStrokeRoundedRect(ctx, rightX, coreY, rightW, coreH, 12, "#101218", "rgba(255, 255, 255, 0.08)");
     ctx.textAlign = "left";
     ctx.fillStyle = "#9CA3AF";
@@ -349,12 +377,12 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
     ctx.fillText("Core Build Paths", rightX + 14, coreY + 18);
 
     coreBuilds.forEach((core, idx) => {
-        const cy = coreY + 34 + idx * 45;
+        const cy = coreY + 36 + idx * 48;
         if (idx > 0) {
             ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
             ctx.beginPath();
-            ctx.moveTo(rightX + 14, cy - 3);
-            ctx.lineTo(rightX + rightW - 14, cy - 3);
+            ctx.moveTo(rightX + 14, cy - 4);
+            ctx.lineTo(rightX + rightW - 14, cy - 4);
             ctx.stroke();
         }
         const tag =
@@ -396,34 +424,6 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
         ctx.fillStyle = "#9CA3AF";
         ctx.font = `500 11px ${FONT_SANS}`;
         ctx.fillText(`${formatPct(core.pickrate)} PR · ${formatCompactGames(core.games)}`, rightX + rightW - 14, cy + 28);
-    });
-
-    // RIGHT BOTTOM: Boots (Starter section removed for Arena)
-    const bootsY = 404;
-    const bootsH = 72;
-    fillStrokeRoundedRect(ctx, rightX, bootsY, rightW, bootsH, 12, "#101218", "rgba(255, 255, 255, 0.08)");
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#9CA3AF";
-    ctx.font = `600 11.5px ${FONT_SANS}`;
-    ctx.fillText("Boots", rightX + 14, bootsY + 18);
-
-    const bootGap = 8;
-    const bootCount = Math.max(1, Math.min(4, boots.length));
-    const bootTileW = (rightW - 28 - (bootCount - 1) * bootGap) / bootCount;
-    boots.slice(0, 4).forEach((b, idx) => {
-        const bx = rightX + 14 + idx * (bootTileW + bootGap);
-        const by = bootsY + 32;
-        fillStrokeRoundedRect(ctx, bx, by, bootTileW, 30, 6, "#151821", "rgba(255, 255, 255, 0.07)");
-        const url = itemUrl(b.itemId);
-        const name = staticItems[b.itemId]?.name ?? b.itemId;
-        drawBitmapTile(ctx, url ? (bitmapByUrl.get(url) ?? null) : null, name, bx + 4, by + 3, 24, 5);
-        ctx.textAlign = "right";
-        ctx.fillStyle = wrColorHex(b.winrate);
-        ctx.font = `600 10.5px ${FONT_SANS}`;
-        ctx.fillText(formatPct(b.winrate), bx + bootTileW - 8, by + 10.5);
-        ctx.fillStyle = "#9CA3AF";
-        ctx.font = `500 9.5px ${FONT_SANS}`;
-        ctx.fillText(formatPct(b.pickrate), bx + bootTileW - 8, by + 22);
     });
 
     const blob = await encodeCanvasPngBlob(canvas);

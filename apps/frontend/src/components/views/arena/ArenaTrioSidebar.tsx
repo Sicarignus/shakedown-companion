@@ -1,5 +1,6 @@
 import { Icon } from "solid-heroicons";
 import { questionMarkCircle } from "solid-heroicons/solid";
+import { xMark } from "solid-heroicons/solid-mini";
 import { Component, For, Show, createMemo } from "solid-js";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
@@ -19,6 +20,10 @@ type Props = {
     previewChampionKey: string | undefined;
     onSelectAlly: (championKey: string, isSelf: boolean) => void;
     collapsed?: boolean;
+    manualMode?: boolean;
+    activeSlotIndex?: number;
+    onSelectSlot?: (index: number) => void;
+    onClearSlot?: (index: number) => void;
 };
 
 function wrColorClass(winrate: number) {
@@ -49,12 +54,13 @@ export const ArenaTrioSidebar: Component<Props> = (props) => {
             const pick = allyTeam[index];
             const isBravery = Boolean(pick?.isBravery);
             const key = pick?.championKey;
-            const isSelf =
-                localIdx === index ||
-                (localIdx === -1 &&
-                    key !== undefined &&
-                    selfKey !== undefined &&
-                    selfKey === key);
+            const isSelf = props.manualMode
+                ? false
+                : localIdx === index ||
+                  (localIdx === -1 &&
+                      key !== undefined &&
+                      selfKey !== undefined &&
+                      selfKey === key);
 
             if (isBravery) {
                 return {
@@ -235,131 +241,193 @@ export const ArenaTrioSidebar: Component<Props> = (props) => {
                                     <Show
                                         when={slot.championKey}
                                         fallback={
-                                            <div class="h-[58px] rounded-lg bg-[#0C0E14] border border-dashed border-white/[0.06] px-2.5 flex items-center text-xs text-zinc-600">
-                                                Trio slot {slot.index + 1}
-                                            </div>
+                                            <Show
+                                                when={props.manualMode}
+                                                fallback={
+                                                    <div class="h-[58px] rounded-lg bg-[#0C0E14] border border-dashed border-white/[0.06] px-2.5 flex items-center text-xs text-zinc-600">
+                                                        Trio slot{" "}
+                                                        {slot.index + 1}
+                                                    </div>
+                                                }
+                                            >
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        props.onSelectSlot?.(
+                                                            slot.index,
+                                                        )
+                                                    }
+                                                    class={cn(
+                                                        "w-full h-[58px] rounded-lg border border-dashed px-2.5 flex items-center text-xs transition-colors cursor-pointer",
+                                                        props.activeSlotIndex ===
+                                                            slot.index
+                                                            ? "bg-[#161221] border-violet-400/50 text-zinc-200"
+                                                            : "bg-[#0C0E14] border-white/[0.08] hover:border-white/[0.16] text-zinc-500 hover:text-zinc-300",
+                                                    )}
+                                                >
+                                                    <span>
+                                                        Pick {slot.index + 1}
+                                                    </span>
+                                                </button>
+                                            </Show>
                                         }
                                     >
                                         {(champKey) => {
                                             const isActive = () =>
-                                                props.previewChampionKey !==
-                                                undefined
-                                                    ? props.previewChampionKey ===
-                                                      champKey()
-                                                    : Boolean(slot.isSelf);
+                                                props.manualMode
+                                                    ? props.activeSlotIndex ===
+                                                      slot.index
+                                                    : props.previewChampionKey !==
+                                                        undefined
+                                                      ? props.previewChampionKey ===
+                                                        champKey()
+                                                      : Boolean(slot.isSelf);
                                             return (
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        props.onSelectAlly(
-                                                            champKey(),
-                                                            Boolean(slot.isSelf),
-                                                        )
-                                                    }
-                                                    class={cn(
-                                                        "w-full rounded-lg border px-2.5 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer min-w-0",
-                                                        slot.hovered
-                                                            ? isActive()
-                                                                ? "bg-[#1A1426] border-dashed border-violet-400/50"
-                                                                : slot.isSelf
-                                                                  ? "bg-[#14111D] hover:bg-[#1C1628] border-dashed border-violet-400/35"
-                                                                  : "bg-[#0C0E14] hover:bg-[#171A23] border-dashed border-white/[0.14]"
-                                                            : isActive()
-                                                              ? "bg-[#1E152B] border-violet-400/50"
-                                                              : slot.isSelf
-                                                                ? "bg-[#181322] hover:bg-[#211830] border-violet-400/30"
-                                                                : "bg-[#0C0E14] hover:bg-[#171A23] border-white/[0.06] hover:border-white/[0.14]",
-                                                    )}
-                                                >
-                                                    <ChampionIcon
-                                                        championKey={champKey()}
-                                                        size={34}
+                                                <div class="relative group">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            props.manualMode
+                                                                ? props.onSelectSlot?.(
+                                                                      slot.index,
+                                                                  )
+                                                                : props.onSelectAlly(
+                                                                      champKey(),
+                                                                      Boolean(
+                                                                          slot.isSelf,
+                                                                      ),
+                                                                  )
+                                                        }
                                                         class={cn(
-                                                            "rounded shrink-0",
-                                                            slot.hovered &&
-                                                                "opacity-80",
+                                                            "w-full rounded-lg border px-2.5 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer min-w-0",
+                                                            props.manualMode &&
+                                                                "pr-7",
+                                                            slot.hovered
+                                                                ? isActive()
+                                                                    ? "bg-[#1A1426] border-dashed border-violet-400/50"
+                                                                    : slot.isSelf
+                                                                      ? "bg-[#14111D] hover:bg-[#1C1628] border-dashed border-violet-400/35"
+                                                                      : "bg-[#0C0E14] hover:bg-[#171A23] border-dashed border-white/[0.14]"
+                                                                : isActive()
+                                                                  ? "bg-[#1E152B] border-violet-400/50"
+                                                                  : slot.isSelf
+                                                                    ? "bg-[#181322] hover:bg-[#211830] border-violet-400/30"
+                                                                    : "bg-[#0C0E14] hover:bg-[#171A23] border-white/[0.06] hover:border-white/[0.14]",
                                                         )}
-                                                    />
-                                                    <div class="min-w-0 flex-1 space-y-1">
-                                                        <div class="flex items-center gap-1 min-w-0">
-                                                            <span
-                                                                class={cn(
-                                                                    "text-xs font-semibold truncate",
-                                                                    slot.hovered
-                                                                        ? "text-zinc-200"
-                                                                        : "text-zinc-100",
-                                                                )}
-                                                            >
-                                                                {slot.name}
-                                                            </span>
-                                                            <Show
-                                                                when={
-                                                                    slot.isSelf
-                                                                }
-                                                            >
-                                                                <span class="px-1 py-0.5 rounded bg-violet-400/15 text-violet-300 text-[9px] font-semibold leading-none shrink-0">
-                                                                    YOU
-                                                                </span>
-                                                            </Show>
-                                                        </div>
-                                                        <div class="flex items-center gap-1.5 text-[10px] tabular-nums min-w-0 flex-wrap">
-                                                            <Show
-                                                                when={
-                                                                    slot.winrate !==
-                                                                    undefined
-                                                                }
-                                                            >
+                                                    >
+                                                        <ChampionIcon
+                                                            championKey={champKey()}
+                                                            size={34}
+                                                            class={cn(
+                                                                "rounded shrink-0",
+                                                                slot.hovered &&
+                                                                    "opacity-80",
+                                                            )}
+                                                        />
+                                                        <div class="min-w-0 flex-1 space-y-1">
+                                                            <div class="flex items-center gap-1 min-w-0">
                                                                 <span
                                                                     class={cn(
-                                                                        "font-semibold leading-none",
-                                                                        wrColorClass(
-                                                                            slot.winrate!,
-                                                                        ),
+                                                                        "text-xs font-semibold truncate",
+                                                                        slot.hovered
+                                                                            ? "text-zinc-200"
+                                                                            : "text-zinc-100",
                                                                     )}
                                                                 >
-                                                                    {(
-                                                                        slot.winrate! *
-                                                                        100
-                                                                    ).toFixed(
-                                                                        1,
-                                                                    )}
-                                                                    %
+                                                                    {slot.name}
                                                                 </span>
-                                                            </Show>
-                                                            <Show
-                                                                when={
-                                                                    slot.avgPlacement !==
-                                                                    undefined
-                                                                }
-                                                            >
-                                                                <span class="text-zinc-400 leading-none">
-                                                                    #
-                                                                    {slot.avgPlacement!.toFixed(
-                                                                        2,
-                                                                    )}
-                                                                </span>
-                                                            </Show>
-                                                            <Show
-                                                                when={
-                                                                    slot.hovered
-                                                                }
-                                                            >
-                                                                <span class="text-zinc-400 leading-none">
-                                                                    Hovering
-                                                                </span>
-                                                            </Show>
-                                                            <Show
-                                                                when={
-                                                                    slot.used30DayData
-                                                                }
-                                                            >
-                                                                <span class="text-amber-300/80 leading-none">
-                                                                    30D
-                                                                </span>
-                                                            </Show>
+                                                                <Show
+                                                                    when={
+                                                                        slot.isSelf
+                                                                    }
+                                                                >
+                                                                    <span class="px-1 py-0.5 rounded bg-violet-400/15 text-violet-300 text-[9px] font-semibold leading-none shrink-0">
+                                                                        YOU
+                                                                    </span>
+                                                                </Show>
+                                                            </div>
+                                                            <div class="flex items-center gap-1.5 text-[10px] tabular-nums min-w-0 flex-wrap">
+                                                                <Show
+                                                                    when={
+                                                                        slot.winrate !==
+                                                                        undefined
+                                                                    }
+                                                                >
+                                                                    <span
+                                                                        class={cn(
+                                                                            "font-semibold leading-none",
+                                                                            wrColorClass(
+                                                                                slot.winrate!,
+                                                                            ),
+                                                                        )}
+                                                                    >
+                                                                        {(
+                                                                            slot.winrate! *
+                                                                            100
+                                                                        ).toFixed(
+                                                                            1,
+                                                                        )}
+                                                                        %
+                                                                    </span>
+                                                                </Show>
+                                                                <Show
+                                                                    when={
+                                                                        slot.avgPlacement !==
+                                                                        undefined
+                                                                    }
+                                                                >
+                                                                    <span class="text-zinc-400 leading-none">
+                                                                        #
+                                                                        {slot.avgPlacement!.toFixed(
+                                                                            2,
+                                                                        )}
+                                                                    </span>
+                                                                </Show>
+                                                                <Show
+                                                                    when={
+                                                                        slot.hovered
+                                                                    }
+                                                                >
+                                                                    <span class="text-zinc-400 leading-none">
+                                                                        Hovering
+                                                                    </span>
+                                                                </Show>
+                                                                <Show
+                                                                    when={
+                                                                        slot.used30DayData
+                                                                    }
+                                                                >
+                                                                    <span class="text-amber-300/80 leading-none">
+                                                                        30D
+                                                                    </span>
+                                                                </Show>
+                                                            </div>
                                                         </div>
-                                                    </div>
-                                                </button>
+                                                    </button>
+                                                    <Show
+                                                        when={
+                                                            props.manualMode &&
+                                                            props.onClearSlot
+                                                        }
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Remove ${slot.name ?? "champion"}`}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                props.onClearSlot?.(
+                                                                    slot.index,
+                                                                );
+                                                            }}
+                                                            class="absolute top-1.5 right-1.5 w-5 h-5 rounded flex items-center justify-center text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.08] opacity-60 group-hover:opacity-100 transition cursor-pointer"
+                                                        >
+                                                            <Icon
+                                                                path={xMark}
+                                                                class="w-3.5 h-3.5"
+                                                            />
+                                                        </button>
+                                                    </Show>
+                                                </div>
                                             );
                                         }}
                                     </Show>

@@ -45,6 +45,38 @@ export const ARENA_CORE_LOW_SAMPLE_MIN_PR = 0.0025; // 0.25%
 
 export const ARENA_DEFAULT_VISIBLE_AUGMENTS = 10;
 export const ARENA_DEFAULT_VISIBLE_PRISMATICS = 8;
+export const ARENA_SITUATIONAL_DISPLAY_LIMIT = 9;
+
+/**
+ * Extracts up to 2 regular teammate champion keys from the 3 Arena trio slots,
+ * always excluding `activeSlotIndex` (and Bravery/empty slots).
+ * Works identically for live Champ Select (`localSlotIndex`) and manual draft (`activeSlotIndex`).
+ */
+export function extractArenaTeammateKeysForSlot(params: {
+    slots: readonly { championKey?: string; isBravery?: boolean }[];
+    activeSlotIndex: number;
+    fallbackSelfKey?: string;
+}): string[] {
+    const mates: string[] = [];
+    const maxSlots = Math.min(ARENA_MAX_TEAM_SIZE, params.slots.length);
+    for (let i = 0; i < maxSlots; i++) {
+        const slot = params.slots[i];
+        if (!slot || slot.isBravery || !slot.championKey) continue;
+        if (
+            params.activeSlotIndex >= 0
+                ? i === params.activeSlotIndex
+                : params.fallbackSelfKey !== undefined &&
+                  slot.championKey === params.fallbackSelfKey
+        ) {
+            continue;
+        }
+        if (!mates.includes(slot.championKey)) {
+            mates.push(slot.championKey);
+        }
+        if (mates.length >= 2) break;
+    }
+    return mates;
+}
 
 const KNOWN_ARENA_BOOT_IDS = new Set([
     "1001",
@@ -1645,7 +1677,11 @@ export function evaluateArenaSituationalItems(params: {
 
     enriched.sort((a, b) => {
         if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
-        return b.winrate - a.winrate || b.games - a.games;
+        return (
+            b.pickrate - a.pickrate ||
+            b.games - a.games ||
+            b.winrate - a.winrate
+        );
     });
 
     const solid = enriched.filter((e) => !e.isLowSample);
@@ -1696,7 +1732,11 @@ export function evaluateArenaBoots(params: {
 
     enriched.sort((a, b) => {
         if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
-        return b.pickrate - a.pickrate || b.games - a.games;
+        return (
+            b.pickrate - a.pickrate ||
+            b.games - a.games ||
+            b.winrate - a.winrate
+        );
     });
 
     return enriched.slice(0, maxItems);

@@ -9,10 +9,10 @@ import {
     onMount,
 } from "solid-js";
 import { Icon } from "solid-heroicons";
+import { questionMarkCircle } from "solid-heroicons/solid";
 import { check, magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
 import {
     analyzeSkillOrder,
-    isItemOwned,
     resolveActiveSkillOrderView,
 } from "@shakedown/core/src/builds";
 import type {
@@ -34,6 +34,7 @@ import {
     ARENA_BLEND_MIN_PATCH_GAMES,
     ARENA_DEFAULT_VISIBLE_AUGMENTS,
     ARENA_DEFAULT_VISIBLE_PRISMATICS,
+    ARENA_SITUATIONAL_DISPLAY_LIMIT,
     evaluateArenaBoots,
     evaluateArenaSituationalItems,
     filterAndSortArenaAugments,
@@ -51,6 +52,10 @@ import {
 import { resolveDatasetChampionKey } from "../../../utils/loadingRoleSync";
 import { matchesActiveRiotId } from "../../../utils/matchPhase";
 import { championMatchesSearch } from "../../../utils/search";
+import {
+    filterBuiltCoreSituationalItems,
+    isItemBuiltInLive,
+} from "../../../utils/situationalFilter";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";
 import { CopyPngButton, SavePngButton } from "../../common/PngActionButtons";
@@ -228,7 +233,12 @@ function ArenaItemIcon(props: {
     });
     const owned = createMemo(() =>
         props.inventoryIds.length > 0
-            ? isItemOwned(props.itemId, props.inventoryIds, props.itemMeta)
+            ? isItemBuiltInLive(
+                  props.itemId,
+                  props.inventoryIds,
+                  props.itemMeta,
+                  true,
+              )
             : false,
     );
     const meta = () => props.itemMeta[props.itemId];
@@ -332,6 +342,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
 
     const [lookupQuery, setLookupQuery] = createSignal("");
     const [lookupOpen, setLookupOpen] = createSignal(false);
+    const [overviewQuery, setOverviewQuery] = createSignal("");
     const [pngBusy, setPngBusy] = createSignal(false);
     const [showAllAugments, setShowAllAugments] = createSignal(false);
     const [showAllPrismatics, setShowAllPrismatics] = createSignal(false);
@@ -446,6 +457,15 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         listSortedArenaChampions(arenaDataset(), arenaDataset30Days()),
     );
 
+    const filteredOverviewChampions = createMemo(() => {
+        const raw = overviewQuery().trim();
+        const all = allSortedChampions();
+        if (!raw) return all;
+        return all.filter((c) =>
+            championMatchesSearch({ name: c.name, id: c.id }, raw),
+        );
+    });
+
     const filteredLookupChampions = createMemo(() => {
         const raw = lookupQuery().trim();
         const all = allSortedChampions();
@@ -455,10 +475,18 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         );
     });
 
+    const isLocalBraveryInLobby = createMemo(() => {
+        if (phase() !== "not_in_game") return false;
+        const idx = localPlayerSlotIndex();
+        if (idx < 0 || idx >= 3) return false;
+        return Boolean(allyTeam[idx]?.isBravery);
+    });
+
     const activeChampionKey = createMemo(() => {
         if (props.overrideChampionKey) return props.overrideChampionKey;
         const lookup = buildTarget().lookupChampionKey;
         if (lookup) return lookup;
+        if (isLocalBraveryInLobby()) return undefined;
         const target = buildTarget();
         if (
             target.mode === "manual" &&
@@ -467,11 +495,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         ) {
             return target.championKey;
         }
-        return (
-            localChampionKey() ??
-            verifiedTrio().championKeys[0] ??
-            allSortedChampions()[0]?.championKey
-        );
+        return localChampionKey() ?? verifiedTrio().championKeys[0];
     });
 
     const isViewingSelf = createMemo(() => {
@@ -606,15 +630,27 @@ export const ArenaBuildsView: Component<Props> = (props) => {
         });
     });
 
-    const evaluatedSituational = createMemo(() => {
+    const allEvaluatedSituational = createMemo(() => {
         const res = resolvedBuild();
         if (!res) return [];
         return evaluateArenaSituationalItems({
             situational: res.snapshot.situational,
             itemMeta: arenaItemMeta(),
             fallbackBaseWinrate: activeChampMeta()?.winrate ?? 0.5,
+            maxItems: Number.MAX_SAFE_INTEGER,
         });
     });
+
+    const evaluatedSituational = createMemo(() =>
+        filterBuiltCoreSituationalItems({
+            situational: allEvaluatedSituational(),
+            coreBuilds: evaluatedCoreBuilds(),
+            inventoryIds: activeInventoryIds(),
+            itemMeta: arenaItemMeta(),
+            limit: ARENA_SITUATIONAL_DISPLAY_LIMIT,
+            normalizeArenaIds: true,
+        }),
+    );
 
     const selectedChampSpellsBySlot = createMemo(() => {
         const staticData = staticGameData();
@@ -757,46 +793,73 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                 )}
             </Show>
 
-            <Show when={!props.embedded}>
+            <Show
+                when={
+                    !props.embedded &&
+                    (trioChips().length > 0 ||
+                        activeChampMeta() !== undefined ||
+                        phase() === "in_game")
+                }
+            >
                 <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-                        <For each={trioChips()}>
-                            {(chip) => {
-                                const isSelected = () =>
-                                    !buildTarget().lookupChampionKey &&
-                                    activeChampionKey() === chip.champId;
-                                return (
+                        <Show
+                            when={trioChips().length > 0}
+                            fallback={
+                                <Show when={activeChampMeta()}>
                                     <button
                                         type="button"
                                         onClick={() => {
+                                            setLookupQuery("");
+                                            setOverviewQuery("");
                                             clearBuildLookup();
-                                            selectBuildAlly(chip.champId);
                                         }}
-                                        class={cn(
-                                            "h-7 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border transition-colors min-w-0",
-                                            isSelected()
-                                                ? "bg-[#1E152B] border-violet-400/45 text-zinc-100"
-                                                : "bg-[#171A23] border-white/[0.06] text-zinc-300 hover:bg-[#1F2430]",
-                                        )}
+                                        class="h-8 px-2.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors shrink-0 cursor-pointer"
                                     >
-                                        <ChampionIcon
-                                            championKey={chip.champId}
-                                            size={20}
-                                            class="rounded shrink-0"
-                                        />
-                                        <span class="text-xs font-medium whitespace-nowrap truncate">
-                                            {chip.name}
-                                        </span>
-                                        <Show when={chip.isSelf}>
-                                            <span
-                                                class="w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0"
-                                                title="You"
-                                            />
-                                        </Show>
+                                        &larr; All (
+                                        {allSortedChampions().length})
                                     </button>
-                                );
-                            }}
-                        </For>
+                                </Show>
+                            }
+                        >
+                            <For each={trioChips()}>
+                                {(chip) => {
+                                    const isSelected = () =>
+                                        !buildTarget().lookupChampionKey &&
+                                        activeChampionKey() === chip.champId;
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                clearBuildLookup();
+                                                selectBuildAlly(chip.champId);
+                                            }}
+                                            class={cn(
+                                                "h-7 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border transition-colors min-w-0 cursor-pointer",
+                                                isSelected()
+                                                    ? "bg-[#1E152B] border-violet-400/45 text-zinc-100"
+                                                    : "bg-[#171A23] border-white/[0.06] text-zinc-300 hover:bg-[#1F2430]",
+                                            )}
+                                        >
+                                            <ChampionIcon
+                                                championKey={chip.champId}
+                                                size={20}
+                                                class="rounded shrink-0"
+                                            />
+                                            <span class="text-xs font-medium whitespace-nowrap truncate">
+                                                {chip.name}
+                                            </span>
+                                            <Show when={chip.isSelf}>
+                                                <span
+                                                    class="w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0"
+                                                    title="You"
+                                                />
+                                            </Show>
+                                        </button>
+                                    );
+                                }}
+                            </For>
+                        </Show>
                         <Show
                             when={
                                 phase() === "in_game" &&
@@ -943,7 +1006,169 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                     </Show>
                 }
             >
-                <Show when={activeChampMeta()}>
+                <Show
+                    when={activeChampMeta()}
+                    fallback={
+                        <Show
+                            when={
+                                isLocalBraveryInLobby() &&
+                                !buildTarget().lookupChampionKey
+                            }
+                            fallback={
+                                <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-5 sm:p-6 flex flex-col gap-5">
+                                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                        <div>
+                                            <h2 class="text-base font-semibold text-zinc-100">
+                                                Arena Builds &amp; Augments
+                                            </h2>
+                                            <p class="mt-0.5 text-xs text-zinc-400">
+                                                Search or select any champion to
+                                                inspect Augments, Prismatic
+                                                Items, Core Build Paths, Boots,
+                                                and Skill Orders.
+                                            </p>
+                                        </div>
+
+                                        <div class="w-full sm:w-72 shrink-0">
+                                            <div class="flex items-center gap-2 h-9 rounded-lg bg-[#171A23] border border-white/[0.11] hover:border-white/[0.18] focus-within:border-violet-400/50 px-3 transition-colors">
+                                                <Icon
+                                                    path={magnifyingGlass}
+                                                    class="w-4 h-4 text-zinc-400 shrink-0"
+                                                />
+                                                <input
+                                                    type="text"
+                                                    value={overviewQuery()}
+                                                    placeholder="Search champion…"
+                                                    onInput={(e) =>
+                                                        setOverviewQuery(
+                                                            e.currentTarget
+                                                                .value,
+                                                        )
+                                                    }
+                                                    class="bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none flex-1 min-w-0"
+                                                />
+                                                <span class="text-[11px] text-zinc-500 tabular-nums shrink-0">
+                                                    {
+                                                        filteredOverviewChampions()
+                                                            .length
+                                                    }
+                                                </span>
+                                                <Show
+                                                    when={
+                                                        overviewQuery().length >
+                                                        0
+                                                    }
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        aria-label="Clear champion search"
+                                                        onClick={() =>
+                                                            setOverviewQuery("")
+                                                        }
+                                                        class="p-0.5 rounded text-zinc-400 hover:text-zinc-100 transition shrink-0 cursor-pointer"
+                                                    >
+                                                        <Icon
+                                                            path={xMark}
+                                                            class="w-3.5 h-3.5"
+                                                        />
+                                                    </button>
+                                                </Show>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <Show
+                                        when={
+                                            filteredOverviewChampions().length >
+                                            0
+                                        }
+                                        fallback={
+                                            <div class="py-10 text-center flex flex-col items-center gap-2">
+                                                <p class="text-xs text-zinc-400">
+                                                    No champions found matching
+                                                    &ldquo;
+                                                    {overviewQuery().trim()}
+                                                    &rdquo;.
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setOverviewQuery("")
+                                                    }
+                                                    class="px-3 py-1.5 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.11] text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
+                                                >
+                                                    Clear Search
+                                                </button>
+                                            </div>
+                                        }
+                                    >
+                                        <div class="grid grid-cols-[repeat(auto-fill,minmax(82px,1fr))] gap-2.5">
+                                            <For
+                                                each={filteredOverviewChampions()}
+                                            >
+                                                {(champ) => (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            selectBuildLookup(
+                                                                champ.championKey,
+                                                            )
+                                                        }
+                                                        class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-[#0C0E14] border border-white/[0.06] hover:border-violet-400/45 hover:bg-[#171A23] transition-colors cursor-pointer"
+                                                    >
+                                                        <ChampionIcon
+                                                            championKey={
+                                                                champ.championKey
+                                                            }
+                                                            size={40}
+                                                            class="rounded-md border border-white/[0.08]"
+                                                        />
+                                                        <span class="text-[11px] font-medium text-zinc-200 truncate w-full text-center">
+                                                            {champ.name}
+                                                        </span>
+                                                        <span
+                                                            class={cn(
+                                                                "text-[10px] font-medium tabular-nums leading-none",
+                                                                getArenaWrClass(
+                                                                    champ.winrate,
+                                                                ),
+                                                            )}
+                                                        >
+                                                            {formatPct(
+                                                                champ.winrate,
+                                                            )}
+                                                        </span>
+                                                    </button>
+                                                )}
+                                            </For>
+                                        </div>
+                                    </Show>
+                                </div>
+                            }
+                        >
+                            <div class="rounded-xl bg-[#101218] border border-white/[0.06] px-6 py-12 text-center max-w-xl mx-auto mt-6 space-y-3">
+                                <div class="w-12 h-12 rounded-xl bg-[#1E152B] border border-violet-400/35 flex items-center justify-center mx-auto">
+                                    <Icon
+                                        path={questionMarkCircle}
+                                        class="w-6 h-6 text-violet-300"
+                                    />
+                                </div>
+                                <div class="space-y-1">
+                                    <h2 class="text-sm font-semibold text-zinc-100">
+                                        {allyTeam[localPlayerSlotIndex()]
+                                            ?.hovered
+                                            ? "Bravery hovered"
+                                            : "Bravery locked"}
+                                    </h2>
+                                    <p class="text-xs text-zinc-400 leading-relaxed">
+                                        Your Arena build will load automatically
+                                        once your champion is revealed.
+                                    </p>
+                                </div>
+                            </div>
+                        </Show>
+                    }
+                >
                     {(meta) => (
                         <>
                             {/* Compact Champion Context Header */}
@@ -1715,9 +1940,107 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                             </Show>
                                         </div>
 
-                                        {/* RIGHT COLUMN: Prismatic Items, Core Build Paths, Boots, Situational (no outer border) */}
+                                        {/* RIGHT COLUMN: Boots (Round 2), Prismatic Items (Round 3), Core Build Paths, Situational 3x3 (no outer border) */}
                                         <div class="lg:col-span-7 space-y-3 min-w-0">
-                                            {/* Prismatic Items (outer card + flat rows, max 1 border level) */}
+                                            {/* Boots (compact outer Obsidian card at top — matching SR/ARAM & Arena Round 2) */}
+                                            <section class="rounded-xl bg-[#101218] border border-white/[0.06] overflow-hidden min-w-0">
+                                                <div class="px-3.5 py-2">
+                                                    <h3 class="text-xs font-semibold text-zinc-300">
+                                                        Boots
+                                                    </h3>
+                                                </div>
+                                                <Show
+                                                    when={
+                                                        evaluatedBoots()
+                                                            .length > 0
+                                                    }
+                                                    fallback={
+                                                        <p class="px-3.5 pb-2.5 text-xs text-zinc-500">
+                                                            —
+                                                        </p>
+                                                    }
+                                                >
+                                                    <div class="grid grid-cols-1 sm:grid-cols-2 border-t border-white/[0.05] divide-y sm:divide-y-0 divide-white/[0.05]">
+                                                        <For
+                                                            each={evaluatedBoots()}
+                                                        >
+                                                            {(boot, idx) => (
+                                                                <div
+                                                                    data-tooltip-delay="100"
+                                                                    class={cn(
+                                                                        "px-3.5 py-1.5 flex items-center justify-between gap-2 min-w-0 hover:bg-white/[0.03] transition-colors cursor-default",
+                                                                        idx() >=
+                                                                            2 &&
+                                                                            "sm:border-t sm:border-white/[0.05]",
+                                                                        idx() %
+                                                                            2 ===
+                                                                            1 &&
+                                                                            "sm:border-l sm:border-white/[0.05]",
+                                                                    )}
+                                                                    // @ts-ignore
+                                                                    use:tooltip={{
+                                                                        content:
+                                                                            () =>
+                                                                                getShrinkageTooltip(
+                                                                                    boot,
+                                                                                ),
+                                                                    }}
+                                                                >
+                                                                    <div class="flex items-center gap-2 min-w-0">
+                                                                        <ArenaItemIcon
+                                                                            itemId={
+                                                                                boot.itemId
+                                                                            }
+                                                                            inventoryIds={activeInventoryIds()}
+                                                                            itemMeta={arenaItemMeta()}
+                                                                            ddragonVersion={ddragonVersion()}
+                                                                            sizeClass="w-7 h-7"
+                                                                        />
+                                                                        <span class="text-xs text-zinc-200 truncate">
+                                                                            {arenaItemMeta()[
+                                                                                boot
+                                                                                    .itemId
+                                                                            ]
+                                                                                ?.name ??
+                                                                                boot.itemId}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
+                                                                        <div class="text-right leading-tight">
+                                                                            <div class="text-[11px] text-zinc-300 whitespace-nowrap">
+                                                                                {formatPct(
+                                                                                    boot.pickrate,
+                                                                                )}{" "}
+                                                                                PR
+                                                                            </div>
+                                                                            <div class="text-[10px] text-zinc-500 whitespace-nowrap">
+                                                                                {formatCompactGames(
+                                                                                    boot.games,
+                                                                                )}{" "}
+                                                                                games
+                                                                            </div>
+                                                                        </div>
+                                                                        <div
+                                                                            class={cn(
+                                                                                "text-[13px] font-semibold min-w-[44px] text-right whitespace-nowrap",
+                                                                                getArenaWrClass(
+                                                                                    boot.winrate,
+                                                                                ),
+                                                                            )}
+                                                                        >
+                                                                            {formatPct(
+                                                                                boot.winrate,
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </For>
+                                                    </div>
+                                                </Show>
+                                            </section>
+
+                                            {/* Prismatic Items (Arena Round 3, outer card + flat rows) */}
                                             <Show
                                                 when={
                                                     res().snapshot.prismatics
@@ -1931,16 +2254,21 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                         placement="right"
                                                         content={
                                                             <div class="max-w-xs text-xs text-zinc-200 leading-snug">
-                                                                Boot-free,
-                                                                anvil-free core
-                                                                item paths
+                                                                Empirical
+                                                                2-Legendary
+                                                                boot-free,
+                                                                anvil-free paths
                                                                 aggregated
                                                                 across boot
-                                                                choices and
-                                                                sorted strictly
-                                                                by pickrate.
-                                                                Best WR marks
-                                                                the highest
+                                                                choices (Lolalytics
+                                                                Arena only
+                                                                provides 3-slot
+                                                                sets with boots)
+                                                                and sorted
+                                                                strictly by
+                                                                pickrate. Best
+                                                                WR marks the
+                                                                highest
                                                                 sample-stabilized
                                                                 winrate at its
                                                                 natural pickrate
@@ -2063,105 +2391,7 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                 </Show>
                                             </section>
 
-                                            {/* Boots (outer Obsidian card + flat rows, zero inner boxes — matching SR/ARAM) */}
-                                            <section class="rounded-xl bg-[#101218] border border-white/[0.06] overflow-hidden min-w-0">
-                                                <div class="px-3.5 pt-3 pb-2">
-                                                    <h3 class="text-xs font-semibold text-zinc-300">
-                                                        Boots
-                                                    </h3>
-                                                </div>
-                                                <Show
-                                                    when={
-                                                        evaluatedBoots()
-                                                            .length > 0
-                                                    }
-                                                    fallback={
-                                                        <p class="px-3.5 pb-3 text-xs text-zinc-500">
-                                                            —
-                                                        </p>
-                                                    }
-                                                >
-                                                    <div class="grid grid-cols-1 sm:grid-cols-2 border-t border-white/[0.05] divide-y sm:divide-y-0 divide-white/[0.05]">
-                                                        <For
-                                                            each={evaluatedBoots()}
-                                                        >
-                                                            {(boot, idx) => (
-                                                                <div
-                                                                    data-tooltip-delay="100"
-                                                                    class={cn(
-                                                                        "px-3.5 py-2 flex items-center justify-between gap-2 min-w-0 hover:bg-white/[0.03] transition-colors cursor-default",
-                                                                        idx() >=
-                                                                            2 &&
-                                                                            "sm:border-t sm:border-white/[0.05]",
-                                                                        idx() %
-                                                                            2 ===
-                                                                            1 &&
-                                                                            "sm:border-l sm:border-white/[0.05]",
-                                                                    )}
-                                                                    // @ts-ignore
-                                                                    use:tooltip={{
-                                                                        content:
-                                                                            () =>
-                                                                                getShrinkageTooltip(
-                                                                                    boot,
-                                                                                ),
-                                                                    }}
-                                                                >
-                                                                    <div class="flex items-center gap-2 min-w-0">
-                                                                        <ArenaItemIcon
-                                                                            itemId={
-                                                                                boot.itemId
-                                                                            }
-                                                                            inventoryIds={activeInventoryIds()}
-                                                                            itemMeta={arenaItemMeta()}
-                                                                            ddragonVersion={ddragonVersion()}
-                                                                            sizeClass="w-8 h-8"
-                                                                        />
-                                                                        <span class="text-xs text-zinc-200 truncate">
-                                                                            {arenaItemMeta()[
-                                                                                boot
-                                                                                    .itemId
-                                                                            ]
-                                                                                ?.name ??
-                                                                                boot.itemId}
-                                                                        </span>
-                                                                    </div>
-                                                                    <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
-                                                                        <div class="text-right leading-tight">
-                                                                            <div class="text-[11px] text-zinc-300 whitespace-nowrap">
-                                                                                {formatPct(
-                                                                                    boot.pickrate,
-                                                                                )}{" "}
-                                                                                PR
-                                                                            </div>
-                                                                            <div class="text-[10px] text-zinc-500 whitespace-nowrap">
-                                                                                {formatCompactGames(
-                                                                                    boot.games,
-                                                                                )}{" "}
-                                                                                games
-                                                                            </div>
-                                                                        </div>
-                                                                        <div
-                                                                            class={cn(
-                                                                                "text-[13px] font-semibold min-w-[44px] text-right whitespace-nowrap",
-                                                                                getArenaWrClass(
-                                                                                    boot.winrate,
-                                                                                ),
-                                                                            )}
-                                                                        >
-                                                                            {formatPct(
-                                                                                boot.winrate,
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-                                                            )}
-                                                        </For>
-                                                    </div>
-                                                </Show>
-                                            </section>
-
-                                            {/* Situational Items (NO outer card border — exact SR/ARAM 3-col mini-card grid!) */}
+                                            {/* Situational Items (NO outer card border — 3x3 mini-card grid!) */}
                                             <Show
                                                 when={
                                                     evaluatedSituational()
@@ -2178,13 +2408,26 @@ export const ArenaBuildsView: Component<Props> = (props) => {
                                                             content={
                                                                 <div class="max-w-xs text-xs text-zinc-200 leading-snug">
                                                                     Flexible
-                                                                    Arena item
-                                                                    options
+                                                                    3rd+
+                                                                    Legendary
+                                                                    Arena items
+                                                                    sorted by
+                                                                    pickrate
                                                                     (excluding
                                                                     boots,
                                                                     anvils, and
                                                                     Prismatic
                                                                     placeholders).
+                                                                    Built Core
+                                                                    Build items
+                                                                    are hidden
+                                                                    so backups
+                                                                    move up;
+                                                                    built
+                                                                    situational-only
+                                                                    items stay
+                                                                    visible with
+                                                                    a checkmark.
                                                                 </div>
                                                             }
                                                         />

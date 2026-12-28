@@ -31,6 +31,7 @@ import {
     orderSrAramCoreBuilds,
 } from "../../../utils/coreBuildSort";
 import type { BuildSelectionTarget } from "../../../utils/liveBuildMatch";
+import { filterBuiltCoreSituationalItems } from "../../../utils/situationalFilter";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";
 import { LoadingIcon } from "../../icons/LoadingIcon";
@@ -1198,10 +1199,18 @@ export function ChampionBuildsView(props: Props) {
 
     const renderSituationalSection = (res: Accessor<ResolvedRoleBuild>) => {
         const snap = () => res().snapshot;
-        // Keep bought situational items visible so live inventory badges check them off cleanly.
-        const displayedSituational = createMemo(() =>
-            snap().situational.slice(0, 6),
-        );
+        // Hide built Core Build items from Situational so backups slide up,
+        // while keeping built situational-only items visible with their checkmark.
+        const displayedSituational = createMemo(() => {
+            const rankedCores = orderSrAramCoreBuilds(snap().coreBuilds, 5);
+            return filterBuiltCoreSituationalItems({
+                situational: snap().situational,
+                coreBuilds: rankedCores.map((r) => r.entry),
+                inventoryIds: effectiveInventoryIds(),
+                itemMeta: itemMeta(),
+                limit: 6,
+            });
+        });
 
         return (
             <Show when={displayedSituational().length > 0}>
@@ -1214,9 +1223,10 @@ export function ChampionBuildsView(props: Props) {
                             placement="right"
                             content={
                                 <div class="max-w-xs text-xs text-zinc-200 leading-snug">
-                                    Flexible 4th/5th Legendary options. Owned
-                                    items stay visible with an emerald checkmark
-                                    badge in live games.
+                                    Flexible 4th/5th Legendary options. Built
+                                    Core Build items are hidden here so backups
+                                    move up; built situational-only items stay
+                                    visible with an emerald checkmark badge.
                                 </div>
                             }
                         />

@@ -106,6 +106,7 @@ export type ArenaStaticData = {
 
 export type CDragonCherryAugment = {
     id?: number;
+    augmentNameId?: string;
     nameTRA?: string;
     simpleNameTRA?: string;
     summaryDescription?: string;
@@ -141,6 +142,8 @@ const CDRAGON_CHERRY_AUGMENTS_URL = `${CDRAGON_GAME_DATA_BASE}/v1/cherry-augment
 const CDRAGON_ITEMS_URL = `${CDRAGON_GAME_DATA_BASE}/v1/items.json`;
 const CDRAGON_LEGACY_ARENA_URL =
     "https://raw.communitydragon.org/latest/cdragon/arena/en_us.json";
+const CDRAGON_STRINGTABLE_URL =
+    "https://raw.communitydragon.org/latest/game/en_us/data/menu/en_us/lol.stringtable.json";
 
 const DEFAULT_BATCH_SIZE = 10;
 const MIN_PATCH_SNAPSHOT_GAMES = 15;
@@ -149,7 +152,7 @@ const STABILIZE_MIN_PATCH_GAMES = 2500;
 const MAX_CORE_BUILDS = 15;
 const MAX_STARTERS = 4;
 const MAX_BOOTS = 4;
-const MAX_SITUATIONAL = 12;
+const MAX_SITUATIONAL = 18;
 const MAX_SKILL_MAX_ORDERS = 3;
 const BAYESIAN_PRIOR_GAMES = 60;
 const BAYESIAN_PRIOR_WR = 0.5;
@@ -716,11 +719,12 @@ function extractArenaSituational(
             pickrate: round4(clamp01(agg.pickrate)),
             winrate: round4(clamp01(agg.weightedWins / agg.games)),
         }))
-        .sort((a, b) => {
-            const scoreA = a.pickrate * (0.55 + Math.max(0, a.winrate - 0.45));
-            const scoreB = b.pickrate * (0.55 + Math.max(0, b.winrate - 0.45));
-            return scoreB - scoreA || b.games - a.games;
-        })
+        .sort(
+            (a, b) =>
+                b.pickrate - a.pickrate ||
+                b.games - a.games ||
+                b.winrate - a.winrate,
+        )
         .slice(0, MAX_SITUATIONAL);
 }
 
@@ -1139,28 +1143,119 @@ function formatDataValue(num: number, multiplier: number) {
     return (Math.round(scaled * 10) / 10).toString();
 }
 
+function normalizeAugmentNameKey(raw: string | undefined) {
+    return (raw ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function buildStringtableLookup(entries?: Record<string, string>) {
+    const byLowerKey = new Map<string, string>();
+    const prefixesByName = new Map<string, string[]>();
+    if (!entries) return { byLowerKey, prefixesByName };
+
+    for (const [key, val] of Object.entries(entries)) {
+        if (typeof val !== "string" || val.trim() === "") continue;
+        const lk = key.toLowerCase();
+        byLowerKey.set(lk, val);
+        const match = lk.match(
+            /^((?:kiwi_augment|cherry_augment|aram_augment|kiwi_aram|augment|kiwi|cherry)_[a-z0-9_]+)_(?:name)$/,
+        );
+        if (match) {
+            const nk = normalizeAugmentNameKey(val);
+            if (nk) {
+                const list = prefixesByName.get(nk) ?? [];
+                list.push(match[1]!);
+                prefixesByName.set(nk, list);
+            }
+        }
+    }
+
+    return { byLowerKey, prefixesByName };
+}
+
+function findStringtableAugmentDescription(
+    entry: CDragonCherryAugment,
+    resolvedName: string,
+    lookup: ReturnType<typeof buildStringtableLookup>,
+): string | undefined {
+    if (lookup.byLowerKey.size === 0) return undefined;
+
+    const prefixes: string[] = [];
+    const seenPrefix = new Set<string>();
+    const addPrefix = (p: string) => {
+        if (p && !seenPrefix.has(p)) {
+            seenPrefix.add(p);
+            prefixes.push(p);
+        }
+    };
+
+    const rawAid = (entry.augmentNameId ?? "")
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, "");
+    const strippedAid = rawAid.replace(/^(?:aram|cherry|kiwi)_/, "");
+    const nameSlug = normalizeAugmentNameKey(resolvedName);
+
+    for (const slug of new Set([strippedAid, rawAid, nameSlug].filter(Boolean))) {
+        addPrefix(`kiwi_augment_${slug}`);
+        addPrefix(`kiwi_${slug}`);
+        addPrefix(`cherry_augment_${slug}`);
+        addPrefix(`cherry_${slug}`);
+        addPrefix(`augment_${slug}`);
+        addPrefix(`aram_augment_${slug}`);
+        addPrefix(`aram_${slug}`);
+        addPrefix(`kiwi_aram_${slug}`);
+        const noUnderscores = slug.replace(/_/g, "");
+        if (noUnderscores !== slug) {
+            addPrefix(`kiwi_augment_${noUnderscores}`);
+            addPrefix(`kiwi_${noUnderscores}`);
+            addPrefix(`cherry_${noUnderscores}`);
+            addPrefix(`augment_${noUnderscores}`);
+        }
+    }
+
+    for (const p of lookup.prefixesByName.get(nameSlug) ?? []) {
+        addPrefix(p);
+    }
+
+    for (const prefix of prefixes) {
+        for (const suffix of ["_summary", "_description", "_desc", "_tooltip"]) {
+            const raw = lookup.byLowerKey.get(`${prefix}${suffix}`);
+            if (raw && raw.trim()) {
+                return raw.trim();
+            }
+        }
+    }
+    return undefined;
+}
+
 export function cleanArenaAugmentDescription(
     raw: string | undefined,
     dataValues?: Record<string, number[]>,
 ) {
     if (!raw) return undefined;
-    let text = raw.replace(/\{\{[^}]*\}\}/g, "");
+    let text = raw
+        .replace(/\{\{[^}]*\}\}/g, "")
+        .replace(/%i:[^%]+%/gi, "");
 
+    let hadUnresolvedToken = false;
     text = text.replace(/@([^@]+)@/g, (_full, exprRaw: string) => {
         const expr = String(exprRaw).trim();
-        const mulMatch = expr.match(/^([A-Za-z0-9_]+)\s*\*\s*(-?\d+(?:\.\d+)?)$/);
+        const mulMatch = expr.match(
+            /^([A-Za-z0-9_]+)\s*\*\s*(-?\d+(?:\.\d+)?)$/,
+        );
         if (mulMatch) {
             const val = dataValues?.[mulMatch[1]!]?.[0];
             if (typeof val === "number" && Number.isFinite(val)) {
                 return formatDataValue(val, Number(mulMatch[2]));
             }
-            return "";
+            hadUnresolvedToken = true;
+            return "@@UNRESOLVED@@";
         }
         const val = dataValues?.[expr]?.[0];
         if (typeof val === "number" && Number.isFinite(val)) {
             return formatDataValue(val, 1);
         }
-        return "";
+        hadUnresolvedToken = true;
+        return "@@UNRESOLVED@@";
     });
 
     text = text
@@ -1169,9 +1264,26 @@ export function cleanArenaAugmentDescription(
         .replace(/&nbsp;/gi, " ")
         .replace(/&amp;/gi, "&")
         .replace(/&lt;/gi, "<")
-        .replace(/&gt;/gi, ">")
+        .replace(/&gt;/gi, ">");
+
+    if (hadUnresolvedToken) {
+        text = text
+            .replace(/([.!?]\s+)for every\s+@@UNRESOLVED@@\s+stacks\b/gi, "$1As you gain stacks")
+            .replace(/^for every\s+@@UNRESOLVED@@\s+stacks\b/gi, "As you gain stacks")
+            .replace(/\bfor every\s+@@UNRESOLVED@@\s+stacks\b/gi, "as you gain stacks")
+            .replace(/\bevery\s+@@UNRESOLVED@@\s+seconds?\b/gi, "periodically")
+            .replace(/\bfor\s+@@UNRESOLVED@@\s+seconds?\b/gi, "briefly")
+            .replace(/\bby\s+\+?\s*@@UNRESOLVED@@\s*%/gi, "")
+            .replace(/\bto\s+@@UNRESOLVED@@\s*%/gi, "")
+            .replace(/\+?\s*@@UNRESOLVED@@\s*%/g, "")
+            .replace(/\b@@UNRESOLVED@@\s+(?=[A-Za-z])/g, "")
+            .replace(/@@UNRESOLVED@@/g, "");
+    }
+
+    text = text
         .replace(/\(\s*\)/g, "")
         .replace(/\s+([.,;:!?])/g, "$1")
+        .replace(/:\s*([.,;!?]|$)/g, "$1")
         .replace(/\s+/g, " ")
         .trim();
 
@@ -1228,6 +1340,7 @@ export function buildArenaStaticData({
     ddragonItems,
     cherryAugments = [],
     legacyArenaAugments = [],
+    stringtableEntries,
     cdragonItems = [],
     arenaItemBuilds,
     updatedAt = new Date().toISOString(),
@@ -1236,27 +1349,74 @@ export function buildArenaStaticData({
     ddragonItems: Record<string, RiotItem>;
     cherryAugments?: readonly CDragonCherryAugment[];
     legacyArenaAugments?: readonly CDragonArenaLegacyAugment[];
+    stringtableEntries?: Record<string, string>;
     cdragonItems?: readonly CDragonItemEntry[];
     arenaItemBuilds?: ArenaItemBuildsDataset;
     updatedAt?: string;
 }): ArenaStaticData {
     const legacyById = new Map<number, CDragonArenaLegacyAugment>();
+    const legacyByName = new Map<string, CDragonArenaLegacyAugment>();
     for (const aug of legacyArenaAugments) {
         if (typeof aug.id === "number" && aug.id > 0) {
             legacyById.set(aug.id, aug);
         }
+        const nk = normalizeAugmentNameKey(aug.name);
+        if (nk && !legacyByName.has(nk)) {
+            legacyByName.set(nk, aug);
+        }
     }
+
+    const stringtableLookup = buildStringtableLookup(stringtableEntries);
+
+    const resolveDescription = (
+        entry: CDragonCherryAugment,
+        name: string,
+        legacy: CDragonArenaLegacyAugment | undefined,
+    ) => {
+        const fromDesc = cleanArenaAugmentDescription(
+            legacy?.desc,
+            legacy?.dataValues,
+        );
+        if (fromDesc) return fromDesc;
+
+        const fromTooltip = cleanArenaAugmentDescription(
+            legacy?.tooltip,
+            legacy?.dataValues,
+        );
+        if (fromTooltip) return fromTooltip;
+
+        const fromSummary = cleanArenaAugmentDescription(
+            entry.summaryDescription,
+            legacy?.dataValues,
+        );
+        if (fromSummary) return fromSummary;
+
+        const fromStringtable = findStringtableAugmentDescription(
+            entry,
+            name,
+            stringtableLookup,
+        );
+        if (fromStringtable) {
+            return cleanArenaAugmentDescription(
+                fromStringtable,
+                legacy?.dataValues,
+            );
+        }
+        return undefined;
+    };
 
     const augments: Record<string, ArenaAugmentMeta> = {};
     for (const entry of cherryAugments) {
         const id = typeof entry.id === "number" ? Math.trunc(entry.id) : 0;
         if (id <= 0) continue;
-        const legacy = legacyById.get(id);
-        const name =
+        const rawName =
             entry.nameTRA?.trim() ||
             entry.simpleNameTRA?.trim() ||
-            legacy?.name?.trim() ||
-            `Augment ${id}`;
+            "";
+        const legacy =
+            legacyById.get(id) ??
+            (rawName ? legacyByName.get(normalizeAugmentNameKey(rawName)) : undefined);
+        const name = rawName || legacy?.name?.trim() || `Augment ${id}`;
         const rarity = normalizeAugmentRarity(entry.rarity, legacy?.rarity);
         const iconUrl = toCDragonAssetUrl(
             entry.augmentSmallIconPath ||
@@ -1264,12 +1424,7 @@ export function buildArenaStaticData({
                 legacy?.iconSmall ||
                 legacy?.iconLarge,
         );
-        const rawDesc =
-            legacy?.desc || legacy?.tooltip || entry.summaryDescription;
-        const description = cleanArenaAugmentDescription(
-            rawDesc,
-            legacy?.dataValues,
-        );
+        const description = resolveDescription(entry, name, legacy);
 
         augments[String(id)] = {
             id,
@@ -1284,10 +1439,9 @@ export function buildArenaStaticData({
     for (const [id, legacy] of legacyById.entries()) {
         const key = String(id);
         if (augments[key]) continue;
-        const description = cleanArenaAugmentDescription(
-            legacy.desc || legacy.tooltip,
-            legacy.dataValues,
-        );
+        const description =
+            cleanArenaAugmentDescription(legacy.desc, legacy.dataValues) ??
+            cleanArenaAugmentDescription(legacy.tooltip, legacy.dataValues);
         augments[key] = {
             id,
             name: legacy.name?.trim() || `Augment ${id}`,
@@ -1390,23 +1544,32 @@ export async function fetchArenaStaticSources() {
         }
     };
 
-    const [cherryAugments, legacyArena, cdragonItems] = await Promise.all([
-        fetchJson<CDragonCherryAugment[]>(
-            CDRAGON_CHERRY_AUGMENTS_URL,
-            "cherry-augments.json",
-        ),
-        fetchJson<{ augments?: CDragonArenaLegacyAugment[] }>(
-            CDRAGON_LEGACY_ARENA_URL,
-            "cdragon/arena/en_us.json",
-        ),
-        fetchJson<CDragonItemEntry[]>(CDRAGON_ITEMS_URL, "items.json"),
-    ]);
+    const [cherryAugments, legacyArena, stringtable, cdragonItems] =
+        await Promise.all([
+            fetchJson<CDragonCherryAugment[]>(
+                CDRAGON_CHERRY_AUGMENTS_URL,
+                "cherry-augments.json",
+            ),
+            fetchJson<{ augments?: CDragonArenaLegacyAugment[] }>(
+                CDRAGON_LEGACY_ARENA_URL,
+                "cdragon/arena/en_us.json",
+            ),
+            fetchJson<{ entries?: Record<string, string> }>(
+                CDRAGON_STRINGTABLE_URL,
+                "lol.stringtable.json",
+            ),
+            fetchJson<CDragonItemEntry[]>(CDRAGON_ITEMS_URL, "items.json"),
+        ]);
 
     return {
         cherryAugments: Array.isArray(cherryAugments) ? cherryAugments : [],
         legacyArenaAugments: Array.isArray(legacyArena?.augments)
             ? legacyArena.augments
             : [],
+        stringtableEntries:
+            stringtable?.entries && typeof stringtable.entries === "object"
+                ? stringtable.entries
+                : undefined,
         cdragonItems: Array.isArray(cdragonItems) ? cdragonItems : [],
     };
 }

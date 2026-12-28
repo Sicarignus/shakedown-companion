@@ -421,6 +421,7 @@ async function main() {
             ddragonItems: items,
             cherryAugments: arenaStaticSources.cherryAugments,
             legacyArenaAugments: arenaStaticSources.legacyArenaAugments,
+            stringtableEntries: arenaStaticSources.stringtableEntries,
             cdragonItems: arenaStaticSources.cdragonItems,
             arenaItemBuilds,
         });

@@ -33,6 +33,7 @@ import { AramDraftView } from "./components/views/aram/AramDraftView";
 import { AramManualDraftView } from "./components/views/aram/AramManualDraftView";
 import { AramTeamSidebar } from "./components/views/aram/AramTeamSidebar";
 import { ArenaDraftView } from "./components/views/arena/ArenaDraftView";
+import { ArenaBuildsView } from "./components/views/arena/ArenaBuildsView";
 import { ArenaTrioSidebar } from "./components/views/arena/ArenaTrioSidebar";
 import { SrAllRandomSidebar } from "./components/views/srAllRandom/SrAllRandomSidebar";
 import { SrAllRandomView } from "./components/views/srAllRandom/SrAllRandomView";
@@ -119,6 +120,7 @@ const App: Component = () => {
         selectBuildLookup,
         clearBuildLookup,
         resetAll,
+        clearSlot,
         setSlotRole,
         hydrateLiveTeams,
     } = useDraft();
@@ -157,8 +159,13 @@ const App: Component = () => {
         (clientState() === ClientState.InChampSelect ||
             gameflowPhase() === "ChampSelect");
 
+    const [arenaManualSlot, setArenaManualSlot] = createSignal(0);
+
     const showArenaSidebar = () =>
-        isArenaChampSelectState() && !isHistoryTab() && !isMobileLayout();
+        isArenaMode() &&
+        isDraftTab() &&
+        !isArenaMatchActive() &&
+        !isMobileLayout();
 
     const isAramMatchActive = () => {
         if (!isAramMode()) return false;
@@ -214,8 +221,10 @@ const App: Component = () => {
     createEffect(() => {
         const view = currentDraftView().type;
         if (isArenaMode()) {
-            if (view === "analysis" || view === "builds") {
-                setCurrentDraftView({ type: "draft" });
+            if (view === "analysis") {
+                setCurrentDraftView({
+                    type: isArenaMatchActive() ? "builds" : "draft",
+                });
             }
             return;
         }
@@ -274,6 +283,15 @@ const App: Component = () => {
         prevAutoBuildsClientState = csState;
         if (gameId > 0) {
             prevAutoBuildsGameId = gameId;
+        }
+
+        if (effectiveMode() === "arena") {
+            if (currentPhase === "not_in_game" && autoSwitchedBuildsSeq !== autoBuildsLobbySeq) {
+                autoSwitchedBuildsSeq = autoBuildsLobbySeq;
+                clearBuildLookup();
+                setCurrentDraftView({ type: "draft" });
+            }
+            return;
         }
 
         if (effectiveMode() !== "sr" || isSrAllRandomMode()) {
@@ -605,8 +623,8 @@ const App: Component = () => {
                     autoSwitchedInGameBuildsMatchSeq = matchSeq;
                     setShowTeamsInGame(false);
                     const viewType = untrack(() => currentDraftView().type);
-                    if (viewType !== "draft") {
-                        setCurrentDraftView({ type: "draft" });
+                    if (viewType !== "builds") {
+                        setCurrentDraftView({ type: "builds" });
                     }
                 }
             }
@@ -717,7 +735,8 @@ const App: Component = () => {
     const viewTabs = () => {
         if (isArenaMode()) {
             return [
-                { label: "Arena", value: "draft" },
+                { label: "Draft", value: "draft" },
+                { label: "Builds", value: "builds" },
                 { label: "History", value: "history" },
             ] as const;
         }
@@ -888,11 +907,26 @@ const App: Component = () => {
                 <Show when={showArenaSidebar()}>
                     <ArenaTrioSidebar
                         previewChampionKey={buildTarget().lookupChampionKey}
-                        onSelectAlly={(championKey, isSelf) =>
-                            isSelf
-                                ? clearBuildLookup()
-                                : selectBuildLookup(championKey)
+                        manualMode={!isArenaChampSelectState()}
+                        activeSlotIndex={
+                            !isArenaChampSelectState()
+                                ? arenaManualSlot()
+                                : undefined
                         }
+                        onSelectSlot={(idx) => setArenaManualSlot(idx)}
+                        onClearSlot={(idx) => {
+                            clearSlot("ally", idx);
+                            setArenaManualSlot(idx);
+                        }}
+                        onSelectAlly={(championKey, isSelf) => {
+                            if (isSelf) {
+                                clearBuildLookup();
+                                selectBuildAlly(championKey);
+                            } else {
+                                selectBuildLookup(championKey);
+                            }
+                            setCurrentDraftView({ type: "builds" });
+                        }}
                     />
                 </Show>
                 <Show when={showAramSidebar()}>
@@ -943,7 +977,7 @@ const App: Component = () => {
                             <div
                                 class={cn(
                                     "flex flex-col flex-1",
-                                    !isArenaMatchActive() && !isHistoryTab()
+                                    !isArenaMatchActive() && isDraftTab()
                                         ? "h-full min-h-0 overflow-hidden"
                                         : "min-h-full",
                                 )}
@@ -959,8 +993,20 @@ const App: Component = () => {
                                             <DraftHistoryView />
                                         </div>
                                     </Match>
+                                    <Match
+                                        when={
+                                            currentDraftView().type === "builds"
+                                        }
+                                    >
+                                        <div class="h-full overflow-y-auto overflow-x-hidden">
+                                            <ArenaBuildsView embedded={false} />
+                                        </div>
+                                    </Match>
                                     <Match when={true}>
-                                        <ArenaDraftView />
+                                        <ArenaDraftView
+                                            activeManualSlot={arenaManualSlot()}
+                                            onActiveManualSlotChange={setArenaManualSlot}
+                                        />
                                     </Match>
                                 </Switch>
                             </div>

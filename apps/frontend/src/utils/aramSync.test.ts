@@ -8,6 +8,7 @@ import {
     computeAramLiveTeamSyncPlan,
     findSlotClashTargets,
     shouldClearDraftOnGameflowTransition,
+    shouldClearDraftOnIdlePoll,
     shouldResetDraftOnModeChange,
 } from "./aramSync";
 import { computeLoadingRoleSyncPlan } from "./loadingRoleSync";
@@ -379,5 +380,47 @@ describe("aramSync & mirror clash protection", () => {
                 draftOriginMode: "sr",
             }),
         ).toEqual({ corrections: [], hydrateTeams: undefined });
+    });
+
+    test("shouldClearDraftOnIdlePoll never wipes manual drafts on repeated idle polls, only on real exit transitions", () => {
+        // Repeated idle / lobby / main-menu polls (League Client open, no Champ Select)
+        for (const phase of ["None", "Lobby", "Matchmaking", "ReadyCheck"]) {
+            expect(
+                shouldClearDraftOnIdlePoll({
+                    wasInChampSelect: false,
+                    prevGameflowPhase: phase,
+                    nextGameflowPhase: phase,
+                    hasChampSelectSession: false,
+                }),
+            ).toBe(false);
+            expect(
+                shouldClearDraftOnIdlePoll({
+                    wasInChampSelect: false,
+                    prevGameflowPhase: undefined,
+                    nextGameflowPhase: phase,
+                    hasChampSelectSession: false,
+                }),
+            ).toBe(false);
+        }
+
+        // Real transition out of active Champ Select (dodge/cancel) -> MUST clear once
+        expect(
+            shouldClearDraftOnIdlePoll({
+                wasInChampSelect: true,
+                prevGameflowPhase: "ChampSelect",
+                nextGameflowPhase: "Lobby",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
+
+        // Real transition out of finished match -> MUST clear once
+        expect(
+            shouldClearDraftOnIdlePoll({
+                wasInChampSelect: false,
+                prevGameflowPhase: "EndOfGame",
+                nextGameflowPhase: "None",
+                hasChampSelectSession: false,
+            }),
+        ).toBe(true);
     });
 });
