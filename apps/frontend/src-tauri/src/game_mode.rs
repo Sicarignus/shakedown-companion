@@ -219,10 +219,23 @@ fn parse_positive_u64(val: Option<&Value>) -> Option<u64> {
         .and_then(|n| u64::try_from(n).ok())
 }
 
+fn parse_positive_u32_or_str(val: Option<&Value>) -> Option<u32> {
+    parse_positive_u32(val).or_else(|| {
+        val.and_then(Value::as_str)
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|&n| n > 0)
+    })
+}
+
 fn extract_subteam_id(player: &Value) -> Option<u32> {
-    parse_positive_u32(player.get("subteamId"))
-        .or_else(|| parse_positive_u32(player.get("playerSubteamId")))
-        .or_else(|| parse_positive_u32(player.get("subTeamId")))
+    parse_positive_u32_or_str(player.get("subteamId"))
+        .or_else(|| parse_positive_u32_or_str(player.get("playerSubteamId")))
+        .or_else(|| parse_positive_u32_or_str(player.get("subTeamId")))
+        .or_else(|| {
+            player
+                .get("subteam")
+                .and_then(|st| parse_positive_u32_or_str(st.get("id")))
+        })
         .filter(|&id| id <= 16)
 }
 
@@ -311,8 +324,86 @@ fn arena_player_dedupe_key(p: &ArenaTrioPlayer) -> String {
     format!("c:{}", p.champion_id.unwrap_or(0))
 }
 
+/// Deterministically selects the local player's Arena subteam from `myTeam`
+/// (supports explicit `subteamId`, isolated `<= 3` myTeam, Queue 1750 18-player 6x3,
+/// and 16-player 8x2 cell-block grouping).
+/// Preserves the exact ascending LCU `cellId` draft order so the local player
+/// naturally sits at index 0, 1, or 2 (matching SR & ARAM).
+fn select_arena_local_subteam<'a>(
+    my_team: &'a [Value],
+    local_cell_id: Option<i64>,
+    local_idx: usize,
+) -> (&'a str, bool, Vec<&'a Value>) {
+    let local_val = &my_team[local_idx];
+    let sort_by_cell_id = |mut matched: Vec<&'a Value>| -> Vec<&'a Value> {
+        matched.sort_by_key(|p| parse_i64(p.get("cellId")).unwrap_or(i64::MAX));
+        matched
+    };
+
+    // 1. Explicit subteamId shared by 1..=3 players
+    if let Some(local_subteam) = extract_subteam_id(local_val) {
+        let matched: Vec<&'a Value> = my_team
+            .iter()
+            .filter(|p| extract_subteam_id(p) == Some(local_subteam))
+            .collect();
+        if !matched.is_empty() && matched.len() <= 3 {
+            return ("champ_select_subteam", true, sort_by_cell_id(matched));
+        }
+    }
+
+    // 2. Small myTeam (already isolated trio/duo)
+    if my_team.len() <= 3 {
+        let all: Vec<&'a Value> = my_team.iter().collect();
+        return ("champ_select_my_team", true, sort_by_cell_id(all));
+    }
+
+    let cell_opt = parse_i64(local_val.get("cellId"))
+        .or(local_cell_id)
+        .filter(|&c| c >= 0);
+
+    // 3. Queue 1750 / 6x3 Arena: 18 players grouped into 3-cell blocks
+    if my_team.len() == 18 {
+        if let Some(local_cell) = cell_opt {
+            let group = local_cell / 3;
+            let matched: Vec<&'a Value> = my_team
+                .iter()
+                .filter(|p| {
+                    parse_i64(p.get("cellId"))
+                        .filter(|&c| c >= 0)
+                        .is_some_and(|c| c / 3 == group)
+                })
+                .collect();
+            if !matched.is_empty() && matched.len() <= 3 {
+                return ("champ_select_cell_group", true, sort_by_cell_id(matched));
+            }
+        }
+    }
+
+    // 4. 8x2 Arena: 16 players grouped into 2-cell blocks
+    if my_team.len() == 16 {
+        if let Some(local_cell) = cell_opt {
+            let group = local_cell / 2;
+            let matched: Vec<&'a Value> = my_team
+                .iter()
+                .filter(|p| {
+                    parse_i64(p.get("cellId"))
+                        .filter(|&c| c >= 0)
+                        .is_some_and(|c| c / 2 == group)
+                })
+                .collect();
+            if !matched.is_empty() && matched.len() <= 2 {
+                return ("champ_select_cell_group", true, sort_by_cell_id(matched));
+            }
+        }
+    }
+
+    // 5. Hard fail-safe: unexpected lobby size -> local player ONLY
+    ("local_only_fallback", false, vec![local_val])
+}
+
 /// Extracts a strictly capped (`<= 3`) Arena trio from `lol-champ-select/v1/session`.
-/// NEVER reads `theirTeam`. Falls back to local-player-only if `myTeam` exceeds 3 players.
+/// NEVER reads `theirTeam`. Handles 18-player (6x3) and 16-player (8x2) Arena lobbies
+/// deterministically by cell block when `subteamId` is absent.
 pub fn extract_arena_trio_from_champ_select(
     session: &Value,
     local_identity: Option<&LocalSummonerIdentity>,
@@ -333,47 +424,177 @@ pub fn extract_arena_trio_from_champ_select(
         player_matches_local_identity(p, local_identity)
     });
 
-    // Hard fail-safe: unexpected >3 player myTeam must NEVER emit unverified teammates.
-    if my_team.len() > 3 {
-        let local_val = local_idx.and_then(|i| my_team.get(i))?;
-        let local_player = to_arena_trio_player(local_val);
-        let local_champ = local_player.champion_id;
-        return Some(ArenaTrioMeta {
-            game_id,
-            subteam_id: local_player.subteam_id,
-            local_player_champion_id: local_champ,
-            source: "local_only_fallback".to_owned(),
-            verified: false,
-            players: vec![local_player],
-        });
-    }
-
-    let mut players: Vec<ArenaTrioPlayer> = Vec::with_capacity(3);
-    if let Some(idx) = local_idx {
-        players.push(to_arena_trio_player(&my_team[idx]));
-    }
-    for (i, raw) in my_team.iter().enumerate() {
-        if Some(i) == local_idx {
-            continue;
+    let Some(idx) = local_idx else {
+        if my_team.len() <= 3 {
+            let players: Vec<ArenaTrioPlayer> = my_team
+                .iter()
+                .take(3)
+                .map(to_arena_trio_player)
+                .collect();
+            let subteam_id = players.iter().find_map(|p| p.subteam_id);
+            return Some(ArenaTrioMeta {
+                game_id,
+                subteam_id,
+                local_player_champion_id: None,
+                source: "champ_select_my_team".to_owned(),
+                verified: false,
+                players,
+            });
         }
-        if players.len() >= 3 {
-            break;
-        }
-        players.push(to_arena_trio_player(raw));
-    }
+        return None;
+    };
 
-    let local_champ = local_idx.and_then(|_| players.first().and_then(|p| p.champion_id));
-    let subteam_id = local_idx
-        .and_then(|_| players.first().and_then(|p| p.subteam_id))
+    let (source, verified, selected_raw) =
+        select_arena_local_subteam(my_team, local_cell_id, idx);
+    let players: Vec<ArenaTrioPlayer> = selected_raw
+        .into_iter()
+        .take(3)
+        .map(to_arena_trio_player)
+        .collect();
+    let local_champ = parse_positive_u32(my_team[idx].get("championId"));
+    let subteam_id = extract_subteam_id(&my_team[idx])
         .or_else(|| players.iter().find_map(|p| p.subteam_id));
 
     Some(ArenaTrioMeta {
         game_id,
         subteam_id,
         local_player_champion_id: local_champ,
-        source: "champ_select_my_team".to_owned(),
-        verified: local_idx.is_some(),
+        source: source.to_owned(),
+        verified,
         players,
+    })
+}
+
+fn collect_gameflow_players(game_data: &Value) -> Vec<&Value> {
+    let mut all_raw: Vec<&Value> = Vec::new();
+    for field in ["teamOne", "teamTwo", "players"] {
+        if let Some(arr) = game_data.get(field).and_then(Value::as_array) {
+            all_raw.extend(arr.iter());
+        }
+    }
+    all_raw
+}
+
+fn same_game_id(a: Option<u64>, b: Option<u64>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+/// Enriches an already-verified Champ Select Arena trio (`<= 3`) by matching each member's
+/// `puuid` or `summonerId` strictly (uniquely) against `gameData.teamOne` / `teamTwo` / `players`.
+/// NEVER uses `teamOne`/`teamTwo` membership to add new players.
+pub fn merge_arena_trio_with_gameflow_identities(
+    existing: &ArenaTrioMeta,
+    gameflow: &Value,
+) -> Option<ArenaTrioMeta> {
+    if !existing.verified || existing.players.is_empty() || existing.players.len() > 3 {
+        return None;
+    }
+
+    let game_data = gameflow.get("gameData")?;
+    let flow_game_id = parse_positive_u64(game_data.get("gameId"));
+    if !same_game_id(existing.game_id, flow_game_id) {
+        return None;
+    }
+
+    let all_raw = collect_gameflow_players(game_data);
+    if all_raw.is_empty() {
+        return None;
+    }
+
+    let find_unique_match = |member: &ArenaTrioPlayer| -> Option<&Value> {
+        if let Some(ref target_puuid) = member.puuid {
+            let lower = target_puuid.trim().to_ascii_lowercase();
+            if !lower.is_empty() {
+                let mut hit: Option<&Value> = None;
+                for &raw in &all_raw {
+                    if non_empty_string(raw.get("puuid"))
+                        .is_some_and(|p| p.to_ascii_lowercase() == lower)
+                    {
+                        if hit.is_some() {
+                            return None;
+                        }
+                        hit = Some(raw);
+                    }
+                }
+                if hit.is_some() {
+                    return hit;
+                }
+            }
+        }
+        if let Some(target_sid) = member.summoner_id {
+            let mut hit: Option<&Value> = None;
+            for &raw in &all_raw {
+                if parse_positive_u64(raw.get("summonerId")) == Some(target_sid) {
+                    if hit.is_some() {
+                        return None;
+                    }
+                    hit = Some(raw);
+                }
+            }
+            return hit;
+        }
+        None
+    };
+
+    let mut enriched_any = false;
+    let mut updated_players = Vec::with_capacity(existing.players.len());
+    for member in &existing.players {
+        let mut next = member.clone();
+        if let Some(raw) = find_unique_match(member) {
+            let mapped = to_arena_trio_player(raw);
+            if next.riot_id.is_none() && mapped.riot_id.is_some() {
+                next.riot_id = mapped.riot_id;
+                enriched_any = true;
+            }
+            if next.summoner_name.is_none() && mapped.summoner_name.is_some() {
+                next.summoner_name = mapped.summoner_name;
+                enriched_any = true;
+            }
+            if next.champion_id.is_none() && mapped.champion_id.is_some() {
+                next.champion_id = mapped.champion_id;
+                enriched_any = true;
+            }
+            if next.subteam_id.is_none() && mapped.subteam_id.is_some() {
+                next.subteam_id = mapped.subteam_id;
+                enriched_any = true;
+            }
+            if next.summoner_id.is_none() && mapped.summoner_id.is_some() {
+                next.summoner_id = mapped.summoner_id;
+                enriched_any = true;
+            }
+            if next.puuid.is_none() && mapped.puuid.is_some() {
+                next.puuid = mapped.puuid;
+                enriched_any = true;
+            }
+        }
+        updated_players.push(next);
+    }
+
+    let local_champ = existing.local_player_champion_id.or_else(|| {
+        if updated_players.len() == 1 {
+            updated_players[0].champion_id
+        } else {
+            None
+        }
+    });
+    let subteam_id = existing
+        .subteam_id
+        .or_else(|| updated_players.iter().find_map(|p| p.subteam_id));
+
+    Some(ArenaTrioMeta {
+        game_id: flow_game_id.or(existing.game_id),
+        subteam_id,
+        local_player_champion_id: local_champ,
+        source: if enriched_any {
+            "champ_select_gameflow_puuid".to_owned()
+        } else {
+            existing.source.clone()
+        },
+        verified: true,
+        players: updated_players,
     })
 }
 
@@ -385,16 +606,11 @@ pub fn extract_arena_trio_from_gameflow(
 ) -> Option<ArenaTrioMeta> {
     let game_data = gameflow.get("gameData")?;
     let game_id = parse_positive_u64(game_data.get("gameId"));
-    let game_level_subteam = parse_positive_u32(game_data.get("playerSubteamId"))
-        .or_else(|| parse_positive_u32(game_data.get("subteamId")))
+    let game_level_subteam = parse_positive_u32_or_str(game_data.get("playerSubteamId"))
+        .or_else(|| parse_positive_u32_or_str(game_data.get("subteamId")))
         .filter(|&id| id <= 16);
 
-    let mut all_raw: Vec<&Value> = Vec::new();
-    for field in ["teamOne", "teamTwo", "players"] {
-        if let Some(arr) = game_data.get(field).and_then(Value::as_array) {
-            all_raw.extend(arr.iter());
-        }
-    }
+    let all_raw = collect_gameflow_players(game_data);
     if all_raw.is_empty() {
         return None;
     }
@@ -640,10 +856,20 @@ pub fn enrich_gameflow_session(gameflow: Value, lobby: Option<&Value>) -> Value 
     enrich_gameflow_session_with_identity(gameflow, lobby, None)
 }
 
+#[cfg(test)]
 pub fn enrich_gameflow_session_with_identity(
+    gameflow: Value,
+    lobby: Option<&Value>,
+    local_identity: Option<&LocalSummonerIdentity>,
+) -> Value {
+    enrich_gameflow_session_with_arena_context(gameflow, lobby, local_identity, None)
+}
+
+pub fn enrich_gameflow_session_with_arena_context(
     mut gameflow: Value,
     lobby: Option<&Value>,
     local_identity: Option<&LocalSummonerIdentity>,
+    existing_trio: Option<&ArenaTrioMeta>,
 ) -> Value {
     let Some(obj) = gameflow.as_object_mut() else {
         return gameflow;
@@ -703,7 +929,14 @@ pub fn enrich_gameflow_session_with_identity(
 
     let arena_trio = if resolved_mode == Some(AppGameMode::Arena) {
         let view = Value::Object(obj.clone());
-        extract_arena_trio_from_gameflow(&view, local_identity)
+        let direct = extract_arena_trio_from_gameflow(&view, local_identity);
+        if direct.as_ref().is_some_and(|t| t.verified) {
+            direct
+        } else if let Some(prev) = existing_trio.filter(|t| t.verified) {
+            merge_arena_trio_with_gameflow_identities(prev, &view).or(direct)
+        } else {
+            direct
+        }
     } else {
         None
     };
@@ -1253,7 +1486,10 @@ mod tests {
         assert!(cs_trio.verified);
         assert_eq!(cs_trio.source, "champ_select_my_team");
         assert_eq!(cs_trio.players.len(), 3);
-        assert_eq!(cs_trio.players[0].puuid.as_deref(), Some("p-self"));
+        assert_eq!(cs_trio.local_player_champion_id, Some(86));
+        assert_eq!(cs_trio.players[0].puuid.as_deref(), Some("p-mate1"));
+        assert_eq!(cs_trio.players[1].puuid.as_deref(), Some("p-self"));
+        assert_eq!(cs_trio.players[2].puuid.as_deref(), Some("p-mate2"));
         assert!(!cs_trio.players.iter().any(|p| p.puuid.as_deref() == Some("p-enemy1")));
 
         // Oversized myTeam (>3) -> fail-safe to local player ONLY
@@ -1330,6 +1566,281 @@ mod tests {
         let bad_enriched = enrich_gameflow_session_with_identity(bad_gf, None, Some(&local));
         assert_eq!(bad_enriched["arenaTrio"]["verified"], false);
         assert_eq!(bad_enriched["arenaTrio"]["players"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn bridges_champ_select_puuids_into_gameflow_without_subteam_id_in_queue_1750() {
+        let local = LocalSummonerIdentity {
+            puuid: Some("p-self".to_owned()),
+            summoner_id: Some(100),
+            display_name: Some("SelfPlayer".to_owned()),
+            game_name: Some("SelfPlayer".to_owned()),
+            tag_line: Some("EUW".to_owned()),
+        };
+
+        // Step 1: Champ Select myTeam has puuid + summonerId + championId, NO riotId/summonerName
+        let cs = json!({
+            "gameId": 17501,
+            "localPlayerCellId": 0,
+            "myTeam": [
+                { "cellId": 0, "puuid": "p-self", "summonerId": 100, "championId": 86 },
+                { "cellId": 1, "puuid": "p-mate1", "summonerId": 101, "championId": 875 },
+                { "cellId": 2, "puuid": "p-mate2", "summonerId": 102, "championId": 103 }
+            ]
+        });
+        let cs_trio = extract_arena_trio_from_champ_select(&cs, Some(&local)).unwrap();
+        assert!(cs_trio.verified);
+        assert!(cs_trio.players.iter().all(|p| p.riot_id.is_none()));
+
+        // Step 2: Queue 1750 Gameflow has 18 players across teamOne/teamTwo, NO subteamId, WITH puuid + riotId
+        let mut team_one = Vec::new();
+        let mut team_two = Vec::new();
+        team_one.push(json!({ "puuid": "p-self", "summonerId": 100, "riotIdGameName": "SelfPlayer", "riotIdTagLine": "EUW", "championId": 86 }));
+        team_one.push(json!({ "puuid": "p-mate1", "summonerId": 101, "riotIdGameName": "MateOne", "riotIdTagLine": "EUW", "championId": 875 }));
+        for i in 0..7 {
+            team_one.push(json!({ "puuid": format!("p-e1-{i}"), "summonerId": 300 + i, "riotIdGameName": format!("EnemyA{i}"), "riotIdTagLine": "EUW", "championId": 10 + i }));
+        }
+        team_two.push(json!({ "puuid": "p-mate2", "summonerId": 102, "riotIdGameName": "MateTwo", "riotIdTagLine": "EUW", "championId": 103 }));
+        for i in 0..8 {
+            team_two.push(json!({ "puuid": format!("p-e2-{i}"), "summonerId": 400 + i, "riotIdGameName": format!("EnemyB{i}"), "riotIdTagLine": "EUW", "championId": 30 + i }));
+        }
+
+        let gf = json!({
+            "phase": "InProgress",
+            "gameData": {
+                "gameId": 17501,
+                "queue": { "id": 1750, "gameMode": "CHERRY" },
+                "teamOne": team_one,
+                "teamTwo": team_two
+            },
+            "map": { "id": 30 }
+        });
+
+        let enriched = enrich_gameflow_session_with_arena_context(
+            gf.clone(),
+            None,
+            Some(&local),
+            Some(&cs_trio),
+        );
+        assert_eq!(enriched["modeMeta"]["resolvedMode"], "arena");
+        assert_eq!(enriched["arenaTrio"]["verified"], true);
+        assert_eq!(enriched["arenaTrio"]["source"], "champ_select_gameflow_puuid");
+        let players = enriched["arenaTrio"]["players"].as_array().unwrap();
+        assert_eq!(players.len(), 3);
+        assert_eq!(players[0]["riotId"], "SelfPlayer#EUW");
+        assert_eq!(players[1]["riotId"], "MateOne#EUW");
+        assert_eq!(players[2]["riotId"], "MateTwo#EUW");
+
+        // Stale trio from a different gameId must NEVER be reused!
+        let stale = ArenaTrioMeta { game_id: Some(99999), ..cs_trio };
+        let rejected = enrich_gameflow_session_with_arena_context(
+            gf,
+            None,
+            Some(&local),
+            Some(&stale),
+        );
+        assert_eq!(rejected["arenaTrio"]["verified"], false);
+        assert_eq!(rejected["arenaTrio"]["players"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn preserves_bravery_teammates_through_champ_select_and_gameflow_reveal() {
+        let local = LocalSummonerIdentity {
+            puuid: Some("p-self".to_owned()),
+            summoner_id: Some(100),
+            ..Default::default()
+        };
+        // Both local player and mate1 locked Bravery (-3) in Arena Champ Select.
+        let cs = json!({
+            "gameId": 17599,
+            "localPlayerCellId": 0,
+            "myTeam": [
+                { "cellId": 0, "puuid": "p-self", "summonerId": 100, "championId": -3 },
+                { "cellId": 1, "puuid": "p-mate1", "summonerId": 101, "championId": -3 },
+                { "cellId": 2, "puuid": "p-mate2", "summonerId": 102, "championId": 103 }
+            ]
+        });
+        let cs_trio = extract_arena_trio_from_champ_select(&cs, Some(&local)).unwrap();
+        assert!(cs_trio.verified);
+        assert_eq!(cs_trio.players.len(), 3);
+        assert_eq!(cs_trio.players[0].champion_id, None);
+        assert_eq!(cs_trio.players[1].champion_id, None);
+        assert_eq!(cs_trio.players[2].champion_id, Some(103));
+        assert_eq!(cs_trio.players[1].puuid.as_deref(), Some("p-mate1"));
+
+        // Gameflow reveals the real champions + Riot IDs without subteamId.
+        let gf = json!({
+            "phase": "InProgress",
+            "gameData": {
+                "gameId": 17599,
+                "queue": { "id": 1750, "gameMode": "CHERRY" },
+                "teamOne": [
+                    { "puuid": "p-self", "summonerId": 100, "riotIdGameName": "SelfP", "riotIdTagLine": "EUW", "championId": 86 },
+                    { "puuid": "p-mate1", "summonerId": 101, "riotIdGameName": "BraveryMate", "riotIdTagLine": "EUW", "championId": 875 },
+                    { "puuid": "p-enemy", "summonerId": 999, "riotIdGameName": "NotAlly", "riotIdTagLine": "EUW", "championId": 51 }
+                ],
+                "teamTwo": [
+                    { "puuid": "p-mate2", "summonerId": 102, "riotIdGameName": "AhriMate", "riotIdTagLine": "EUW", "championId": 103 }
+                ]
+            },
+            "map": { "id": 30 }
+        });
+        let merged = merge_arena_trio_with_gameflow_identities(&cs_trio, &gf).unwrap();
+        assert!(merged.verified);
+        assert_eq!(merged.players.len(), 3);
+        assert_eq!(merged.players[0].champion_id, Some(86));
+        assert_eq!(merged.players[1].champion_id, Some(875));
+        assert_eq!(merged.players[1].riot_id.as_deref(), Some("BraveryMate#EUW"));
+        assert_eq!(merged.players[2].champion_id, Some(103));
+    }
+
+    #[test]
+    fn extracts_queue_1750_18_player_my_team_cell_block_with_riot_ids() {
+        let local = LocalSummonerIdentity {
+            puuid: Some("p-15".to_owned()),
+            summoner_id: Some(1015),
+            ..Default::default()
+        };
+        let my_team: Vec<Value> = (0..18)
+            .map(|cell_id| {
+                json!({
+                    "cellId": cell_id,
+                    "team": 1,
+                    "puuid": format!("p-{cell_id}"),
+                    "summonerId": 1000 + cell_id,
+                    "gameName": if cell_id >= 15 { format!("Squad{cell_id}") } else { format!("Enemy{cell_id}") },
+                    "tagLine": "EUW",
+                    "championId": if cell_id == 16 { 143 } else { 0 }
+                })
+            })
+            .collect();
+        let cs = json!({
+            "gameId": 17588,
+            "localPlayerCellId": 15,
+            "myTeam": my_team,
+            "theirTeam": []
+        });
+
+        let trio = extract_arena_trio_from_champ_select(&cs, Some(&local)).unwrap();
+        assert!(trio.verified);
+        assert_eq!(trio.source, "champ_select_cell_group");
+        assert_eq!(trio.players.len(), 3);
+        assert_eq!(trio.players[0].riot_id.as_deref(), Some("Squad15#EUW"));
+        assert_eq!(trio.players[1].riot_id.as_deref(), Some("Squad16#EUW"));
+        assert_eq!(trio.players[1].champion_id, Some(143));
+        assert_eq!(trio.players[2].riot_id.as_deref(), Some("Squad17#EUW"));
+        assert!(trio
+            .players
+            .iter()
+            .all(|p| !p.riot_id.as_deref().unwrap_or("").starts_with("Enemy")));
+    }
+
+    #[test]
+    fn preserves_ascending_cell_id_order_for_local_player_positions_0_1_and_2() {
+        let build_cs = |local_cell: i64, champ_15: i64, champ_16: i64, champ_17: i64| {
+            let my_team: Vec<Value> = (0..18)
+                .map(|cell_id| {
+                    let champ = match cell_id {
+                        15 => champ_15,
+                        16 => champ_16,
+                        17 => champ_17,
+                        _ => 0,
+                    };
+                    json!({
+                        "cellId": cell_id,
+                        "team": 1,
+                        "puuid": format!("p-{cell_id}"),
+                        "summonerId": 1000 + cell_id,
+                        "gameName": format!("P{cell_id}"),
+                        "tagLine": "EUW",
+                        "championId": champ
+                    })
+                })
+                .collect();
+            json!({
+                "gameId": 17590,
+                "localPlayerCellId": local_cell,
+                "myTeam": my_team,
+                "theirTeam": []
+            })
+        };
+
+        // Position 0 (cell 15)
+        let t0 = extract_arena_trio_from_champ_select(&build_cs(15, 875, 86, 103), None).unwrap();
+        assert!(t0.verified);
+        assert_eq!(t0.local_player_champion_id, Some(875));
+        assert_eq!(
+            t0.players
+                .iter()
+                .map(|p| p.riot_id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["P15#EUW", "P16#EUW", "P17#EUW"]
+        );
+
+        // Position 1 (middle, cell 16)
+        let t1 = extract_arena_trio_from_champ_select(&build_cs(16, 875, 86, 103), None).unwrap();
+        assert!(t1.verified);
+        assert_eq!(t1.local_player_champion_id, Some(86));
+        assert_eq!(
+            t1.players
+                .iter()
+                .map(|p| p.riot_id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["P15#EUW", "P16#EUW", "P17#EUW"]
+        );
+
+        // Position 2 (bottom, cell 17)
+        let t2 = extract_arena_trio_from_champ_select(&build_cs(17, 875, 86, 103), None).unwrap();
+        assert!(t2.verified);
+        assert_eq!(t2.local_player_champion_id, Some(103));
+        assert_eq!(
+            t2.players
+                .iter()
+                .map(|p| p.riot_id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["P15#EUW", "P16#EUW", "P17#EUW"]
+        );
+
+        // Bravery (-3) at index 1 must keep local_player_champion_id = None (never steal teammate 15)
+        let t1_bravery =
+            extract_arena_trio_from_champ_select(&build_cs(16, 875, -3, 103), None).unwrap();
+        assert!(t1_bravery.verified);
+        assert_eq!(t1_bravery.local_player_champion_id, None);
+        assert_eq!(t1_bravery.players[0].champion_id, Some(875));
+        assert_eq!(t1_bravery.players[1].champion_id, None);
+        assert_eq!(t1_bravery.players[2].champion_id, Some(103));
+
+        // Bravery (-3) at index 2 must keep local_player_champion_id = None
+        let t2_bravery =
+            extract_arena_trio_from_champ_select(&build_cs(17, 875, 86, -3), None).unwrap();
+        assert!(t2_bravery.verified);
+        assert_eq!(t2_bravery.local_player_champion_id, None);
+    }
+
+    #[test]
+    fn parses_string_and_nested_subteam_id_in_arena_gameflow() {
+        let local = LocalSummonerIdentity {
+            puuid: Some("p-self".to_owned()),
+            ..Default::default()
+        };
+        let gf = json!({
+            "phase": "InProgress",
+            "gameData": {
+                "gameId": 17502,
+                "queue": { "id": 1750, "gameMode": "CHERRY" },
+                "teamOne": [
+                    { "puuid": "p-self", "subteamId": "5", "championId": 86 },
+                    { "puuid": "p-m1", "subteam": { "id": 5 }, "championId": 875 },
+                    { "puuid": "p-m2", "playerSubteamId": "5", "championId": 103 },
+                    { "puuid": "p-enemy", "subteamId": "6", "championId": 51 }
+                ]
+            },
+            "map": { "id": 30 }
+        });
+        let enriched = enrich_gameflow_session_with_identity(gf, None, Some(&local));
+        assert_eq!(enriched["arenaTrio"]["verified"], true);
+        assert_eq!(enriched["arenaTrio"]["subteamId"], 5);
+        assert_eq!(enriched["arenaTrio"]["players"].as_array().unwrap().len(), 3);
     }
 
     #[test]

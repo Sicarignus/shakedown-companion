@@ -1,5 +1,4 @@
 import type {
-    CoreBuildEntry,
     ItemStatEntry,
     SkillMaxOrderEntry,
     StarterBuildEntry,
@@ -12,6 +11,7 @@ import type {
     ArenaAugmentStat,
     ArenaBuildSnapshot,
     ArenaChampionStats,
+    ArenaCoreBuildEntry,
     ArenaDataset,
     ArenaItemBuildsDataset,
     ArenaStaticData,
@@ -23,11 +23,14 @@ import type {
 import type { LolEndOfGameStatsBlock } from "../types/Lcu";
 import { resolveDatasetChampionKey } from "./loadingRoleSync";
 import { matchesActiveRiotId } from "./matchPhase";
+import { type UnownedPlacement, applyUnownedPlacement } from "./unowned";
 
 export const ARENA_MIN_PATCH_GAMES = 150;
 export const ARENA_BLEND_MIN_PATCH_GAMES = 2500;
 export const ARENA_SYNERGY_PRIOR_GAMES = 80;
 export const ARENA_MAX_TEAM_SIZE = 3;
+export const ARENA_MAX_BANS = 18;
+export const ARENA_BRAVERY_KEY = "BRAVERY";
 
 export const ARENA_AUGMENT_PRIOR_WEIGHT = 120;
 export const ARENA_PRISMATIC_PRIOR_WEIGHT = 120;
@@ -37,8 +40,44 @@ export const ARENA_SITUATIONAL_PRIOR_WEIGHT = 80;
 export const ARENA_LOW_SAMPLE_MIN_GAMES = 40;
 export const ARENA_LOW_SAMPLE_MIN_PR = 0.004; // 0.4%
 
+export const ARENA_CORE_LOW_SAMPLE_MIN_GAMES = 25;
+export const ARENA_CORE_LOW_SAMPLE_MIN_PR = 0.0025; // 0.25%
+
 export const ARENA_DEFAULT_VISIBLE_AUGMENTS = 10;
 export const ARENA_DEFAULT_VISIBLE_PRISMATICS = 8;
+
+const KNOWN_ARENA_BOOT_IDS = new Set([
+    "1001",
+    "223005", // Ghostcrawlers
+    "223006", // Berserker's Greaves
+    "223008", // Gluttonous Greaves
+    "223009", // Boots of Swiftness
+    "223020", // Sorcerer's Shoes
+    "223047", // Plated Steelcaps
+    "223111", // Mercury's Treads
+    "223158", // Ionian Boots of Lucidity
+    "3005",
+    "3006",
+    "3009",
+    "3020",
+    "3047",
+    "3111",
+    "3117",
+    "3158",
+]);
+
+export function isArenaBootItemId(
+    itemId: string,
+    itemMeta?: Record<string, ArenaStaticItemMeta>,
+): boolean {
+    const clean = itemId.trim();
+    if (KNOWN_ARENA_BOOT_IDS.has(clean)) return true;
+    const name = itemMeta?.[clean]?.name;
+    if (!name) return false;
+    return /^(boots of |ionian boots|mercury's treads|plated steelcaps|sorcerer's shoes|berserker's greaves|gluttonous greaves|ghostcrawlers|symbiotic soles|synchronized souls)/i.test(
+        name.trim(),
+    );
+}
 
 const KNOWN_ARENA_ANVIL_IDS = new Set([
     "220000", // Stat Bonus
@@ -61,9 +100,12 @@ export type ResolvedArenaChampionStats = {
 };
 
 export type ArenaPairSynergyDetail = {
+    mateKey: string;
     teammateKey: string;
     teammateName: string;
+    pairWinrate: number;
     winrate: number;
+    delta: number; // Bayesian-shrunk delta vs 0
     rawDelta: number;
     shrunkDelta: number;
     games: number;
@@ -114,12 +156,12 @@ export type EvaluatedArenaItemEntry = ItemStatEntry & {
     isLowSample: boolean;
 };
 
-export type EvaluatedArenaCoreBuildEntry = CoreBuildEntry & {
+export type EvaluatedArenaCoreBuildEntry = ArenaCoreBuildEntry & {
     rawWinrate: number;
     priorWinrate: number;
     isLowSample: boolean;
     hasAnvil: boolean;
-    badge: "popular" | "best_wr" | "rank";
+    badge: "popular_best_wr" | "popular" | "best_wr" | "rank";
     rankNumber: number;
 };
 
@@ -191,8 +233,9 @@ export function isArenaAnvilItemId(
     const name = meta.name.trim();
     if (
         /\banvil\b/i.test(name) ||
-        /^legendary\s+\w+\s+item$/i.test(name) ||
-        /^prismatic\s+item$/i.test(name) ||
+        /\bvoucher\b/i.test(name) ||
+        /^legendary\s+\w+\s+item(\s+anvil)?$/i.test(name) ||
+        /^prismatic\s+item(\s+anvil)?$/i.test(name) ||
         /^stat\s+bonus$/i.test(name)
     ) {
         return true;
@@ -248,6 +291,369 @@ function lookupPairSynergy(
     return undefined;
 }
 
+export function isArenaBraveryKey(key: string | undefined): boolean {
+    if (!key) return false;
+    const norm = key.trim().toUpperCase();
+    return (
+        norm === "" ||
+        norm === "0" ||
+        norm === "-2" ||
+        norm === "-3" ||
+        norm === ARENA_BRAVERY_KEY
+    );
+}
+
+export function getArenaSynergyDeltaClass(delta: number | null): string {
+    if (delta === null) return "text-zinc-500";
+    if (delta >= 0.015) return "text-emerald-400";
+    if (delta <= -0.015) return "text-rose-400";
+    return "text-zinc-400";
+}
+
+function parseArenaSubteamId(raw: number | undefined): number | undefined {
+    if (typeof raw !== "number" || !Number.isInteger(raw)) return undefined;
+    return raw >= 1 && raw <= 16 ? raw : undefined;
+}
+
+/**
+ * Deterministically isolates the local player's Arena squad from `myTeam`
+ * (handles Queue 1750 18-player 6x3 lobbies and 16-player 8x2 lobbies safely).
+ * Preserves the exact ascending LCU `cellId` draft order so the local player
+ * naturally sits at index 0, 1, or 2 (matching SR & ARAM).
+ * Never returns opponent players.
+ */
+export function selectArenaLocalSubteam<
+    T extends {
+        cellId: number;
+        summonerId?: number;
+        puuid?: string;
+        subteamId?: number;
+        playerSubteamId?: number;
+    },
+>(
+    myTeam: readonly T[],
+    localPlayerCellId: number,
+    localIdentity?: { summonerId?: number; puuid?: string },
+): T[] {
+    if (myTeam.length === 0) return [];
+
+    const sortByCellId = (group: T[]): T[] =>
+        [...group].sort((a, b) => {
+            const ca = Number.isInteger(a.cellId)
+                ? a.cellId
+                : Number.MAX_SAFE_INTEGER;
+            const cb = Number.isInteger(b.cellId)
+                ? b.cellId
+                : Number.MAX_SAFE_INTEGER;
+            return ca - cb;
+        });
+
+    const localIdx = myTeam.findIndex(
+        (m) =>
+            m.cellId === localPlayerCellId ||
+            (localIdentity?.summonerId &&
+                localIdentity.summonerId > 0 &&
+                m.summonerId === localIdentity.summonerId) ||
+            (localIdentity?.puuid &&
+                m.puuid &&
+                m.puuid.toLowerCase() === localIdentity.puuid.toLowerCase()),
+    );
+    if (localIdx < 0) {
+        return myTeam.length <= 3 ? sortByCellId([...myTeam]) : [];
+    }
+
+    const localMember = myTeam[localIdx]!;
+
+    // 1. Explicit subteamId shared by 1..3 players
+    const localSubteam =
+        parseArenaSubteamId(localMember.subteamId) ??
+        parseArenaSubteamId(localMember.playerSubteamId);
+    if (localSubteam !== undefined) {
+        const matched = myTeam.filter(
+            (m) =>
+                (parseArenaSubteamId(m.subteamId) ??
+                    parseArenaSubteamId(m.playerSubteamId)) === localSubteam,
+        );
+        if (matched.length >= 1 && matched.length <= 3) {
+            return sortByCellId(matched);
+        }
+    }
+
+    // 2. Small myTeam (already isolated trio/duo)
+    if (myTeam.length <= 3) {
+        return sortByCellId([...myTeam]);
+    }
+
+    const localCell = Number.isInteger(localMember.cellId)
+        ? localMember.cellId
+        : localPlayerCellId;
+
+    // 3. Queue 1750 / 6x3 Arena: 18 players grouped into 3-cell blocks
+    if (myTeam.length === 18 && Number.isInteger(localCell) && localCell >= 0) {
+        const targetGroup = Math.floor(localCell / 3);
+        const matched = myTeam.filter(
+            (m) =>
+                Number.isInteger(m.cellId) &&
+                m.cellId >= 0 &&
+                Math.floor(m.cellId / 3) === targetGroup,
+        );
+        if (matched.length >= 1 && matched.length <= 3) {
+            return sortByCellId(matched);
+        }
+    }
+
+    // 4. 8x2 Arena: 16 players grouped into 2-cell blocks
+    if (myTeam.length === 16 && Number.isInteger(localCell) && localCell >= 0) {
+        const targetGroup = Math.floor(localCell / 2);
+        const matched = myTeam.filter(
+            (m) =>
+                Number.isInteger(m.cellId) &&
+                m.cellId >= 0 &&
+                Math.floor(m.cellId / 2) === targetGroup,
+        );
+        if (matched.length >= 1 && matched.length <= 2) {
+            return sortByCellId(matched);
+        }
+    }
+
+    // 5. Fail-safe: unexpected lobby size -> local player ONLY
+    return [localMember];
+}
+
+/**
+ * Detects Arena "Bravery" (random champion / question mark) picks and special
+ * negative IDs (e.g. `-3` / `-2`), plus completed picks with missing/unknown IDs.
+ * Note: `-1` represents "no ban / empty" when uncompleted and is NOT Bravery.
+ */
+export function isArenaBraveryChampionId(
+    championId: number,
+    options?: {
+        completed?: boolean;
+        knownChampionData?: Record<string, unknown>;
+    },
+): boolean {
+    if (!Number.isFinite(championId)) return Boolean(options?.completed);
+    if (options?.completed) {
+        if (championId <= 0) return true;
+        if (
+            options.knownChampionData &&
+            Object.keys(options.knownChampionData).length > 0 &&
+            !(String(championId) in options.knownChampionData)
+        ) {
+            return true;
+        }
+        return false;
+    }
+    return championId < -1;
+}
+
+export type ArenaSlotResolution = {
+    championKey: string | undefined;
+    hovered: boolean;
+    locked: boolean;
+    isBravery: boolean;
+};
+
+/**
+ * Resolves an Arena `myTeam` slot with strict hover/lock/Bravery priority:
+ * 1. Completed pick action (including Bravery `-3` or unknown completed ID) -> locked
+ * 2. Active in-progress pick action (`championId !== 0`) -> hovering
+ * 3. `championPickIntent` (`> 0` or Bravery `< 0`) -> hovering
+ * 4. `championId` (`> 0` or Bravery `< 0`) -> hovering if pick actions exist, else locked
+ */
+export function resolveArenaSlotSelection(params: {
+    playerSel: {
+        cellId: number;
+        championId: number;
+        championPickIntent: number;
+    };
+    flatActions: readonly {
+        actorCellId: number;
+        championId: number;
+        completed: boolean;
+        isInProgress?: boolean;
+        type: string;
+    }[];
+    hasAnyPickActions: boolean;
+    knownChampionData?: Record<string, unknown>;
+}): ArenaSlotResolution {
+    const { playerSel, flatActions, hasAnyPickActions, knownChampionData } =
+        params;
+    const playerPickActions = flatActions.filter(
+        (a) => a.type === "pick" && a.actorCellId === playerSel.cellId,
+    );
+    const completedAction = playerPickActions.find((a) => a.completed);
+
+    if (completedAction) {
+        const champId =
+            playerSel.championId !== 0
+                ? playerSel.championId
+                : completedAction.championId;
+        if (
+            isArenaBraveryChampionId(champId, {
+                completed: true,
+                knownChampionData,
+            })
+        ) {
+            return {
+                championKey: undefined,
+                hovered: false,
+                locked: true,
+                isBravery: true,
+            };
+        }
+        return {
+            championKey: String(champId),
+            hovered: false,
+            locked: true,
+            isBravery: false,
+        };
+    }
+
+    const activePickActions = playerPickActions.filter(
+        (a) =>
+            !a.completed &&
+            (a.championId > 0 || isArenaBraveryChampionId(a.championId)),
+    );
+    const activePickAction =
+        activePickActions.find((a) => a.isInProgress) ??
+        activePickActions[activePickActions.length - 1];
+    if (activePickAction) {
+        const cid = activePickAction.championId;
+        if (isArenaBraveryChampionId(cid)) {
+            return {
+                championKey: undefined,
+                hovered: true,
+                locked: false,
+                isBravery: true,
+            };
+        }
+        if (cid > 0) {
+            return {
+                championKey: String(cid),
+                hovered: true,
+                locked: false,
+                isBravery: false,
+            };
+        }
+    }
+
+    if (isArenaBraveryChampionId(playerSel.championPickIntent)) {
+        return {
+            championKey: undefined,
+            hovered: true,
+            locked: false,
+            isBravery: true,
+        };
+    }
+    if (playerSel.championPickIntent > 0) {
+        return {
+            championKey: String(playerSel.championPickIntent),
+            hovered: true,
+            locked: false,
+            isBravery: false,
+        };
+    }
+
+    if (isArenaBraveryChampionId(playerSel.championId)) {
+        return {
+            championKey: undefined,
+            hovered: hasAnyPickActions,
+            locked: !hasAnyPickActions,
+            isBravery: true,
+        };
+    }
+    if (playerSel.championId > 0) {
+        return {
+            championKey: String(playerSel.championId),
+            hovered: hasAnyPickActions,
+            locked: !hasAnyPickActions,
+            isBravery: false,
+        };
+    }
+
+    return {
+        championKey: undefined,
+        hovered: false,
+        locked: false,
+        isBravery: false,
+    };
+}
+
+/**
+ * Extracts all unique Arena bans (up to 18) across `myTeamBans`, `theirTeamBans`,
+ * and completed `ban` actions without truncating to SR's 5-ban cap.
+ */
+export function extractArenaAllBans(session: {
+    actions?: readonly (readonly {
+        type?: string;
+        completed?: boolean;
+        championId?: number;
+    }[])[];
+    bans?: {
+        myTeamBans?: readonly number[];
+        theirTeamBans?: readonly number[];
+    };
+}): string[] {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    const pushId = (cid: number | undefined) => {
+        if (typeof cid !== "number" || !Number.isFinite(cid) || cid <= 0) {
+            return;
+        }
+        const key = String(Math.trunc(cid));
+        if (seen.has(key) || result.length >= ARENA_MAX_BANS) return;
+        seen.add(key);
+        result.push(key);
+    };
+
+    for (const cid of session.bans?.myTeamBans ?? []) pushId(cid);
+    for (const cid of session.bans?.theirTeamBans ?? []) pushId(cid);
+    for (const group of session.actions ?? []) {
+        for (const action of group) {
+            if (action.type === "ban" && action.completed) {
+                pushId(action.championId);
+            }
+        }
+    }
+
+    return result;
+}
+
+export type ArenaSuggestionEntry = ArenaTierListEntry & {
+    isUnowned: boolean;
+};
+
+/**
+ * Filters out all Arena bans (up to 18) and teammate-picked/hovered champions,
+ * then applies the user's unowned placement setting while preserving the input
+ * sort order within owned/unowned groups.
+ */
+export function filterAndOrderArenaSuggestions(params: {
+    entries: readonly ArenaTierListEntry[];
+    bannedKeys?: ReadonlySet<string>;
+    excludedChampionKeys?: ReadonlySet<string>;
+    ownedChampions: ReadonlySet<string>;
+    unownedPlacement: UnownedPlacement;
+}): ArenaSuggestionEntry[] {
+    const banned = params.bannedKeys;
+    const excluded = params.excludedChampionKeys;
+    const available =
+        (banned && banned.size > 0) || (excluded && excluded.size > 0)
+            ? params.entries.filter(
+                  (e) =>
+                      !banned?.has(e.championKey) &&
+                      !excluded?.has(e.championKey),
+              )
+            : params.entries;
+
+    return applyUnownedPlacement(
+        available,
+        params.ownedChampions,
+        params.unownedPlacement,
+    );
+}
+
 /**
  * Computes combined Trio Synergy Score for a candidate champion alongside 1 or 2 teammates.
  * Uses Bayesian shrinkage (`n / (n + prior)`) on each teammate's `team.middle` `delta1`
@@ -285,7 +691,7 @@ export function computeArenaTrioSynergyScore(params: {
     for (const key of params.teammateKeys) {
         if (
             !key ||
-            key === "0" ||
+            isArenaBraveryKey(key) ||
             key === params.candidateKey ||
             uniqueMates.includes(key)
         ) {
@@ -325,9 +731,12 @@ export function computeArenaTrioSynergyScore(params: {
         const shrunkDelta = rawDelta * shrinkFactor;
         totalShrunkDelta += shrunkDelta;
         pairDetails.push({
+            mateKey,
             teammateKey: mateKey,
             teammateName: mateResolved?.stats.name ?? mateKey,
+            pairWinrate: wr,
             winrate: wr,
+            delta: shrunkDelta,
             rawDelta,
             shrunkDelta,
             games,
@@ -374,7 +783,7 @@ export function estimateArenaTrioWinrate(
 } {
     const cleanKeys: string[] = [];
     for (const k of trioKeys) {
-        if (!k || k === "0" || cleanKeys.includes(k)) continue;
+        if (!k || isArenaBraveryKey(k) || cleanKeys.includes(k)) continue;
         cleanKeys.push(k);
         if (cleanKeys.length >= ARENA_MAX_TEAM_SIZE) break;
     }
@@ -635,50 +1044,55 @@ function blendStarterLists(
 }
 
 function blendCoreBuildLists(
-    current: readonly CoreBuildEntry[],
-    thirty: readonly CoreBuildEntry[],
+    current: readonly ArenaCoreBuildEntry[],
+    thirty: readonly ArenaCoreBuildEntry[],
     totalGamesCur: number,
     totalGames30: number,
-): CoreBuildEntry[] {
+): ArenaCoreBuildEntry[] {
     const map = new Map<
         string,
         {
-            itemIds: [string, string, string];
-            label: CoreBuildEntry["label"];
+            itemIds: string[];
+            label: ArenaCoreBuildEntry["label"];
             gamesWeight: number;
             weightedWins: number;
             displayGames: number;
+            pickrateWeightedSum: number;
         }
     >();
-    const denomGames = Math.max(1, totalGamesCur + totalGames30);
+    const totalBlendGames = Math.max(1, totalGamesCur + totalGames30);
 
-    const add = (list: readonly CoreBuildEntry[]) => {
+    const add = (list: readonly ArenaCoreBuildEntry[], snapGames: number) => {
         for (const core of list) {
-            if (core.itemIds.length !== 3 || core.games <= 0) continue;
+            if (core.itemIds.length < 2 || core.itemIds.length > 3 || core.games <= 0) {
+                continue;
+            }
             const key = core.itemIds.join("_");
             const cur = map.get(key) ?? {
-                itemIds: [...core.itemIds] as [string, string, string],
+                itemIds: [...core.itemIds],
                 label: core.label,
                 gamesWeight: 0,
                 weightedWins: 0,
                 displayGames: 0,
+                pickrateWeightedSum: 0,
             };
             cur.gamesWeight += core.games;
             cur.weightedWins += core.games * core.winrate;
             cur.displayGames = Math.max(cur.displayGames, core.games);
+            cur.pickrateWeightedSum += core.pickrate * Math.max(1, snapGames);
             map.set(key, cur);
         }
     };
 
-    add(current);
-    add(thirty);
+    add(current, totalGamesCur);
+    add(thirty, totalGames30);
 
     return Array.from(map.values())
         .map((e) => ({
             label: e.label,
             itemIds: e.itemIds,
             games: e.displayGames,
-            pickrate: Math.min(1, e.gamesWeight / denomGames),
+            pickrate: Math.min(1, e.pickrateWeightedSum / totalBlendGames),
             winrate: e.gamesWeight > 0 ? e.weightedWins / e.gamesWeight : 0.5,
         }))
         .sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
@@ -1059,76 +1473,109 @@ export function filterArenaPrismatics(params: {
 }
 
 /**
- * Ranks Arena Core Build Paths with:
- * 1. Survivorship-bias-safe Bayesian shrinkage against the sample-weighted mean of
- *    this champion's own Core Builds (`m = 80`), NEVER against the lower champion base WR.
- * 2. Hard Anvil cap: at most **1** build containing any Arena Anvil ID (`220000`–`220011` etc.).
- * 3. Honest `Popular` / `Best WR` badges computed strictly from Bayesian-adjusted WR
- *    and excluding low-sample builds from `Best WR`.
+ * Ranks Arena Core Build Paths cleanly (matching OP.GG / SR / ARAM):
+ * 1. Strictly excludes ANY path containing Anvil/Voucher/generic Prismatic Item placeholders.
+ * 2. Strips Boots (defense-in-depth for pre-refresh cached snapshots) and aggregates identical
+ *    remaining item sequences across boot choices (summing games & PR, weighting WR by games).
+ * 3. Survivorship-bias-safe Bayesian shrinkage against the sample-weighted mean of
+ *    this champion's own Core Builds (`m = 80`).
+ * 4. Strictly sorted descending by pickrate; `Best WR` sits at its NATURAL pickrate position
+ *    (or combined into `Popular · Best WR` when row 1 holds both).
  */
 export function selectArenaCoreBuilds(params: {
-    coreBuilds: readonly CoreBuildEntry[];
+    coreBuilds: readonly ArenaCoreBuildEntry[];
     itemMeta: Record<string, ArenaStaticItemMeta> | undefined;
     fallbackBaseWinrate?: number;
     maxBuilds?: number;
-    maxAnvilBuilds?: number;
     priorWeight?: number;
 }): EvaluatedArenaCoreBuildEntry[] {
     const maxBuilds = params.maxBuilds ?? 5;
-    const maxAnvilBuilds = params.maxAnvilBuilds ?? 1;
     const priorWeight = params.priorWeight ?? ARENA_CORE_PRIOR_WEIGHT;
+
+    type Agg = {
+        label: ArenaCoreBuildEntry["label"];
+        itemIds: string[];
+        games: number;
+        pickrate: number;
+        weightedWins: number;
+    };
+    const aggregated = new Map<string, Agg>();
+
+    for (const c of params.coreBuilds) {
+        if (c.itemIds.length < 2 || c.games <= 0) continue;
+        // Strictly remove Anvil / Voucher / generic Prismatic Item placeholders from Core Build Paths
+        if (c.itemIds.some((id) => isArenaAnvilItemId(id, params.itemMeta))) {
+            continue;
+        }
+        const nonBoots = c.itemIds.filter(
+            (id) => !isArenaBootItemId(id, params.itemMeta),
+        );
+        if (nonBoots.length < 2 || nonBoots.length > 3) continue;
+
+        const key = nonBoots.join("_");
+        const cur = aggregated.get(key) ?? {
+            label: c.label,
+            itemIds: nonBoots,
+            games: 0,
+            pickrate: 0,
+            weightedWins: 0,
+        };
+        cur.games += c.games;
+        cur.pickrate += c.pickrate;
+        cur.weightedWins += c.games * c.winrate;
+        aggregated.set(key, cur);
+    }
+
+    const cleaned: ArenaCoreBuildEntry[] = Array.from(aggregated.values()).map(
+        (agg) => ({
+            label: agg.label,
+            itemIds: agg.itemIds,
+            games: agg.games,
+            pickrate: Math.min(1, agg.pickrate),
+            winrate: agg.games > 0 ? agg.weightedWins / agg.games : 0.5,
+        }),
+    );
+
+    if (cleaned.length === 0) return [];
+
     const priorWr = computeWeightedMeanWinrate(
-        params.coreBuilds,
+        cleaned,
         params.fallbackBaseWinrate ?? 0.5,
     );
 
-    const enriched = params.coreBuilds
-        .filter((c) => c.itemIds.length === 3 && c.games > 0)
-        .map((c) => {
-            const adjustedWr = computeBayesianWinrate(
-                c.winrate,
-                c.games,
-                priorWr,
-                priorWeight,
-            );
-            const hasAnvil = c.itemIds.some((id) =>
-                isArenaAnvilItemId(id, params.itemMeta),
-            );
-            return {
-                ...c,
-                winrate: adjustedWr,
-                rawWinrate: c.winrate,
-                priorWinrate: priorWr,
-                isLowSample: isLowSampleArenaEntry(c.games, c.pickrate),
-                hasAnvil,
-            };
-        });
-
-    if (enriched.length === 0) return [];
-
-    // Prefer solid sample builds first, then popularity (games/pickrate)
-    enriched.sort((a, b) => {
-        if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
-        return b.games - a.games || b.pickrate - a.pickrate;
+    const enriched = cleaned.map((c) => {
+        const adjustedWr = computeBayesianWinrate(
+            c.winrate,
+            c.games,
+            priorWr,
+            priorWeight,
+        );
+        const isLowSample = isLowSampleArenaEntry(
+            c.games,
+            c.pickrate,
+            ARENA_CORE_LOW_SAMPLE_MIN_GAMES,
+            ARENA_CORE_LOW_SAMPLE_MIN_PR,
+        );
+        return {
+            ...c,
+            winrate: adjustedWr,
+            rawWinrate: c.winrate,
+            priorWinrate: priorWr,
+            isLowSample,
+            hasAnvil: false,
+        };
     });
 
-    const selected: typeof enriched = [];
-    let anvilCount = 0;
+    // Strict pickrate-descending ordering (solid samples first so tiny flukes don't crowd out real cores).
+    const solid = enriched.filter((e) => !e.isLowSample);
+    const pool = solid.length > 0 ? solid : enriched;
+    pool.sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
 
-    for (const candidate of enriched) {
-        if (selected.length >= maxBuilds) break;
-        if (candidate.hasAnvil) {
-            if (anvilCount >= maxAnvilBuilds) continue;
-            anvilCount += 1;
-        }
-        selected.push(candidate);
-    }
-
+    const selected = pool.slice(0, maxBuilds);
     if (selected.length === 0) return [];
 
-    const popularWr = selected[0]!.winrate;
-    let bestWrIdx = -1;
-    let bestWrVal = popularWr;
+    let bestWrIdx = 0;
+    let bestWrVal = selected[0]!.winrate;
 
     for (let i = 1; i < selected.length; i++) {
         const entry = selected[i]!;
@@ -1141,47 +1588,60 @@ export function selectArenaCoreBuilds(params: {
 
     return selected.map((entry, idx) => ({
         ...entry,
-        badge: idx === 0 ? "popular" : idx === bestWrIdx ? "best_wr" : "rank",
+        badge:
+            idx === 0
+                ? bestWrIdx === 0
+                    ? "popular_best_wr"
+                    : "popular"
+                : idx === bestWrIdx
+                  ? "best_wr"
+                  : "rank",
         rankNumber: idx + 1,
     }));
 }
 
 /**
  * Evaluates Arena Situational items with Bayesian shrinkage (`m = 80`) against
- * the sample-weighted mean of situational items (survivorship-bias safe).
+ * the sample-weighted mean of situational items (survivorship-bias safe),
+ * strictly filtering out generic Prismatic/Anvil/Stat Bonus placeholder items.
  */
 export function evaluateArenaSituationalItems(params: {
     situational: readonly ItemStatEntry[];
+    itemMeta?: Record<string, ArenaStaticItemMeta>;
     fallbackBaseWinrate?: number;
     priorWeight?: number;
     maxItems?: number;
 }): EvaluatedArenaItemEntry[] {
     const priorWeight = params.priorWeight ?? ARENA_SITUATIONAL_PRIOR_WEIGHT;
     const maxItems = params.maxItems ?? 6;
+    const candidates = params.situational.filter(
+        (s) =>
+            Boolean(s.itemId) &&
+            s.games > 0 &&
+            !isArenaAnvilItemId(s.itemId, params.itemMeta),
+    );
     const priorWr = computeWeightedMeanWinrate(
-        params.situational,
+        candidates,
         params.fallbackBaseWinrate ?? 0.5,
     );
 
-    const enriched = params.situational
-        .filter((s) => Boolean(s.itemId) && s.games > 0)
-        .map((s) => {
-            const adjustedWr = computeBayesianWinrate(
-                s.winrate,
-                s.games,
-                priorWr,
-                priorWeight,
-            );
-            return {
-                ...s,
-                winrate: adjustedWr,
-                rawWinrate: s.winrate,
-                priorWinrate: priorWr,
-                delta: adjustedWr - priorWr,
-                rawDelta: s.winrate - priorWr,
-                isLowSample: isLowSampleArenaEntry(s.games, s.pickrate),
-            };
-        });
+    const enriched = candidates.map((s) => {
+        const adjustedWr = computeBayesianWinrate(
+            s.winrate,
+            s.games,
+            priorWr,
+            priorWeight,
+        );
+        return {
+            ...s,
+            winrate: adjustedWr,
+            rawWinrate: s.winrate,
+            priorWinrate: priorWr,
+            delta: adjustedWr - priorWr,
+            rawDelta: s.winrate - priorWr,
+            isLowSample: isLowSampleArenaEntry(s.games, s.pickrate),
+        };
+    });
 
     enriched.sort((a, b) => {
         if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
@@ -1193,40 +1653,46 @@ export function evaluateArenaSituationalItems(params: {
 }
 
 /**
- * Evaluates Arena Boots with Bayesian shrinkage (`m = 80`) against sample-weighted boots mean.
+ * Evaluates Arena Boots with Bayesian shrinkage (`m = 80`) against sample-weighted boots mean,
+ * filtering out generic Anvil/Prismatic/Stat Bonus placeholders.
  */
 export function evaluateArenaBoots(params: {
     boots: readonly ItemStatEntry[];
+    itemMeta?: Record<string, ArenaStaticItemMeta>;
     fallbackBaseWinrate?: number;
     priorWeight?: number;
     maxItems?: number;
 }): EvaluatedArenaItemEntry[] {
     const priorWeight = params.priorWeight ?? ARENA_SITUATIONAL_PRIOR_WEIGHT;
     const maxItems = params.maxItems ?? 4;
+    const candidates = params.boots.filter(
+        (b) =>
+            Boolean(b.itemId) &&
+            b.games > 0 &&
+            !isArenaAnvilItemId(b.itemId, params.itemMeta),
+    );
     const priorWr = computeWeightedMeanWinrate(
-        params.boots,
+        candidates,
         params.fallbackBaseWinrate ?? 0.5,
     );
 
-    const enriched = params.boots
-        .filter((b) => Boolean(b.itemId) && b.games > 0)
-        .map((b) => {
-            const adjustedWr = computeBayesianWinrate(
-                b.winrate,
-                b.games,
-                priorWr,
-                priorWeight,
-            );
-            return {
-                ...b,
-                winrate: adjustedWr,
-                rawWinrate: b.winrate,
-                priorWinrate: priorWr,
-                delta: adjustedWr - priorWr,
-                rawDelta: b.winrate - priorWr,
-                isLowSample: isLowSampleArenaEntry(b.games, b.pickrate),
-            };
-        });
+    const enriched = candidates.map((b) => {
+        const adjustedWr = computeBayesianWinrate(
+            b.winrate,
+            b.games,
+            priorWr,
+            priorWeight,
+        );
+        return {
+            ...b,
+            winrate: adjustedWr,
+            rawWinrate: b.winrate,
+            priorWinrate: priorWr,
+            delta: adjustedWr - priorWr,
+            rawDelta: b.winrate - priorWr,
+            isLowSample: isLowSampleArenaEntry(b.games, b.pickrate),
+        };
+    });
 
     enriched.sort((a, b) => {
         if (a.isLowSample !== b.isLowSample) return a.isLowSample ? 1 : -1;
@@ -1261,21 +1727,26 @@ export function resolveArenaVerifiedTeammateKeys(params: {
     verified: boolean;
 } {
     const cleanPush = (list: string[], key: string | undefined) => {
-        if (!key || list.includes(key) || list.length >= ARENA_MAX_TEAM_SIZE) {
+        if (
+            !key ||
+            isArenaBraveryKey(key) ||
+            list.includes(key) ||
+            list.length >= ARENA_MAX_TEAM_SIZE
+        ) {
             return;
         }
         list.push(key);
     };
 
     const result: string[] = [];
-    cleanPush(result, params.localChampionKey);
 
     const champData = params.championData;
     const snap = params.snapshot;
     const snapActive =
         snap && snap.phase !== "not_in_game" && snap.players.length > 0;
 
-    // 1. Prefer verified Riot IDs emitted by Rust's strict Arena resolver (<= 3).
+    // 1. Prefer verified Riot IDs emitted by Rust's strict Arena resolver (<= 3),
+    // preserving exact Champ Select cellId order.
     if (
         snapActive &&
         snap.arenaTrioVerified &&
@@ -1284,12 +1755,6 @@ export function resolveArenaVerifiedTeammateKeys(params: {
         snap.arenaVerifiedAllyRiotIds.length <= ARENA_MAX_TEAM_SIZE &&
         champData
     ) {
-        const selfPlayer = snap.players.find((p) =>
-            matchesActiveRiotId(p, snap.activePlayerRiotId),
-        );
-        if (selfPlayer) {
-            cleanPush(result, resolveDatasetChampionKey(selfPlayer, champData));
-        }
         for (const riotId of snap.arenaVerifiedAllyRiotIds) {
             const normTarget = normalizeRiotId(riotId);
             if (!normTarget) continue;
@@ -1299,22 +1764,31 @@ export function resolveArenaVerifiedTeammateKeys(params: {
             if (matches.length !== 1) continue;
             cleanPush(result, resolveDatasetChampionKey(matches[0]!, champData));
         }
+        if (result.length === 0) {
+            const selfPlayer = snap.players.find((p) =>
+                matchesActiveRiotId(p, snap.activePlayerRiotId),
+            );
+            if (selfPlayer) {
+                cleanPush(
+                    result,
+                    resolveDatasetChampionKey(selfPlayer, champData),
+                );
+            }
+            cleanPush(result, params.localChampionKey);
+        }
         return {
             championKeys: result.slice(0, ARENA_MAX_TEAM_SIZE),
             verified: result.length >= 1,
         };
     }
 
-    // 2. Next, use verified LCU trio (gameflow subteamId or champ-select myTeam <= 3).
+    // 2. Next, use verified LCU trio (preserving exact cellId draft order).
     const trio = params.arenaTrio;
     if (
         trio?.verified &&
         trio.players.length > 0 &&
         trio.players.length <= ARENA_MAX_TEAM_SIZE
     ) {
-        if (trio.localPlayerChampionId && trio.localPlayerChampionId > 0) {
-            cleanPush(result, String(trio.localPlayerChampionId));
-        }
         for (const member of trio.players) {
             if (member.championId && member.championId > 0) {
                 cleanPush(result, String(member.championId));
@@ -1345,13 +1819,19 @@ export function resolveArenaVerifiedTeammateKeys(params: {
                 }
             }
         }
+        if (result.length === 0) {
+            if (trio.localPlayerChampionId && trio.localPlayerChampionId > 0) {
+                cleanPush(result, String(trio.localPlayerChampionId));
+            }
+            cleanPush(result, params.localChampionKey);
+        }
         return {
             championKeys: result.slice(0, ARENA_MAX_TEAM_SIZE),
             verified: result.length >= 1,
         };
     }
 
-    // 3. In Champ Select directly, only accept explicit myTeam keys when <= 3.
+    // 3. In Champ Select directly, keep explicit myTeam slot order when <= 3.
     const csKeys = (params.champSelectAllyKeys ?? []).filter(
         (k): k is string => Boolean(k),
     );
@@ -1364,6 +1844,7 @@ export function resolveArenaVerifiedTeammateKeys(params: {
     }
 
     // 4. Fail-safe: local player ONLY (never guess from ORDER/CHAOS).
+    cleanPush(result, params.localChampionKey);
     if (snapActive && champData) {
         const selfPlayer = snap.players.find((p) =>
             matchesActiveRiotId(p, snap.activePlayerRiotId),

@@ -1,6 +1,7 @@
 import {
     JSXElement,
     createContext,
+    createEffect,
     createMemo,
     createSignal,
     onCleanup,
@@ -24,6 +25,7 @@ import { areLiveModeInputsEqual } from "../utils/gameMode";
 import { resolveEffectiveMatchPhase } from "../utils/matchPhase";
 import { useGameMode } from "./GameModeContext";
 import { useLolClient } from "./LolClientContext";
+import { useUser } from "./UserContext";
 
 const EMPTY_LIVE_SNAPSHOT: LiveGameSnapshot = {
     phase: "not_in_game",
@@ -40,6 +42,7 @@ const EMPTY_LIVE_SNAPSHOT: LiveGameSnapshot = {
 
 function createLiveGameContext() {
     const { isDesktop } = useMedia();
+    const { config } = useUser();
     const { gameflowPhase } = useLolClient();
     const { setLiveModeState } = useGameMode();
     const [snapshot, setSnapshot] = createSignal<LiveGameSnapshot>(
@@ -47,6 +50,7 @@ function createLiveGameContext() {
     );
 
     const applySnapshot = (next: LiveGameSnapshot) => {
+        if (config.disableLeagueClientIntegration) return;
         setSnapshot(next);
         const nextModeInput = {
             phase: next.phase,
@@ -58,6 +62,21 @@ function createLiveGameContext() {
             areLiveModeInputsEqual(prev, nextModeInput) ? prev : nextModeInput,
         );
     };
+
+    createEffect(() => {
+        if (!isDesktop) return;
+        if (config.disableLeagueClientIntegration) {
+            setSnapshot(EMPTY_LIVE_SNAPSHOT);
+            setLiveModeState(null);
+            return;
+        }
+        void getLiveGameSnapshot()
+            .then((initial) => {
+                if (disposed || config.disableLeagueClientIntegration) return;
+                applySnapshot(initial);
+            })
+            .catch(() => undefined);
+    });
 
     const liveApiPhase = createMemo(() => snapshot().phase);
 
@@ -109,7 +128,13 @@ function createLiveGameContext() {
 
         void getLiveGameSnapshot()
             .then((initial) => {
-                if (disposed || receivedEvent) return;
+                if (
+                    disposed ||
+                    receivedEvent ||
+                    config.disableLeagueClientIntegration
+                ) {
+                    return;
+                }
                 applySnapshot(initial);
             })
             .catch(() => undefined);

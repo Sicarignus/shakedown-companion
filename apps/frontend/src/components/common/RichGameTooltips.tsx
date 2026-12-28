@@ -394,9 +394,9 @@ export function ArenaAugmentRichTooltipContent(props: {
     const totalSlotPicks = () =>
         props.slots ? props.slots.reduce((a, b) => a + b, 0) : 0;
     const showShrinkageLine = () =>
-        props.isLowSample ||
+        Boolean(props.isLowSample) ||
         (props.rawWinrate !== undefined &&
-            Math.abs(props.rawWinrate - props.winrate) >= 0.004);
+            Math.abs(props.rawWinrate - props.winrate) >= 0.02);
 
     return (
         <div class="flex flex-col gap-2 min-w-[230px] max-w-[335px] text-xs font-body">
@@ -444,9 +444,7 @@ export function ArenaAugmentRichTooltipContent(props: {
             <div class="flex flex-col gap-1 bg-white/[0.04] border border-white/10 rounded px-2.5 py-1.5 tabular-nums text-[11px]">
                 <div class="flex items-center justify-between gap-3">
                     <div>
-                        <span class="text-neutral-400">
-                            {showShrinkageLine() ? "Adj. WR " : "Top-3 WR "}
-                        </span>
+                        <span class="text-neutral-400">Top-3 WR </span>
                         <span class="font-semibold text-neutral-100">
                             {(props.winrate * 100).toFixed(1)}%
                         </span>
@@ -469,15 +467,10 @@ export function ArenaAugmentRichTooltipContent(props: {
                     </div>
                 </div>
                 <Show when={showShrinkageLine() && props.rawWinrate !== undefined}>
-                    <div class="text-[10px] text-neutral-400 border-t border-white/[0.07] pt-1 flex items-center justify-between gap-2">
-                        <span>
-                            Raw:{" "}
-                            <span class="text-neutral-200 font-medium">
-                                {(props.rawWinrate! * 100).toFixed(1)}%
-                            </span>{" "}
-                            · Bayesian-adjusted
-                        </span>
-                        <span>{props.games.toLocaleString()}g</span>
+                    <div class="text-[10px] text-amber-300/90 border-t border-white/[0.07] pt-1">
+                        {props.isLowSample
+                            ? `Low sample (${props.games.toLocaleString()} games) · Raw ${(props.rawWinrate! * 100).toFixed(1)}%`
+                            : `Raw ${(props.rawWinrate! * 100).toFixed(1)}% (${props.games.toLocaleString()} games)`}
                     </div>
                 </Show>
             </div>

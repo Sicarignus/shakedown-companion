@@ -50,13 +50,17 @@ export type ArenaAugmentStat = {
     slots: [number, number, number, number]; // pick counts in augment1..augment4
 };
 
+export type ArenaCoreBuildEntry = Omit<CoreBuildEntry, "itemIds"> & {
+    itemIds: string[];
+};
+
 export type ArenaBuildSnapshot = {
     games: number;
     augments: ArenaAugmentStat[];
     prismatics: ItemStatEntry[];
     starters: StarterBuildEntry[];
     boots: ItemStatEntry[];
-    coreBuilds: CoreBuildEntry[];
+    coreBuilds: ArenaCoreBuildEntry[];
     situational: ItemStatEntry[];
     earlySkillOrder?: Array<"Q" | "W" | "E" | "R">;
     skillMaxOrders?: SkillMaxOrderEntry[];

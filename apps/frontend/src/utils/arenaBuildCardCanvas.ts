@@ -110,6 +110,7 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
     }).slice(0, 6);
     const boots = evaluateArenaBoots({
         boots: snap.boots,
+        itemMeta: staticItems,
         fallbackBaseWinrate: input.baseWinrate,
         maxItems: 4,
     });
@@ -118,7 +119,6 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
         itemMeta: staticItems,
         fallbackBaseWinrate: input.baseWinrate,
         maxBuilds: 3,
-        maxAnvilBuilds: 1,
     });
 
     const itemUrl = (itemId: string) => {
@@ -339,7 +339,7 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
         ctx.fillText(formatPct(p.winrate), tx + prisTileW - 8, ty + 13.5);
     });
 
-    // RIGHT: Core Builds (Anvil-capped max 1, Bayesian-adjusted)
+    // RIGHT: Core Builds (boot-free, anvil-free, sorted strictly descending by PR with natural Best WR)
     const coreY = 222;
     const coreH = 172;
     fillStrokeRoundedRect(ctx, rightX, coreY, rightW, coreH, 12, "#101218", "rgba(255, 255, 255, 0.08)");
@@ -358,25 +358,28 @@ async function renderArenaBuildCardCanvas(input: ArenaBuildCardRenderInput) {
             ctx.stroke();
         }
         const tag =
-            core.badge === "popular"
-                ? "Popular"
-                : core.badge === "best_wr"
-                  ? "Best WR"
-                  : `#${core.rankNumber}`;
+            core.badge === "popular_best_wr"
+                ? "Popular · Best WR"
+                : core.badge === "popular"
+                  ? "Popular"
+                  : core.badge === "best_wr"
+                    ? "Best WR"
+                    : `#${core.rankNumber}`;
         const tagColor =
-            core.badge === "popular"
-                ? { bg: "rgba(139, 92, 246, 0.14)", border: "rgba(167, 139, 250, 0.35)", text: "#DDD6FE" }
-                : core.badge === "best_wr"
-                  ? { bg: "rgba(16, 185, 129, 0.12)", border: "rgba(16, 185, 129, 0.28)", text: "#34D399" }
+            core.badge === "popular_best_wr" || core.badge === "best_wr"
+                ? { bg: "rgba(16, 185, 129, 0.12)", border: "rgba(16, 185, 129, 0.28)", text: "#34D399" }
+                : core.badge === "popular"
+                  ? { bg: "rgba(139, 92, 246, 0.14)", border: "rgba(167, 139, 250, 0.35)", text: "#DDD6FE" }
                   : { bg: "#171A23", border: "rgba(255, 255, 255, 0.08)", text: "#A1A1AA" };
-        fillStrokeRoundedRect(ctx, rightX + 14, cy + 8, 72, 22, 6, tagColor.bg, tagColor.border);
+        const pillW = core.badge === "popular_best_wr" ? 102 : 72;
+        fillStrokeRoundedRect(ctx, rightX + 14, cy + 8, pillW, 22, 6, tagColor.bg, tagColor.border);
         ctx.fillStyle = tagColor.text;
-        ctx.font = `600 10.5px ${FONT_SANS}`;
+        ctx.font = `600 10px ${FONT_SANS}`;
         ctx.textAlign = "center";
-        ctx.fillText(tag, rightX + 50, cy + 19.5);
+        ctx.fillText(tag, rightX + 14 + pillW / 2, cy + 19.5);
 
         core.itemIds.forEach((id, iIdx) => {
-            const ix = rightX + 100 + iIdx * 52;
+            const ix = rightX + 14 + pillW + 14 + iIdx * 52;
             if (iIdx > 0) {
                 ctx.fillStyle = "#52525B";
                 ctx.font = `500 12px ${FONT_SANS}`;

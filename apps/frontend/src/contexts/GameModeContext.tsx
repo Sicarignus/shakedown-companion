@@ -9,6 +9,7 @@ import {
     useContext,
 } from "solid-js";
 import type { LcuModeMeta, ManualGameMode } from "../types/Aram";
+import { useUser } from "./UserContext";
 import {
     type LiveModeInput,
     areResolvedGameModeStatesEqual,
@@ -18,6 +19,7 @@ import {
 } from "../utils/gameMode";
 
 function createGameModeContext() {
+    const { config } = useUser();
     const [manualMode, setManualMode] = createSignal<ManualGameMode>("sr");
     const [lcuModeMeta, setLcuModeMeta] = createSignal<LcuModeMeta | null>(
         null,
@@ -35,6 +37,7 @@ function createGameModeContext() {
                 lcuModeMeta: lcuModeMeta(),
                 liveSnapshot: liveModeState(),
                 manualMode: manualMode(),
+                integrationDisabled: config.disableLeagueClientIntegration,
             }),
         undefined,
         { equals: areResolvedGameModeStatesEqual },

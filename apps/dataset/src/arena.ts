@@ -56,13 +56,17 @@ export type ArenaAugmentStat = {
     slots: [number, number, number, number]; // pick counts in augment1..augment4
 };
 
+export type ArenaCoreBuildEntry = Omit<CoreBuildEntry, "itemIds"> & {
+    itemIds: string[];
+};
+
 export type ArenaBuildSnapshot = {
     games: number;
     augments: ArenaAugmentStat[];
     prismatics: ItemStatEntry[];
     starters: StarterBuildEntry[];
     boots: ItemStatEntry[];
-    coreBuilds: CoreBuildEntry[];
+    coreBuilds: ArenaCoreBuildEntry[];
     situational: ItemStatEntry[];
     earlySkillOrder?: SkillSlot[];
     skillMaxOrders?: SkillMaxOrderEntry[];
@@ -142,13 +146,46 @@ const DEFAULT_BATCH_SIZE = 10;
 const MIN_PATCH_SNAPSHOT_GAMES = 15;
 const FALLBACK_MIN_CHAMP_GAMES = 30;
 const STABILIZE_MIN_PATCH_GAMES = 2500;
-const MAX_CORE_BUILDS = 5;
+const MAX_CORE_BUILDS = 15;
 const MAX_STARTERS = 4;
 const MAX_BOOTS = 4;
 const MAX_SITUATIONAL = 12;
 const MAX_SKILL_MAX_ORDERS = 3;
 const BAYESIAN_PRIOR_GAMES = 60;
 const BAYESIAN_PRIOR_WR = 0.5;
+
+const KNOWN_ARENA_PLACEHOLDER_IDS = new Set([
+    "220000", // Stat Bonus
+    "220001", // Legendary Fighter Item Anvil
+    "220002", // Legendary Marksman Item Anvil
+    "220003", // Legendary Assassin Item Anvil
+    "220004", // Legendary Mage Item Anvil
+    "220005", // Legendary Tank Item Anvil
+    "220006", // Legendary Support Item Anvil
+    "220007", // Prismatic Item Anvil
+    "220008", // Anvil Voucher
+    "220009", // Gold Stat Anvil Voucher
+    "220010", // Prismatic Stat Voucher
+    "220011", // Bravery Voucher
+]);
+
+export function isArenaPlaceholderOrAnvilItem(
+    itemId: string,
+    ddragonItems: Record<string, RiotItem>,
+) {
+    const clean = itemId.trim();
+    if (KNOWN_ARENA_PLACEHOLDER_IDS.has(clean)) return true;
+    const item = ddragonItems[clean];
+    if (!item) return false;
+    const name = (item.name ?? "").trim();
+    return (
+        /\banvil\b/i.test(name) ||
+        /\bvoucher\b/i.test(name) ||
+        /^legendary\s+\w+\s+item(\s+anvil)?$/i.test(name) ||
+        /^prismatic\s+item(\s+anvil)?$/i.test(name) ||
+        /^stat\s+bonus$/i.test(name)
+    );
+}
 
 const SKILL_DIGIT_TO_SLOT: Record<string, SkillSlot> = {
     "1": "Q",
@@ -463,6 +500,9 @@ function extractArenaStartersAndBoots(
             if (!isValidArenaItemId(itemId, ddragonItems, extraKnownIds)) {
                 continue;
             }
+            if (isArenaPlaceholderOrAnvilItem(itemId, ddragonItems)) {
+                continue;
+            }
             const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
             if (games <= 0) continue;
             const pickrate = round4(safePctToFraction(row[2], 0));
@@ -520,111 +560,109 @@ function computeBayesianScore(games: number, winrate: number) {
     );
 }
 
-function extractArenaCoreBuilds(
+/**
+ * Extracts Arena Core Build Paths cleanly from Lolalytics `builtItemSet3`:
+ * - Rejects any path containing Anvil/Voucher/generic Prismatic Item placeholders (`220000`–`220011`, etc.).
+ * - Strips Boots items (Arena has a dedicated Boots section).
+ * - Aggregates identical remaining item sequences across different boot choices
+ *   (summing games & pickrate, computing game-weighted average winrate).
+ * - Keeps Top 15 sorted strictly descending by pickrate; `HIGHEST_WR` stays at its natural PR position.
+ */
+export function extractArenaCoreBuilds(
     qwik: QwikLolalyticsData,
     ddragonItems: Record<string, RiotItem>,
     extraKnownIds?: ReadonlySet<string>,
-): CoreBuildEntry[] {
-    type Candidate = {
-        itemIds: [string, string, string];
+): ArenaCoreBuildEntry[] {
+    type Agg = {
+        itemIds: string[];
         pathKey: string;
         games: number;
         pickrate: number;
-        winrate: number;
+        weightedWins: number;
     };
 
-    const byKey = new Map<string, Candidate>();
+    const byKey = new Map<string, Agg>();
     for (const row of qwik.builtItemSet3 ?? []) {
         if (!Array.isArray(row)) continue;
-        const parts = String(row[0] ?? "")
+        const rawParts = String(row[0] ?? "")
             .split("_")
             .map((p) => p.trim())
-            .filter(
-                (p) =>
-                    p.length > 0 &&
-                    isValidArenaItemId(p, ddragonItems, extraKnownIds),
-            );
-        if (parts.length !== 3) continue;
+            .filter((p) => p.length > 0);
+        if (rawParts.length === 0) continue;
+
+        if (rawParts.some((p) => isArenaPlaceholderOrAnvilItem(p, ddragonItems))) {
+            continue;
+        }
+        if (rawParts.some((p) => !isValidArenaItemId(p, ddragonItems, extraKnownIds))) {
+            continue;
+        }
+
+        const nonBootParts = rawParts.filter((p) => !isArenaBootsItem(p, ddragonItems));
+        if (nonBootParts.length < 2 || nonBootParts.length > 3) continue;
+
         const games = Math.max(0, Math.round(Number(row[3] ?? 0)));
         if (games <= 0) continue;
 
-        const tuple: [string, string, string] = [parts[0]!, parts[1]!, parts[2]!];
-        const pathKey = tuple.join("_");
-        const existing = byKey.get(pathKey);
-        const pickrate = round4(safePctToFraction(row[2], 0));
-        const winrate = round4(safePctToFraction(row[1], 0.5));
-        if (!existing || games > existing.games) {
-            byKey.set(pathKey, {
-                itemIds: tuple,
-                pathKey,
-                games,
-                pickrate,
-                winrate,
-            });
+        const pathKey = nonBootParts.join("_");
+        const pickrate = safePctToFraction(row[2], 0);
+        const winrate = safePctToFraction(row[1], 0.5);
+
+        const cur = byKey.get(pathKey) ?? {
+            itemIds: nonBootParts,
+            pathKey,
+            games: 0,
+            pickrate: 0,
+            weightedWins: 0,
+        };
+        cur.games += games;
+        cur.pickrate += pickrate;
+        cur.weightedWins += games * winrate;
+        byKey.set(pathKey, cur);
+    }
+
+    const candidates = Array.from(byKey.values())
+        .map((c) => ({
+            itemIds: c.itemIds,
+            pathKey: c.pathKey,
+            games: c.games,
+            pickrate: round4(clamp01(c.pickrate)),
+            winrate: round4(clamp01(c.games > 0 ? c.weightedWins / c.games : 0.5)),
+        }))
+        .sort((a, b) => b.pickrate - a.pickrate || b.games - a.games);
+
+    if (candidates.length === 0) return [];
+
+    const top = candidates.slice(0, MAX_CORE_BUILDS);
+    const popular = top[0]!;
+
+    // Pick the single highest-WR qualified build at its NATURAL pickrate position (never hoisted).
+    let bestWrIdx = 0;
+    let bestWrScore = computeBayesianScore(popular.games, popular.winrate);
+    for (let i = 1; i < top.length; i++) {
+        const c = top[i]!;
+        const qualified = c.games >= 25 || c.pickrate >= 0.0025;
+        if (!qualified) continue;
+        const score = computeBayesianScore(c.games, c.winrate);
+        if (score > bestWrScore && c.winrate > popular.winrate) {
+            bestWrScore = score;
+            bestWrIdx = i;
         }
     }
 
-    const candidates = Array.from(byKey.values()).sort(
-        (a, b) => b.pickrate - a.pickrate || b.games - a.games,
-    );
-    if (candidates.length === 0) return [];
-
-    const popular = candidates[0]!;
-    const highestWr = candidates
-        .slice(1)
-        .filter(
-            (c) =>
-                c.games >= 20 &&
-                (c.pickrate >= 0.01 || c.games >= 200) &&
-                c.winrate > popular.winrate,
-        )
-        .sort((a, b) => {
-            const diff =
-                computeBayesianScore(b.games, b.winrate) -
-                computeBayesianScore(a.games, a.winrate);
-            if (diff !== 0) return diff;
-            return b.winrate - a.winrate || b.pickrate - a.pickrate;
-        })[0];
-
-    const used = new Set<string>([popular.pathKey]);
-    const result: CoreBuildEntry[] = [
-        {
-            label: "MOST_POPULAR",
-            itemIds: popular.itemIds,
-            games: popular.games,
-            pickrate: popular.pickrate,
-            winrate: popular.winrate,
-        },
-    ];
-
-    if (highestWr) {
-        used.add(highestWr.pathKey);
-        result.push({
-            label: "HIGHEST_WR",
-            itemIds: highestWr.itemIds,
-            games: highestWr.games,
-            pickrate: highestWr.pickrate,
-            winrate: highestWr.winrate,
-        });
-    }
-
-    for (const c of candidates) {
-        if (result.length >= MAX_CORE_BUILDS) break;
-        if (used.has(c.pathKey)) continue;
-        used.add(c.pathKey);
-        result.push({
-            label:
-                c.itemIds[0] === popular.itemIds[0]
+    return top.map((c, idx) => ({
+        label:
+            idx === 0
+                ? "MOST_POPULAR"
+                : idx === bestWrIdx
+                  ? "HIGHEST_WR"
+                  : c.itemIds[0] === popular.itemIds[0]
                     ? "ALT_POPULAR"
                     : "ALT_STYLE",
-            itemIds: c.itemIds,
-            games: c.games,
-            pickrate: c.pickrate,
-            winrate: c.winrate,
-        });
-    }
-
-    return result;
+        itemIds: c.itemIds,
+        games: c.games,
+        pickrate: c.pickrate,
+        winrate: c.winrate,
+    }));
 }
 
 function extractArenaSituational(
@@ -647,6 +685,9 @@ function extractArenaSituational(
             const itemId = String(idNum);
             if (primaryCoreIds.has(itemId)) continue;
             if (!isValidArenaItemId(itemId, ddragonItems, extraKnownIds)) {
+                continue;
+            }
+            if (isArenaPlaceholderOrAnvilItem(itemId, ddragonItems)) {
                 continue;
             }
             if (isArenaBootsItem(itemId, ddragonItems)) continue;

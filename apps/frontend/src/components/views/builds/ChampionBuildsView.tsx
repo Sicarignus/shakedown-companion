@@ -17,7 +17,6 @@ import {
     resolveActiveSkillOrderView,
 } from "@shakedown/core/src/builds";
 import type {
-    CoreBuildEntry,
     ResolvedRoleBuild,
     StaticAbilityDetail,
     StaticItemMeta,
@@ -27,6 +26,10 @@ import { Role } from "@shakedown/core/src/models/Role";
 import { useDataset } from "../../../contexts/DatasetContext";
 import type { LiveRunes } from "../../../api/live-api";
 import { tooltip } from "../../../directives/tooltip";
+import {
+    HIGHEST_WR_BADGE_TOOLTIP,
+    orderSrAramCoreBuilds,
+} from "../../../utils/coreBuildSort";
 import type { BuildSelectionTarget } from "../../../utils/liveBuildMatch";
 import { cn } from "../../../utils/style";
 import { InfoTooltip } from "../../common/InfoTooltip";
@@ -49,9 +52,6 @@ type CoreBuildDisplayBadge = {
     classes: string;
     tooltip?: string;
 };
-
-const HIGHEST_WR_BADGE_TOOLTIP =
-    "Highest sample-adjusted (Bayesian) winrate among builds with ≥ 1% pickrate or ≥ 300 games (and strictly higher raw WR than the most popular build).";
 
 const SKILL_CHIP_STYLES: Record<"Q" | "W" | "E" | "R", string> = {
     Q: "bg-sky-500/15 border-sky-400/45 text-sky-200",
@@ -110,58 +110,35 @@ function groupStarterItemIds(itemIds: readonly string[]) {
     return grouped;
 }
 
-function computeHonestCoreBadges(
-    coreBuilds: readonly CoreBuildEntry[],
-): CoreBuildDisplayBadge[] {
-    if (coreBuilds.length === 0) return [];
-    const row0Wr = coreBuilds[0]!.winrate;
-    const maxOtherWr = coreBuilds
-        .slice(1)
-        .reduce((best, b) => Math.max(best, b.winrate), -1);
-    const row0IsBestWr = row0Wr >= maxOtherWr;
-
-    const bestAltWrIdx = row0IsBestWr
-        ? -1
-        : coreBuilds.reduce(
-              (bestIdx, b, i) =>
-                  i > 0 &&
-                  b.label === "HIGHEST_WR" &&
-                  b.winrate > row0Wr &&
-                  (bestIdx === -1 || b.winrate > coreBuilds[bestIdx]!.winrate)
-                      ? i
-                      : bestIdx,
-              -1,
-          );
-
-    return coreBuilds.map((_, idx) => {
-        if (idx === 0) {
-            if (row0IsBestWr) {
-                return {
-                    text: "Popular · Best WR",
-                    classes:
-                        "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
-                };
-            }
-            return {
-                text: "Popular",
-                classes: "bg-blue-500/12 border-blue-500/25 text-blue-300",
-            };
-        }
-
-        if (!row0IsBestWr && idx === bestAltWrIdx) {
-            return {
-                text: "Best WR",
-                classes:
-                    "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
-                tooltip: HIGHEST_WR_BADGE_TOOLTIP,
-            };
-        }
-
+function coreBuildBadgeToDisplay(
+    badge: "popular_best_wr" | "popular" | "best_wr" | "rank",
+    rankNumber: number,
+): CoreBuildDisplayBadge {
+    if (badge === "popular_best_wr") {
         return {
-            text: `#${idx + 1}`,
-            classes: "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
+            text: "Popular · Best WR",
+            classes:
+                "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
         };
-    });
+    }
+    if (badge === "popular") {
+        return {
+            text: "Popular",
+            classes: "bg-blue-500/12 border-blue-500/25 text-blue-300",
+        };
+    }
+    if (badge === "best_wr") {
+        return {
+            text: "Best WR",
+            classes:
+                "bg-emerald-500/12 border-emerald-500/25 text-emerald-400",
+            tooltip: HIGHEST_WR_BADGE_TOOLTIP,
+        };
+    }
+    return {
+        text: `#${rankNumber}`,
+        classes: "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
+    };
 }
 
 function BuildItemIcon(props: {
@@ -1080,7 +1057,9 @@ export function ChampionBuildsView(props: Props) {
         isFullWidth: boolean,
     ) => {
         const snap = () => res().snapshot;
-        const badges = createMemo(() => computeHonestCoreBadges(snap().coreBuilds));
+        const rankedCores = createMemo(() =>
+            orderSrAramCoreBuilds(snap().coreBuilds, 5),
+        );
 
         return (
             <div class="rounded-xl bg-[#101218] border border-white/[0.06] p-3.5 flex flex-col gap-2 min-w-0">
@@ -1093,26 +1072,26 @@ export function ChampionBuildsView(props: Props) {
                         content={
                             <div class="max-w-xs text-xs text-zinc-200 leading-snug">
                                 Empirical 3-Legendary purchase paths (Mejai&apos;s
-                                excluded). Popular is #1 pickrate; Best WR uses a
-                                Bayesian score (&ge;1% pickrate or &ge;300 games,
-                                strictly higher raw WR).
+                                excluded), sorted strictly by pickrate. Best WR
+                                marks the highest-WR qualified build at its
+                                natural pickrate position.
                             </div>
                         }
                     />
                 </div>
                 <div class="flex flex-col divide-y divide-white/[0.05]">
-                    <For each={snap().coreBuilds.slice(0, 5)}>
-                        {(core, idx) => {
+                    <For each={rankedCores()}>
+                        {(ranked) => {
+                            const core = () => ranked.entry;
                             const badge = () =>
-                                badges()[idx()] ?? {
-                                    text: `#${idx() + 1}`,
-                                    classes:
-                                        "bg-[#171A23] border-white/[0.08] text-zinc-400 tabular-nums",
-                                };
+                                coreBuildBadgeToDisplay(
+                                    ranked.badge,
+                                    ranked.rankNumber,
+                                );
                             const firstUnboughtIdx = () => {
                                 const inv = effectiveInventoryIds();
                                 return inv.length > 0
-                                    ? core.itemIds.findIndex(
+                                    ? core().itemIds.findIndex(
                                           (id) =>
                                               !isItemOwned(id, inv, itemMeta()),
                                       )
@@ -1127,7 +1106,7 @@ export function ChampionBuildsView(props: Props) {
                                             fallback={
                                                 <span
                                                     class={cn(
-                                                        "w-28 text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap",
+                                                        "w-[116px] text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap",
                                                         badge().classes,
                                                     )}
                                                 >
@@ -1139,7 +1118,7 @@ export function ChampionBuildsView(props: Props) {
                                                 <span
                                                     data-tooltip-delay="100"
                                                     class={cn(
-                                                        "w-28 text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap cursor-help",
+                                                        "w-[116px] text-center px-2 py-0.5 rounded-md text-[11px] font-medium border shrink-0 whitespace-nowrap cursor-help",
                                                         badge().classes,
                                                     )}
                                                     // @ts-ignore
@@ -1158,7 +1137,7 @@ export function ChampionBuildsView(props: Props) {
                                         </Show>
 
                                         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                                            <For each={core.itemIds}>
+                                            <For each={core().itemIds}>
                                                 {(itemId, itemIdx) => (
                                                     <>
                                                         <Show
@@ -1192,20 +1171,20 @@ export function ChampionBuildsView(props: Props) {
                                     <div class="flex items-center gap-4 shrink-0 ml-auto tabular-nums">
                                         <div class="text-right leading-tight">
                                             <div class="text-xs text-zinc-300 whitespace-nowrap">
-                                                {formatPct(core.pickrate)} PR
+                                                {formatPct(core().pickrate)} PR
                                             </div>
                                             <div class="text-[11px] text-zinc-500 whitespace-nowrap">
-                                                {formatCompactGames(core.games)}{" "}
+                                                {formatCompactGames(core().games)}{" "}
                                                 games
                                             </div>
                                         </div>
                                         <div
                                             class={cn(
                                                 "text-sm font-semibold min-w-[50px] text-right whitespace-nowrap",
-                                                getWinrateClass(core.winrate),
+                                                getWinrateClass(core().winrate),
                                             )}
                                         >
-                                            {formatPct(core.winrate)}
+                                            {formatPct(core().winrate)}
                                         </div>
                                     </div>
                                 </div>

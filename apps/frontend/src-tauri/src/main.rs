@@ -6,6 +6,7 @@
 mod game_mode;
 mod live_client;
 
+use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -30,6 +31,7 @@ const DETACHED_PROCESS: u32 = 0x00000008;
 pub(crate) struct AppState {
     lcu_data: Mutex<Option<LcuData>>,
     local_summoner: Mutex<Option<game_mode::LocalSummonerIdentity>>,
+    summoner_cache: Mutex<HashMap<String, (Option<String>, Option<String>)>>,
     client: Client,
 }
 
@@ -183,6 +185,79 @@ pub(crate) async fn fetch_lcu_response(
     Ok(json)
 }
 
+fn parse_lcu_summoner_names(val: &Value) -> (Option<String>, Option<String>) {
+    let pick = |key: &str| {
+        val.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let game_name = pick("gameName").or_else(|| pick("riotIdGameName"));
+    let tag_line = pick("tagLine").or_else(|| pick("riotIdTagLine"));
+    let summoner_name = pick("displayName")
+        .or_else(|| pick("internalName"))
+        .or_else(|| game_name.clone());
+    let riot_id = pick("riotId").or_else(|| match (game_name, tag_line) {
+        (Some(gn), Some(tl)) => Some(format!("{gn}#{tl}")),
+        _ => None,
+    });
+    (riot_id, summoner_name)
+}
+
+async fn resolve_summoner_identity_cached(
+    state: &AppState,
+    puuid: Option<&str>,
+    summoner_id: Option<u64>,
+) -> (Option<String>, Option<String>) {
+    let cache_key = if let Some(p) = puuid.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("p:{}", p.to_ascii_lowercase())
+    } else if let Some(sid) = summoner_id.filter(|&id| id > 0) {
+        format!("s:{sid}")
+    } else {
+        return (None, None);
+    };
+
+    {
+        let cache = state.summoner_cache.lock().await;
+        if let Some(hit) = cache.get(&cache_key) {
+            return hit.clone();
+        }
+    }
+
+    let mut resolved = (None, None);
+    if let Some(p) = puuid.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(val) =
+            fetch_lcu_response(state, &format!("lol-summoner/v2/summoners/puuid/{p}")).await
+        {
+            if !val.is_null() {
+                resolved = parse_lcu_summoner_names(&val);
+            }
+        }
+    }
+    if resolved.0.is_none() && resolved.1.is_none() {
+        if let Some(sid) = summoner_id.filter(|&id| id > 0) {
+            if let Ok(val) =
+                fetch_lcu_response(state, &format!("lol-summoner/v1/summoners/{sid}")).await
+            {
+                if !val.is_null() {
+                    resolved = parse_lcu_summoner_names(&val);
+                }
+            }
+        }
+    }
+
+    if resolved.0.is_some() || resolved.1.is_some() {
+        let mut cache = state.summoner_cache.lock().await;
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(cache_key, resolved.clone());
+    }
+
+    resolved
+}
+
 #[tauri::command]
 async fn get_champ_select_session(
     state: tauri::State<'_, AppState>,
@@ -195,7 +270,35 @@ async fn get_champ_select_session(
             let guard = state.local_summoner.lock().await;
             guard.clone()
         };
-        let trio = game_mode::extract_arena_trio_from_champ_select(&normalized, local_id.as_ref());
+        let mut trio =
+            game_mode::extract_arena_trio_from_champ_select(&normalized, local_id.as_ref());
+
+        // In Arena, champ-select myTeam entries often omit riotId; resolve the max 2 teammates
+        // via cached LCU summoner lookups so Live Client matching works reliably.
+        if live_state.get_last_lcu_mode().await == Some(game_mode::AppGameMode::Arena) {
+            if let Some(ref mut t) = trio {
+                if t.verified && t.players.len() <= 3 {
+                    for member in &mut t.players {
+                        if member.riot_id.is_some() {
+                            continue;
+                        }
+                        let (riot_id, summoner_name) = resolve_summoner_identity_cached(
+                            state.inner(),
+                            member.puuid.as_deref(),
+                            member.summoner_id,
+                        )
+                        .await;
+                        if member.riot_id.is_none() && riot_id.is_some() {
+                            member.riot_id = riot_id;
+                        }
+                        if member.summoner_name.is_none() && summoner_name.is_some() {
+                            member.summoner_name = summoner_name;
+                        }
+                    }
+                }
+            }
+        }
+
         live_state.set_champ_select_arena_trio(trio).await;
     }
     Ok(normalized)
@@ -213,7 +316,44 @@ async fn get_current_summoner(state: tauri::State<'_, AppState>) -> Result<Value
 
 #[tauri::command]
 async fn get_pickable_champion_ids(state: tauri::State<'_, AppState>) -> Result<Value, String> {
-    get_lcu_response(&state, "lol-champ-select/v1/pickable-champion-ids").await
+    let pickable = get_lcu_response(&state, "lol-champ-select/v1/pickable-champion-ids").await?;
+    if pickable
+        .as_array()
+        .is_some_and(|arr| !arr.is_empty())
+    {
+        return Ok(pickable);
+    }
+
+    // Fallback to owned + free-to-play champions when pickable-champion-ids is empty/unavailable.
+    let owned_minimal =
+        get_lcu_response(&state, "lol-champions/v1/owned-champions-minimal").await;
+    if let Ok(Value::Array(champs)) = owned_minimal {
+        let ids: Vec<Value> = champs
+            .into_iter()
+            .filter_map(|c| {
+                let id = c.get("id").and_then(Value::as_i64).filter(|&v| v > 0)?;
+                let is_owned = c
+                    .get("ownership")
+                    .and_then(|o| o.get("owned"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let is_free = c
+                    .get("freeToPlay")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if is_owned || is_free {
+                    Some(Value::from(id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !ids.is_empty() {
+            return Ok(Value::Array(ids));
+        }
+    }
+
+    Ok(pickable)
 }
 
 #[tauri::command]
@@ -232,12 +372,14 @@ async fn get_gameflow_session(
         let guard = state.local_summoner.lock().await;
         guard.clone()
     };
+    let existing_trio = live_state.get_arena_trio().await;
 
     // Lazily populate local summoner identity only when entering an Arena session without cache.
-    let preview = game_mode::enrich_gameflow_session_with_identity(
+    let preview = game_mode::enrich_gameflow_session_with_arena_context(
         session.clone(),
         lobby.as_ref(),
         local_id.as_ref(),
+        existing_trio.as_ref(),
     );
     let preview_mode = preview
         .get("modeMeta")
@@ -259,7 +401,12 @@ async fn get_gameflow_session(
                 local_id = Some(fetched);
             }
         }
-        game_mode::enrich_gameflow_session_with_identity(session, lobby.as_ref(), local_id.as_ref())
+        game_mode::enrich_gameflow_session_with_arena_context(
+            session,
+            lobby.as_ref(),
+            local_id.as_ref(),
+            existing_trio.as_ref(),
+        )
     } else {
         preview
     };
@@ -681,6 +828,7 @@ fn main() {
     let state = AppState {
         lcu_data: Mutex::new(None),
         local_summoner: Mutex::new(None),
+        summoner_cache: Mutex::new(HashMap::new()),
         client,
     };
 

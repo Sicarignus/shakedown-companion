@@ -68,6 +68,12 @@ export type LolChampSelectChampSelectPlayerSelection = {
     obfuscatedPuuid: string;
     obfuscatedSummonerId: number;
     puuid: string;
+    gameName?: string;
+    tagLine?: string;
+    riotIdGameName?: string;
+    riotIdTagLine?: string;
+    subteamId?: number;
+    playerSubteamId?: number;
     selectedSkinId: number;
     spell1Id: number;
     spell2Id: number;

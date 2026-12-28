@@ -9,6 +9,7 @@ import type {
     StaticRuneSlotEntry,
 } from "@shakedown/core/src/builds/types";
 import { Role, SHORT_ROLE_LABELS } from "@shakedown/core/src/models/Role";
+import { orderSrAramCoreBuilds } from "./coreBuildSort";
 import {
     copyRenderedCanvasPng,
     drawBitmapTile,
@@ -192,7 +193,8 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
     const starters = snap.starters.slice(0, 2);
     const boots = snap.boots.slice(0, 2);
     const supportUpgrades = (snap.supportUpgrades ?? []).slice(0, 2);
-    const coreBuilds = snap.coreBuilds.slice(0, 3);
+    const rankedCores = orderSrAramCoreBuilds(snap.coreBuilds, 3);
+    const coreBuilds = rankedCores.map((r) => r.entry);
     const situational = snap.situational.slice(0, 6);
 
     const urlsToLoad = new Set<string>();
@@ -901,8 +903,8 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
     ctx.font = `600 11.5px ${FONT_SANS}`;
     ctx.fillText("Core Build Paths", rightX + 14, coreY + 18);
 
-    const row0Wr = coreBuilds[0]?.winrate ?? 0;
-    coreBuilds.forEach((core, idx) => {
+    rankedCores.forEach((ranked, idx) => {
+        const core = ranked.entry;
         const cy = coreY + 34 + idx * 45;
         if (idx > 0) {
             ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
@@ -912,20 +914,27 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
             ctx.stroke();
         }
 
-        let tag = `#${idx + 1}`;
+        let tag = `#${ranked.rankNumber}`;
         let tagStyle = {
             bg: "#171A23",
             border: "rgba(255, 255, 255, 0.08)",
             text: "#A1A1AA",
         };
-        if (idx === 0) {
+        if (ranked.badge === "popular_best_wr") {
+            tag = "Popular · Best WR";
+            tagStyle = {
+                bg: "rgba(16, 185, 129, 0.12)",
+                border: "rgba(16, 185, 129, 0.28)",
+                text: "#34D399",
+            };
+        } else if (ranked.badge === "popular") {
             tag = "Popular";
             tagStyle = {
                 bg: "rgba(59, 130, 246, 0.12)",
                 border: "rgba(59, 130, 246, 0.28)",
                 text: "#93C5FD",
             };
-        } else if (core.label === "HIGHEST_WR" && core.winrate > row0Wr) {
+        } else if (ranked.badge === "best_wr") {
             tag = "Best WR";
             tagStyle = {
                 bg: "rgba(16, 185, 129, 0.12)",
@@ -934,23 +943,24 @@ async function renderBuildCardCanvas(input: BuildCardRenderInput) {
             };
         }
 
+        const pillW = ranked.badge === "popular_best_wr" ? 102 : 74;
         fillStrokeRoundedRect(
             ctx,
             rightX + 14,
             cy + 9,
-            74,
+            pillW,
             22,
             6,
             tagStyle.bg,
             tagStyle.border,
         );
         ctx.fillStyle = tagStyle.text;
-        ctx.font = `600 10.5px ${FONT_SANS}`;
+        ctx.font = `600 10px ${FONT_SANS}`;
         ctx.textAlign = "center";
-        ctx.fillText(tag, rightX + 14 + 37, cy + 20.5);
+        ctx.fillText(tag, rightX + 14 + pillW / 2, cy + 20.5);
 
         core.itemIds.forEach((id, iIdx) => {
-            const ix = rightX + 104 + iIdx * 54;
+            const ix = rightX + 14 + pillW + 14 + iIdx * 54;
             if (iIdx > 0) {
                 ctx.fillStyle = "#52525B";
                 ctx.font = `500 12px ${FONT_SANS}`;

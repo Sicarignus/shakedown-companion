@@ -57,6 +57,7 @@ export type ModeResolutionInputs = {
     lcuModeMeta?: LcuModeMeta | null;
     liveSnapshot?: LiveModeInput | null;
     manualMode: ManualGameMode;
+    integrationDisabled?: boolean;
 };
 
 export type ResolvedGameModeState = {
@@ -214,6 +215,20 @@ export function resolveDetectedGameMode(params: {
 export function resolveGameModeState(
     inputs: ModeResolutionInputs,
 ): ResolvedGameModeState {
+    if (inputs.integrationDisabled) {
+        return {
+            detectedMode: null,
+            effectiveMode: inputs.manualMode,
+            source: "manual",
+            isLocked: false,
+            queueId: null,
+            rawGameMode: null,
+            mapId: null,
+            isCustomGame: false,
+            pickType: null,
+        };
+    }
+
     const pickType = inputs.lcuModeMeta?.pickType?.trim() || null;
 
     const lcuMeta = inputs.lcuModeMeta;

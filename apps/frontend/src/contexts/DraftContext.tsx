@@ -39,10 +39,13 @@ export type TeamPick = {
     hovered: boolean;
     lcuRole?: Role;
     roleOverridden?: boolean;
+    isBravery?: boolean;
 };
 
 export const isSlotLocked = (pick: TeamPick | undefined) =>
-    pick !== undefined && pick.championKey !== undefined && !pick.hovered;
+    pick !== undefined &&
+    (pick.championKey !== undefined || Boolean(pick.isBravery)) &&
+    !pick.hovered;
 
 export const getPickedChampionKey = (pick: TeamPick) =>
     pick.hovered ? undefined : pick.championKey;
@@ -59,6 +62,7 @@ const emptyPick = (): TeamPick => ({
     hovered: false,
     lcuRole: undefined,
     roleOverridden: false,
+    isBravery: false,
 });
 
 type TeamPicks = [TeamPick, TeamPick, TeamPick, TeamPick, TeamPick];
@@ -117,13 +121,14 @@ export function createDraftContext() {
         ally: toTeamBans(),
         opponent: toTeamBans(),
     });
+    const [arenaBans, setArenaBans] = createSignal<string[]>([]);
     const allBans = createMemo(
         () =>
-            new Set(
-                [...bans.ally, ...bans.opponent].filter(
-                    (b): b is string => b !== undefined,
-                ),
-            ),
+            new Set([
+                ...bans.ally.filter((b): b is string => b !== undefined),
+                ...bans.opponent.filter((b): b is string => b !== undefined),
+                ...arenaBans(),
+            ]),
     );
     // If empty, assume all champions are owned
     const [ownedChampions, setOwnedChampions] = createSignal<Set<string>>(
@@ -368,6 +373,7 @@ export function createDraftContext() {
                 hovered: false,
                 lcuRole: nextLcuRole,
                 roleOverridden: false,
+                isBravery: false,
             });
 
             if (updateSelection) {
@@ -442,17 +448,19 @@ export function createDraftContext() {
             championKey,
             hovered,
             lcuRole,
+            isBravery = false,
             updateView = true,
         }: {
             championKey: string | undefined;
             hovered: boolean;
             lcuRole: Role | undefined;
+            isBravery?: boolean;
             updateView?: boolean;
         },
     ) {
         batch(() => {
             if (effectiveMode() === "unsupported") return;
-            if (championKey && !isKnownChampion(championKey)) {
+            if (!isBravery && championKey && !isKnownChampion(championKey)) {
                 return;
             }
 
@@ -462,10 +470,16 @@ export function createDraftContext() {
             if (!current) return;
 
             const isSr = effectiveMode() === "sr";
-            const effectiveChampionKey =
-                team === "opponent" && hovered ? undefined : championKey;
+            const effectiveIsBravery = team === "ally" && Boolean(isBravery);
+            const effectiveChampionKey = effectiveIsBravery
+                ? undefined
+                : team === "opponent" && hovered
+                  ? undefined
+                  : championKey;
             const isHovered = team === "ally" && hovered;
-            const isLocked = effectiveChampionKey !== undefined && !isHovered;
+            const hasSelection =
+                effectiveChampionKey !== undefined || effectiveIsBravery;
+            const isLocked = hasSelection && !isHovered;
             const nextLcuRoleInput = isSr ? lcuRole : undefined;
 
             const keepManualRole =
@@ -493,13 +507,15 @@ export function createDraftContext() {
                 (nextLcuRoleInput === undefined ||
                     effectiveRole !== nextLcuRoleInput);
 
-            if (effectiveChampionKey !== undefined) {
+            if (hasSelection) {
                 stampDraftOrigin();
             }
 
             if (effectiveChampionKey !== undefined && !isHovered) {
                 fixClashes(team, effectiveChampionKey, index);
                 removeBan(effectiveChampionKey);
+                setDismissedClientKeys(team, index, undefined);
+            } else if (effectiveIsBravery && !isHovered) {
                 setDismissedClientKeys(team, index, undefined);
             }
 
@@ -514,9 +530,10 @@ export function createDraftContext() {
             setTeam(index, {
                 championKey: effectiveChampionKey,
                 role: effectiveRole,
-                hovered: effectiveChampionKey !== undefined && isHovered,
+                hovered: hasSelection && isHovered,
                 lcuRole: nextLcuRoleInput,
                 roleOverridden: effectiveOverridden,
+                isBravery: effectiveIsBravery,
             });
 
             if (
@@ -690,6 +707,7 @@ export function createDraftContext() {
             setDismissedClientKeys("opponent", reconcile(toTeamBans()));
             setBans("ally", reconcile(toTeamBans()));
             setBans("opponent", reconcile(toTeamBans()));
+            setArenaBans([]);
             resetDraftFilters();
             resetBuildState();
             resetArenaFilters();
@@ -901,6 +919,8 @@ export function createDraftContext() {
         allyTeam,
         opponentTeam,
         bans,
+        arenaBans,
+        setArenaBans,
         allBans,
         banChampion,
         addBan,

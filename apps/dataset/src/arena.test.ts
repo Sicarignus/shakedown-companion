@@ -9,9 +9,11 @@ import {
     computeArenaPlacementStats,
     extractArenaAugments,
     extractArenaChampionFromQwik,
+    extractArenaCoreBuilds,
     extractArenaPrismatics,
     extractArenaSkillOrders,
     extractArenaSynergies,
+    isArenaPlaceholderOrAnvilItem,
 } from "./arena";
 import { filterChampionsForCli, parseCliOptions } from "./index";
 import type { QwikLolalyticsData } from "./lolalytics/qwik";
@@ -297,14 +299,63 @@ describe("Arena dataset & build extraction", () => {
         expect(snap.augments.every((a) => a.id > 0)).toBe(true);
         expect(snap.prismatics.map((p) => p.itemId)).toEqual(["446671", "443069"]);
         expect(snap.boots.map((b) => b.itemId)).toEqual(["223006", "223047"]);
-        expect(snap.starters.map((s) => s.itemIds)).toEqual([["220000"]]);
-        expect(snap.coreBuilds[0]?.itemIds).toEqual(["223006", "223031", "223046"]);
-        expect(snap.coreBuilds[1]?.label).toBe("HIGHEST_WR");
+        // Stat Bonus (220000) is filtered out of starters as well
+        expect(snap.starters.map((s) => s.itemIds)).toEqual([["223006"], ["223047"]]);
+        // Boots are stripped from Core Build Paths (yielding boot-free 2-item cores)
+        expect(snap.coreBuilds[0]?.itemIds).toEqual(["223031", "223046"]);
+        expect(snap.coreBuilds[0]?.itemIds).not.toContain("223006");
+        expect(snap.coreBuilds[0]?.itemIds).not.toContain("223047");
         expect(snap.situational.map((s) => s.itemId)).toContain("223084");
         expect(snap.situational.map((s) => s.itemId)).not.toContain("223031");
+        expect(snap.situational.map((s) => s.itemId)).not.toContain("220000");
+        expect(snap.situational.map((s) => s.itemId)).not.toContain("220002");
         expect(snap.skillMaxOrders?.[0]?.order).toEqual(["E", "Q", "W"]);
         expect(snap.skillMaxOrders?.[1]?.order).toEqual(["Q", "E", "W"]);
         expect(snap.earlySkillOrder?.length).toBe(11);
+    });
+
+    it("strips boots, aggregates identical cores across boot choices, rejects anvils, and keeps natural PR order", () => {
+        const itemsWithPris: Record<string, RiotItem> = {
+            ...mockArenaItems,
+            "220007": {
+                name: "Prismatic Item",
+                gold: { total: 4000 },
+                tags: [],
+                maps: { "11": false, "12": false, "30": true },
+                image: { full: "220007.png" },
+            },
+        };
+        expect(isArenaPlaceholderOrAnvilItem("220007", itemsWithPris)).toBe(true);
+        expect(isArenaPlaceholderOrAnvilItem("220002", itemsWithPris)).toBe(true);
+        expect(isArenaPlaceholderOrAnvilItem("223031", itemsWithPris)).toBe(false);
+
+        const qwik = makeArenaQwikMock({
+            builtItemSet3: [
+                // Anvil/Prismatic placeholders must be dropped completely
+                ["223006_220002_220002", 62.0, 12.0, 1200],
+                ["223006_223031_220007", 66.0, 8.0, 800],
+                // Same core (223031_223046) across two different boot choices -> aggregated!
+                ["223006_223031_223046", 56.0, 5.0, 500],
+                ["223047_223031_223046", 60.0, 3.0, 300],
+                // 2nd distinct core with higher WR -> stays at index 1 (or lower if lower PR)
+                ["223006_223046_223084", 55.0, 6.0, 600],
+                ["223006_223031_223084", 66.0, 2.0, 200],
+            ],
+        });
+        const cores = extractArenaCoreBuilds(qwik, itemsWithPris);
+        expect(cores.length).toBe(3);
+        expect(cores[0]).toEqual({
+            label: "MOST_POPULAR",
+            itemIds: ["223031", "223046"],
+            games: 800,
+            pickrate: 0.08,
+            winrate: 0.575, // (500*0.56 + 300*0.60) / 800
+        });
+        expect(cores[1]?.itemIds).toEqual(["223046", "223084"]);
+        expect(cores[1]?.pickrate).toBe(0.06);
+        expect(cores[2]?.itemIds).toEqual(["223031", "223084"]);
+        expect(cores[2]?.pickrate).toBe(0.02);
+        expect(cores[2]?.label).toBe("HIGHEST_WR");
     });
 
     it("extracts skill orders gracefully when skill15 is missing", () => {

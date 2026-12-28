@@ -112,6 +112,7 @@ impl LiveGameSnapshot {
 pub(crate) struct ArenaLiveContext {
     pub last_lcu_mode: Option<AppGameMode>,
     pub verified_trio: Option<ArenaTrioMeta>,
+    pub pending_champ_select_trio: Option<ArenaTrioMeta>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -275,6 +276,52 @@ pub(crate) struct LiveGameState {
     inner: Mutex<LiveGameInner>,
 }
 
+fn count_trio_riot_ids(trio: &ArenaTrioMeta) -> usize {
+    trio.players
+        .iter()
+        .filter(|p| p.riot_id.as_deref().is_some_and(|r| !r.trim().is_empty()))
+        .count()
+}
+
+fn preserve_known_member_identities(prev: &ArenaTrioMeta, next: &mut ArenaTrioMeta) {
+    let same_game = match (prev.game_id, next.game_id) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    if !same_game {
+        return;
+    }
+    for member in &mut next.players {
+        let matched = prev.players.iter().find(|old| {
+            if let (Some(a), Some(b)) = (&old.puuid, &member.puuid) {
+                if !a.trim().is_empty() && a.eq_ignore_ascii_case(b) {
+                    return true;
+                }
+            }
+            if let (Some(a), Some(b)) = (old.summoner_id, member.summoner_id) {
+                if a == b {
+                    return true;
+                }
+            }
+            false
+        });
+        if let Some(old) = matched {
+            if member.riot_id.is_none() && old.riot_id.is_some() {
+                member.riot_id = old.riot_id.clone();
+            }
+            if member.summoner_name.is_none() && old.summoner_name.is_some() {
+                member.summoner_name = old.summoner_name.clone();
+            }
+            if member.champion_id.is_none() && old.champion_id.is_some() {
+                member.champion_id = old.champion_id;
+            }
+            if member.subteam_id.is_none() && old.subteam_id.is_some() {
+                member.subteam_id = old.subteam_id;
+            }
+        }
+    }
+}
+
 impl LiveGameState {
     pub(crate) fn new() -> Self {
         // Live Client Data API on 127.0.0.1:2999 uses Riot's local self-signed cert.
@@ -295,6 +342,30 @@ impl LiveGameState {
         }
     }
 
+    pub(crate) async fn get_last_lcu_mode(&self) -> Option<AppGameMode> {
+        let inner = self.inner.lock().await;
+        inner.arena_context.last_lcu_mode
+    }
+
+    pub(crate) async fn get_arena_trio(&self) -> Option<ArenaTrioMeta> {
+        let inner = self.inner.lock().await;
+        inner
+            .arena_context
+            .verified_trio
+            .as_ref()
+            .filter(|t| t.verified)
+            .cloned()
+            .or_else(|| {
+                inner
+                    .arena_context
+                    .pending_champ_select_trio
+                    .as_ref()
+                    .filter(|t| t.verified)
+                    .cloned()
+            })
+            .or_else(|| inner.arena_context.verified_trio.clone())
+    }
+
     pub(crate) async fn set_lcu_mode_and_trio(
         &self,
         mode: Option<AppGameMode>,
@@ -305,16 +376,33 @@ impl LiveGameState {
         inner.arena_context.last_lcu_mode = mode;
         if clear_trio || mode != Some(AppGameMode::Arena) {
             inner.arena_context.verified_trio = None;
-        } else if let Some(next_trio) = trio {
-            // Preserve a verified champ-select trio if gameflow returned an unverified fallback for the same match.
-            let keep_existing = !next_trio.verified
-                && inner.arena_context.verified_trio.as_ref().is_some_and(|existing| {
-                    existing.verified
-                        && (existing.game_id.is_none()
-                            || next_trio.game_id.is_none()
-                            || existing.game_id == next_trio.game_id)
-                });
-            if !keep_existing {
+            inner.arena_context.pending_champ_select_trio = None;
+            return;
+        }
+
+        // Promote a champ-select trio captured before gameflow resolved Arena mode.
+        if inner.arena_context.verified_trio.is_none() {
+            inner.arena_context.verified_trio =
+                inner.arena_context.pending_champ_select_trio.take();
+        } else {
+            inner.arena_context.pending_champ_select_trio = None;
+        }
+
+        if let Some(mut next_trio) = trio {
+            if let Some(existing) = inner.arena_context.verified_trio.as_ref() {
+                preserve_known_member_identities(existing, &mut next_trio);
+                let same_game = existing.game_id.is_none()
+                    || next_trio.game_id.is_none()
+                    || existing.game_id == next_trio.game_id;
+                let keep_existing = same_game
+                    && existing.verified
+                    && (!next_trio.verified
+                        || (existing.players.len() > next_trio.players.len()
+                            && count_trio_riot_ids(existing) >= count_trio_riot_ids(&next_trio)));
+                if !keep_existing {
+                    inner.arena_context.verified_trio = Some(next_trio);
+                }
+            } else {
                 inner.arena_context.verified_trio = Some(next_trio);
             }
         }
@@ -322,8 +410,32 @@ impl LiveGameState {
 
     pub(crate) async fn set_champ_select_arena_trio(&self, trio: Option<ArenaTrioMeta>) {
         let mut inner = self.inner.lock().await;
-        if inner.arena_context.last_lcu_mode == Some(AppGameMode::Arena) {
-            inner.arena_context.verified_trio = trio;
+        match inner.arena_context.last_lcu_mode {
+            Some(AppGameMode::Arena) => {
+                if let Some(mut next) = trio {
+                    if let Some(existing) = inner.arena_context.verified_trio.as_ref() {
+                        preserve_known_member_identities(existing, &mut next);
+                        let same_game = existing.game_id.is_none()
+                            || next.game_id.is_none()
+                            || existing.game_id == next.game_id;
+                        if same_game && existing.verified && !next.verified {
+                            return;
+                        }
+                    }
+                    inner.arena_context.verified_trio = Some(next);
+                }
+            }
+            None => {
+                if let Some(mut next) = trio {
+                    if let Some(existing) = inner.arena_context.pending_champ_select_trio.as_ref() {
+                        preserve_known_member_identities(existing, &mut next);
+                    }
+                    inner.arena_context.pending_champ_select_trio = Some(next);
+                }
+            }
+            _ => {
+                inner.arena_context.pending_champ_select_trio = None;
+            }
         }
     }
 }
@@ -566,15 +678,16 @@ pub(crate) fn resolve_arena_verified_ally_indices(
         return (Vec::new(), false);
     };
 
-    let mut result = vec![self_idx];
     let Some(trio) = verified_trio else {
-        return (result, false);
+        return (vec![self_idx], false);
     };
 
     if !trio.verified || trio.players.is_empty() || trio.players.len() > 3 {
-        return (result, false);
+        return (vec![self_idx], false);
     }
 
+    // Preserve exact Champ Select cellId order while ensuring local player is included.
+    let mut result: Vec<usize> = Vec::with_capacity(3);
     let mut matched_all_expected = true;
     for member in &trio.players {
         let matched_idx = member
@@ -606,6 +719,14 @@ pub(crate) fn resolve_arena_verified_ally_indices(
                 matched_all_expected = false;
             }
         }
+    }
+
+    if !result.contains(&self_idx) {
+        if result.len() >= 3 {
+            return (vec![self_idx], false);
+        }
+        result.insert(0, self_idx);
+        matched_all_expected = false;
     }
 
     let verified = matched_all_expected && result.len() <= 3 && trio.verified;
@@ -1237,6 +1358,7 @@ mod tests {
         // 2. With verified LCU trio -> resolves exact 3 players across ORDER and CHAOS, NEVER any of the 15 enemies!
         let ctx = ArenaLiveContext {
             last_lcu_mode: Some(AppGameMode::Arena),
+            pending_champ_select_trio: None,
             verified_trio: Some(ArenaTrioMeta {
                 game_id: Some(123),
                 subteam_id: Some(2),
@@ -1280,6 +1402,94 @@ mod tests {
                 "Self#EUW".to_owned(),
                 "Mate1#EUW".to_owned(),
                 "Mate2#EUW".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn bridges_puuid_only_champ_select_through_gameflow_to_live_client_trio() {
+        use crate::game_mode::{
+            enrich_gameflow_session_with_arena_context, extract_arena_trio_from_champ_select,
+            LocalSummonerIdentity,
+        };
+        use serde_json::json;
+
+        let local = LocalSummonerIdentity {
+            puuid: Some("p-self".to_owned()),
+            summoner_id: Some(1),
+            display_name: Some("Self".to_owned()),
+            game_name: Some("Self".to_owned()),
+            tag_line: Some("EUW".to_owned()),
+        };
+
+        // Champ Select has only puuid + summonerId + championId (no riotId)
+        let cs = json!({
+            "gameId": 175055,
+            "localPlayerCellId": 0,
+            "myTeam": [
+                { "cellId": 0, "puuid": "p-self", "summonerId": 1, "championId": 86 },
+                { "cellId": 1, "puuid": "p-mate1", "summonerId": 2, "championId": 875 },
+                { "cellId": 2, "puuid": "p-mate2", "summonerId": 3, "championId": 103 }
+            ]
+        });
+        let cs_trio = extract_arena_trio_from_champ_select(&cs, Some(&local)).unwrap();
+
+        // Gameflow has 18 players without subteamId, carrying puuid + riotId
+        let mut team_one = vec![
+            json!({ "puuid": "p-self", "summonerId": 1, "riotId": "Self#EUW", "championId": 86 }),
+            json!({ "puuid": "p-mate1", "summonerId": 2, "riotId": "Mate1#EUW", "championId": 875 }),
+        ];
+        let mut team_two = vec![
+            json!({ "puuid": "p-mate2", "summonerId": 3, "riotId": "Mate2#EUW", "championId": 103 }),
+        ];
+        for i in 0..7 {
+            team_one.push(json!({ "puuid": format!("p-e1-{i}"), "summonerId": 100 + i, "riotId": format!("EnemyA{i}#EUW"), "championId": 10 + i }));
+        }
+        for i in 0..8 {
+            team_two.push(json!({ "puuid": format!("p-e2-{i}"), "summonerId": 200 + i, "riotId": format!("EnemyB{i}#EUW"), "championId": 30 + i }));
+        }
+        let gf = json!({
+            "phase": "InProgress",
+            "gameData": {
+                "gameId": 175055,
+                "queue": { "id": 1750, "gameMode": "CHERRY" },
+                "teamOne": team_one,
+                "teamTwo": team_two
+            },
+            "map": { "id": 30 }
+        });
+        let enriched = enrich_gameflow_session_with_arena_context(gf, None, Some(&local), Some(&cs_trio));
+        let merged_trio: ArenaTrioMeta = serde_json::from_value(enriched["arenaTrio"].clone()).unwrap();
+        assert!(merged_trio.verified);
+
+        let mut live_players = vec![
+            r#"{"riotId":"Self#EUW","championName":"Garen","rawChampionName":"game_character_displayname_Garen","team":"ORDER","level":10}"#.to_owned(),
+            r#"{"riotId":"Mate1#EUW","championName":"Sett","rawChampionName":"game_character_displayname_Sett","team":"CHAOS","level":10}"#.to_owned(),
+            r#"{"riotId":"Mate2#EUW","championName":"Ahri","rawChampionName":"game_character_displayname_Ahri","team":"ORDER","level":10}"#.to_owned(),
+        ];
+        for i in 0..15 {
+            live_players.push(format!(
+                r#"{{"riotId":"Enemy{i}#EUW","championName":"Champ{i}","rawChampionName":"game_character_displayname_Champ{i}","team":"ORDER","level":10}}"#
+            ));
+        }
+        let raw_live = format!(
+            r#"{{ "activePlayer": {{ "riotId": "Self#EUW" }}, "allPlayers": [{}], "events": {{ "Events": [] }}, "gameData": {{ "gameTime": 42.0, "gameMode": "CHERRY", "mapNumber": 30 }} }}"#,
+            live_players.join(",")
+        );
+        let ctx = ArenaLiveContext {
+            last_lcu_mode: Some(AppGameMode::Arena),
+            verified_trio: Some(merged_trio),
+            pending_champ_select_trio: None,
+        };
+        let snap = parse_all_game_data_with_context(&raw_live, Some(&ctx)).unwrap();
+        assert_eq!(snap.active_player_team, None);
+        assert_eq!(snap.arena_trio_verified, Some(true));
+        assert_eq!(
+            snap.arena_verified_ally_riot_ids,
+            Some(vec![
+                "Self#EUW".to_owned(),
+                "Mate1#EUW".to_owned(),
+                "Mate2#EUW".to_owned(),
             ])
         );
     }

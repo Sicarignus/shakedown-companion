@@ -8,13 +8,15 @@ import {
     onMount,
 } from "solid-js";
 import { Icon } from "solid-heroicons";
-import { magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
+import { lockClosed, magnifyingGlass, xMark } from "solid-heroicons/solid-mini";
 import { useDataset } from "../../../contexts/DatasetContext";
 import { useDraft } from "../../../contexts/DraftContext";
 import { useDraftView } from "../../../contexts/DraftViewContext";
 import { useGameMode } from "../../../contexts/GameModeContext";
+import { useUser } from "../../../contexts/UserContext";
 import { tooltip } from "../../../directives/tooltip";
 import { useMedia } from "../../../hooks/useMedia";
+import { applyUnownedPlacement } from "../../../utils/unowned";
 import {
     type AramManualChampionStatus,
     type ChampionDamageBreakdown,
@@ -122,12 +124,14 @@ export const AramManualDraftView: Component = () => {
         allyTeam,
         opponentTeam,
         bans,
+        ownedChampions,
         selectBuildAlly,
         selectBuildLookup,
         clearBuildLookup,
     } = useDraft();
     const { setCurrentDraftView } = useDraftView();
     const { pickType } = useGameMode();
+    const { config } = useUser();
     const { isMobileLayout } = useMedia();
 
     const [searchQuery, setSearchQuery] = createSignal("");
@@ -193,7 +197,11 @@ export const AramManualDraftView: Component = () => {
             return a.name.localeCompare(b.name);
         });
 
-        return filtered;
+        return applyUnownedPlacement(
+            filtered,
+            ownedChampions(),
+            config.unownedPlacement,
+        );
     });
 
     const toggleSort = (field: SortField) => {
@@ -452,8 +460,9 @@ export const AramManualDraftView: Component = () => {
                                                 }
                                                 class={cn(
                                                     "w-full h-[50px] grid items-center border-b border-white/[0.04] hover:bg-[#171A23] transition-colors text-left cursor-pointer",
-                                                    status() !== "available" &&
-                                                        "opacity-55",
+                                                    (status() !== "available" ||
+                                                        champ.isUnowned) &&
+                                                        "opacity-50",
                                                 )}
                                                 style={{
                                                     "grid-template-columns":
@@ -462,7 +471,9 @@ export const AramManualDraftView: Component = () => {
                                                 // @ts-ignore
                                                 use:tooltip={{
                                                     content: () =>
-                                                        `Click to inspect ${champ.name} ARAM build`,
+                                                        champ.isUnowned
+                                                            ? `${champ.name} — Not owned · Click to inspect ARAM build`
+                                                            : `Click to inspect ${champ.name} ARAM build`,
                                                 }}
                                             >
                                                 <div class="pl-3 text-xs text-zinc-500 tabular-nums">
@@ -470,13 +481,33 @@ export const AramManualDraftView: Component = () => {
                                                 </div>
 
                                                 <div class="flex items-center gap-2.5 px-2 min-w-0">
-                                                    <ChampionIcon
-                                                        championKey={
-                                                            champ.championKey
-                                                        }
-                                                        size={34}
-                                                        class="rounded-md shrink-0"
-                                                    />
+                                                    <div class="relative shrink-0">
+                                                        <ChampionIcon
+                                                            championKey={
+                                                                champ.championKey
+                                                            }
+                                                            size={34}
+                                                            class={cn(
+                                                                "rounded-md shrink-0",
+                                                                champ.isUnowned &&
+                                                                    "grayscale",
+                                                            )}
+                                                        />
+                                                        <Show
+                                                            when={
+                                                                champ.isUnowned
+                                                            }
+                                                        >
+                                                            <span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-sm bg-[#090A0E] border border-white/[0.15] flex items-center justify-center text-zinc-300">
+                                                                <Icon
+                                                                    path={
+                                                                        lockClosed
+                                                                    }
+                                                                    class="w-2.5 h-2.5"
+                                                                />
+                                                            </span>
+                                                        </Show>
+                                                    </div>
                                                     <span class="text-sm font-medium text-zinc-100 truncate">
                                                         {champ.name}
                                                     </span>

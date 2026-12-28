@@ -8,15 +8,23 @@ import {
     computeArenaTrioSynergyScore,
     computeBayesianWinrate,
     estimateArenaTrioWinrate,
+    evaluateArenaBoots,
+    evaluateArenaSituationalItems,
+    extractArenaAllBans,
     extractArenaEogPlacement,
+    filterAndOrderArenaSuggestions,
     filterAndSortArenaAugments,
     filterArenaPrismatics,
     formatArenaPlacementOrdinal,
+    getArenaSynergyDeltaClass,
     isArenaAnvilItemId,
+    isArenaBraveryChampionId,
     listSortedArenaChampions,
     resolveArenaBuild,
+    resolveArenaSlotSelection,
     resolveArenaVerifiedTeammateKeys,
     selectArenaCoreBuilds,
+    selectArenaLocalSubteam,
 } from "./arena";
 
 function makeArenaDataset(): ArenaDataset {
@@ -229,11 +237,13 @@ describe("Arena frontend utilities", () => {
         expect(descMatch[0]?.winrate).toBeCloseTo(shrunkOutlier, 4);
     });
 
-    test("caps Core Build Paths to at most 1 Anvil build and shrinks against core weighted mean", () => {
+    test("excludes all Anvil/Prismatic placeholders, strips boots with aggregation, and places Best WR at natural PR position", () => {
         const itemMeta: ArenaStaticData["items"] = {
             "220002": { name: "Legendary Marksman Item", icon: "220002.png", goldTotal: 2000 },
             "220004": { name: "Legendary Mage Item", icon: "220004.png", goldTotal: 2000 },
+            "220007": { name: "Prismatic Item", icon: "220007.png", goldTotal: 4000 },
             "223020": { name: "Sorcerer's Shoes", icon: "223020.png", goldTotal: 500 },
+            "223158": { name: "Ionian Boots of Lucidity", icon: "223158.png", goldTotal: 500 },
             "223089": { name: "Rabadon's Deathcap", icon: "223089.png", goldTotal: 2500 },
             "226655": { name: "Luden's Companion", icon: "226655.png", goldTotal: 2500 },
             "224645": { name: "Shadowflame", icon: "224645.png", goldTotal: 2500 },
@@ -242,14 +252,22 @@ describe("Arena frontend utilities", () => {
 
         expect(isArenaAnvilItemId("220002", itemMeta)).toBe(true);
         expect(isArenaAnvilItemId("220004", itemMeta)).toBe(true);
+        expect(isArenaAnvilItemId("220007", itemMeta)).toBe(true);
         expect(isArenaAnvilItemId("223089", itemMeta)).toBe(false);
 
         const coreBuilds = [
-            { label: "MOST_POPULAR" as const, itemIds: ["223020", "220004", "220002"] as [string, string, string], games: 1200, pickrate: 0.25, winrate: 0.62 },
-            { label: "ALT_POPULAR" as const, itemIds: ["223020", "220004", "223089"] as [string, string, string], games: 900, pickrate: 0.18, winrate: 0.64 },
-            { label: "ALT_STYLE" as const, itemIds: ["223020", "226655", "223089"] as [string, string, string], games: 800, pickrate: 0.16, winrate: 0.63 },
-            { label: "HIGHEST_WR" as const, itemIds: ["223020", "226655", "224645"] as [string, string, string], games: 400, pickrate: 0.08, winrate: 0.69 },
-            { label: "HIGHEST_WR" as const, itemIds: ["223020", "223157", "223089"] as [string, string, string], games: 12, pickrate: 0.002, winrate: 0.92 },
+            // All Anvil/Prismatic placeholder builds MUST be dropped completely (0 anvils!)
+            { label: "MOST_POPULAR" as const, itemIds: ["223020", "220004", "220002"], games: 1200, pickrate: 0.25, winrate: 0.62 },
+            { label: "ALT_POPULAR" as const, itemIds: ["223020", "223089", "220007"], games: 900, pickrate: 0.18, winrate: 0.66 },
+            // Same boot-free core across two different boots -> aggregated! (600+300=900g, 0.10+0.05=0.15 PR)
+            { label: "ALT_STYLE" as const, itemIds: ["223020", "226655", "223089"], games: 600, pickrate: 0.1, winrate: 0.6 },
+            { label: "ALT_STYLE" as const, itemIds: ["223158", "226655", "223089"], games: 300, pickrate: 0.05, winrate: 0.66 },
+            // Second distinct core (lower PR, slightly lower WR)
+            { label: "ALT_POPULAR" as const, itemIds: ["223020", "223089", "224645"], games: 500, pickrate: 0.09, winrate: 0.59 },
+            // Third distinct core (lowest qualified PR, highest WR -> Best WR at natural index 2!)
+            { label: "HIGHEST_WR" as const, itemIds: ["223020", "226655", "224645"], games: 280, pickrate: 0.05, winrate: 0.72 },
+            // Low-sample fluke (<25 games) excluded from default pool and Best WR
+            { label: "HIGHEST_WR" as const, itemIds: ["223020", "223157", "223089"], games: 10, pickrate: 0.001, winrate: 0.95 },
         ];
 
         const selected = selectArenaCoreBuilds({
@@ -257,25 +275,63 @@ describe("Arena frontend utilities", () => {
             itemMeta,
             fallbackBaseWinrate: 0.5, // intentionally lower than core mean (~0.63)
             maxBuilds: 5,
-            maxAnvilBuilds: 1,
         });
 
-        const anvilCount = selected.filter((c) => c.hasAnvil).length;
-        expect(anvilCount).toBe(1);
-        expect(selected.length).toBe(4); // 2nd anvil path dropped!
+        expect(selected.length).toBe(3);
+        expect(selected.every((c) => !c.hasAnvil)).toBe(true);
+        // Aggregated boot-free core at index 0
+        expect(selected[0]?.itemIds).toEqual(["226655", "223089"]);
+        expect(selected[0]?.games).toBe(900);
+        expect(selected[0]?.pickrate).toBeCloseTo(0.15, 4);
+        expect(selected[0]?.rawWinrate).toBeCloseTo((600 * 0.6 + 300 * 0.66) / 900, 4);
+        expect(selected[0]?.badge).toBe("popular");
         // Prior MUST be core weighted mean (~0.63), NOT fallbackBaseWinrate (0.50)
         expect(selected[0]!.priorWinrate).toBeGreaterThan(0.6);
-        expect(selected[0]!.badge).toBe("popular");
-        // High-sample 0.69 build gets Best WR (shrunk properly), NEVER the 12-game 0.92 fluke
-        const bestWrBuild = selected.find((c) => c.badge === "best_wr");
-        expect(bestWrBuild?.itemIds).toEqual(["223020", "226655", "224645"]);
+        // Strictly descending by pickrate
+        expect(selected[0]!.pickrate).toBeGreaterThan(selected[1]!.pickrate);
+        expect(selected[1]!.pickrate).toBeGreaterThan(selected[2]!.pickrate);
+        // Natural Best WR at index 2!
+        expect(selected[1]?.badge).toBe("rank");
+        expect(selected[2]?.badge).toBe("best_wr");
+        expect(selected[2]?.itemIds).toEqual(["226655", "224645"]);
         const expectedBestWr = computeBayesianWinrate(
-            0.69,
-            400,
+            0.72,
+            280,
             selected[0]!.priorWinrate,
             ARENA_CORE_PRIOR_WEIGHT,
         );
-        expect(bestWrBuild?.winrate).toBeCloseTo(expectedBestWr, 4);
+        expect(selected[2]?.winrate).toBeCloseTo(expectedBestWr, 4);
+    });
+
+    test("filters generic Prismatic Item and Anvil/Voucher placeholders from Situational Items and Boots", () => {
+        const meta: ArenaStaticData["items"] = {
+            "220000": { name: "Stat Bonus", icon: "220000.png", goldTotal: 750 },
+            "220007": { name: "Prismatic Item", icon: "220007.png", goldTotal: 4000 },
+            "999001": { name: "Prismatic Item", icon: "999001.png", goldTotal: 4000 },
+            "999002": { name: "Gold Stat Anvil Voucher", icon: "999002.png", goldTotal: 0 },
+            "223006": { name: "Berserker's Greaves", icon: "223006.png", goldTotal: 500 },
+            "223031": { name: "Infinity Edge", icon: "223031.png", goldTotal: 2500 },
+        };
+        const sit = evaluateArenaSituationalItems({
+            situational: [
+                { itemId: "220007", games: 1500, pickrate: 0.189, winrate: 0.65 },
+                { itemId: "999001", games: 1200, pickrate: 0.15, winrate: 0.64 },
+                { itemId: "220000", games: 900, pickrate: 0.12, winrate: 0.6 },
+                { itemId: "999002", games: 500, pickrate: 0.08, winrate: 0.62 },
+                { itemId: "223031", games: 800, pickrate: 0.11, winrate: 0.63 },
+            ],
+            itemMeta: meta,
+        });
+        expect(sit.map((i) => i.itemId)).toEqual(["223031"]);
+
+        const boots = evaluateArenaBoots({
+            boots: [
+                { itemId: "220007", games: 500, pickrate: 0.1, winrate: 0.6 },
+                { itemId: "223006", games: 2000, pickrate: 0.4, winrate: 0.57 },
+            ],
+            itemMeta: meta,
+        });
+        expect(boots.map((b) => b.itemId)).toEqual(["223006"]);
     });
 
     test("filters prismatic items with shrinkage and blends 30D builds below 2500 patch games", () => {
@@ -474,5 +530,657 @@ describe("Arena frontend utilities", () => {
                 localPlayer: { subteamPlacement: 7 },
             }),
         ).toBeUndefined();
+    });
+
+    test("extracts and deduplicates up to 18 Arena bans without truncating to 5", () => {
+        const myTeamBans = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        const theirTeamBans = [8, 9, 10, 11, 12, 13, 14, 15, 0, -1];
+        const actions = [
+            [
+                { type: "ban", completed: true, championId: 15 },
+                { type: "ban", completed: true, championId: 16 },
+                { type: "ban", completed: true, championId: 17 },
+                { type: "ban", completed: true, championId: 18 },
+                { type: "ban", completed: true, championId: 19 }, // >18 cap
+                { type: "ban", completed: false, championId: 99 }, // incomplete ignored
+                { type: "pick", completed: true, championId: 100 }, // pick ignored
+            ],
+        ];
+        const bans = extractArenaAllBans({
+            bans: { myTeamBans, theirTeamBans },
+            actions,
+        });
+        expect(bans).toHaveLength(18);
+        expect(bans).toEqual([
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+        ]);
+    });
+
+    test("filters all 18 Arena bans and applies unownedPlacement in suggestions", () => {
+        const entries = listSortedArenaChampions(makeArenaDataset());
+        // Build a synthetic 20-champ list for ban testing
+        const many = Array.from({ length: 20 }, (_, i) => ({
+            ...entries[0]!,
+            championKey: String(i + 1),
+            name: `Champ${i + 1}`,
+        }));
+        const eighteenBans = new Set(
+            Array.from({ length: 18 }, (_, i) => String(i + 1)),
+        );
+        const afterBans = filterAndOrderArenaSuggestions({
+            entries: many,
+            bannedKeys: eighteenBans,
+            ownedChampions: new Set(),
+            unownedPlacement: "hidden",
+        });
+        expect(afterBans.map((e) => e.championKey)).toEqual(["19", "20"]);
+
+        const owned = new Set(["875"]); // Garen (86) unowned, Sett (875) owned
+        const hidden = filterAndOrderArenaSuggestions({
+            entries,
+            ownedChampions: owned,
+            unownedPlacement: "hidden",
+        });
+        expect(hidden.map((e) => e.championKey)).toEqual(["875"]);
+
+        const bottom = filterAndOrderArenaSuggestions({
+            entries,
+            ownedChampions: owned,
+            unownedPlacement: "bottom",
+        });
+        expect(bottom[0]?.championKey).toBe("875");
+        expect(bottom[0]?.isUnowned).toBe(false);
+        expect(bottom[bottom.length - 1]?.championKey).not.toBe("875");
+        expect(bottom[bottom.length - 1]?.isUnowned).toBe(true);
+
+        const inPlace = filterAndOrderArenaSuggestions({
+            entries,
+            ownedChampions: owned,
+            unownedPlacement: "in-place",
+        });
+        expect(inPlace.map((e) => e.championKey)).toEqual(
+            entries.map((e) => e.championKey),
+        );
+        expect(inPlace.find((e) => e.championKey === "86")?.isUnowned).toBe(
+            true,
+        );
+    });
+
+    test("resolves Arena hover, lock, and Bravery picks with strict priority", () => {
+        const known = { "86": {}, "103": {}, "875": {} };
+
+        // 1. Completed Bravery pick (-3) -> locked Bravery
+        expect(
+            resolveArenaSlotSelection({
+                playerSel: { cellId: 1, championId: -3, championPickIntent: 0 },
+                flatActions: [
+                    {
+                        actorCellId: 1,
+                        championId: -3,
+                        completed: true,
+                        type: "pick",
+                    },
+                ],
+                hasAnyPickActions: true,
+                knownChampionData: known,
+            }),
+        ).toEqual({
+            championKey: undefined,
+            hovered: false,
+            locked: true,
+            isBravery: true,
+        });
+
+        // Completed unknown/zero championId -> locked Bravery
+        expect(isArenaBraveryChampionId(0, { completed: true })).toBe(true);
+        expect(
+            isArenaBraveryChampionId(99999, {
+                completed: true,
+                knownChampionData: known,
+            }),
+        ).toBe(true);
+
+        // 2. Active in-progress pick action beats championPickIntent
+        expect(
+            resolveArenaSlotSelection({
+                playerSel: {
+                    cellId: 2,
+                    championId: 0,
+                    championPickIntent: 86,
+                },
+                flatActions: [
+                    {
+                        actorCellId: 2,
+                        championId: 103,
+                        completed: false,
+                        isInProgress: true,
+                        type: "pick",
+                    },
+                ],
+                hasAnyPickActions: true,
+                knownChampionData: known,
+            }),
+        ).toEqual({
+            championKey: "103",
+            hovered: true,
+            locked: false,
+            isBravery: false,
+        });
+
+        // 3. championPickIntent hover when no pick action has championId yet
+        expect(
+            resolveArenaSlotSelection({
+                playerSel: {
+                    cellId: 3,
+                    championId: 0,
+                    championPickIntent: 875,
+                },
+                flatActions: [
+                    {
+                        actorCellId: 3,
+                        championId: 0,
+                        completed: false,
+                        isInProgress: true,
+                        type: "pick",
+                    },
+                ],
+                hasAnyPickActions: true,
+                knownChampionData: known,
+            }),
+        ).toEqual({
+            championKey: "875",
+            hovered: true,
+            locked: false,
+            isBravery: false,
+        });
+
+        // 3b. championPickIntent Bravery (-3) -> hovering Bravery
+        expect(
+            resolveArenaSlotSelection({
+                playerSel: {
+                    cellId: 4,
+                    championId: 0,
+                    championPickIntent: -3,
+                },
+                flatActions: [],
+                hasAnyPickActions: false,
+                knownChampionData: known,
+            }),
+        ).toEqual({
+            championKey: undefined,
+            hovered: true,
+            locked: false,
+            isBravery: true,
+        });
+
+        // 4. Direct championId fallback with no pick actions -> locked
+        expect(
+            resolveArenaSlotSelection({
+                playerSel: {
+                    cellId: 5,
+                    championId: 86,
+                    championPickIntent: 0,
+                },
+                flatActions: [],
+                hasAnyPickActions: false,
+                knownChampionData: known,
+            }),
+        ).toEqual({
+            championKey: "86",
+            hovered: false,
+            locked: true,
+            isBravery: false,
+        });
+    });
+
+    test("neutrally ignores Bravery keys in Arena trio synergy and WR estimation", () => {
+        const ds = makeArenaDataset();
+        const withBravery = computeArenaTrioSynergyScore({
+            candidateKey: "86",
+            teammateKeys: ["875", "-3"],
+            arenaDataset: ds,
+        });
+        const withOnlySett = computeArenaTrioSynergyScore({
+            candidateKey: "86",
+            teammateKeys: ["875"],
+            arenaDataset: ds,
+        });
+        expect(Number.isFinite(withBravery.synergyScore)).toBe(true);
+        expect(withBravery.synergyScore).toBeCloseTo(
+            withOnlySett.synergyScore,
+            6,
+        );
+        expect(withBravery.pairDetails).toHaveLength(1);
+
+        const estWithBravery = estimateArenaTrioWinrate(
+            ["86", "BRAVERY", "-3"],
+            ds,
+        );
+        expect(Number.isFinite(estWithBravery.estimatedWinrate)).toBe(true);
+        expect(estWithBravery.validChampions).toBe(1);
+    });
+
+    test("handles live Queue 1750 18-player myTeam dump (localCell 15 -> 15,16,17), ban-phase hover, and -1 skipped ban", () => {
+        const myTeam = Array.from({ length: 18 }, (_, cellId) => ({
+            cellId,
+            team: 1,
+            puuid: `p-${cellId}`,
+            summonerId: 1000 + cellId,
+            gameName: cellId >= 15 ? `Squad${cellId}` : `Enemy${cellId}`,
+            tagLine: "EUW",
+            championId: 0,
+            championPickIntent: cellId === 16 ? 143 : 0,
+        }));
+
+        const trio = selectArenaLocalSubteam(myTeam, 15, {
+            puuid: "p-15",
+            summonerId: 1015,
+        });
+        expect(trio.map((p) => p.cellId)).toEqual([15, 16, 17]);
+
+        // 16-player 8x2 Arena lobby preserves ascending cellId order (6 before 7)
+        const duoLobby = myTeam.slice(0, 16);
+        expect(selectArenaLocalSubteam(duoLobby, 7).map((p) => p.cellId)).toEqual(
+            [6, 7],
+        );
+
+        // Unexpected lobby size (e.g. 6 players) -> fail-safe local only
+        const weirdLobby = myTeam.slice(0, 6);
+        expect(selectArenaLocalSubteam(weirdLobby, 4).map((p) => p.cellId)).toEqual(
+            [4],
+        );
+
+        // Mate 16 hover during ban phase (intent 143 + inactive uncompleted pick action)
+        const mate16Hover = resolveArenaSlotSelection({
+            playerSel: myTeam[16]!,
+            flatActions: [
+                {
+                    actorCellId: 16,
+                    championId: 143,
+                    completed: false,
+                    isInProgress: false,
+                    type: "pick",
+                },
+            ],
+            hasAnyPickActions: true,
+        });
+        expect(mate16Hover).toEqual({
+            championKey: "143",
+            hovered: true,
+            locked: false,
+            isBravery: false,
+        });
+
+        // Uncompleted -1 pick action must NOT trigger Bravery or shadow championPickIntent
+        expect(isArenaBraveryChampionId(-1, { completed: false })).toBe(false);
+        expect(
+            resolveArenaSlotSelection({
+                playerSel: { cellId: 16, championId: 0, championPickIntent: 143 },
+                flatActions: [
+                    {
+                        actorCellId: 16,
+                        championId: -1,
+                        completed: false,
+                        isInProgress: false,
+                        type: "pick",
+                    },
+                ],
+                hasAnyPickActions: true,
+            }),
+        ).toEqual({
+            championKey: "143",
+            hovered: true,
+            locked: false,
+            isBravery: false,
+        });
+
+        // Skipped ban (-1) must never be counted
+        expect(
+            extractArenaAllBans({
+                bans: { myTeamBans: [-1, 0, 103], theirTeamBans: [-1, 86] },
+                actions: [
+                    [
+                        { type: "ban", completed: true, championId: -1 },
+                        { type: "ban", completed: true, championId: 875 },
+                    ],
+                ],
+            }),
+        ).toEqual(["103", "86", "875"]);
+    });
+
+    test("computes per-mate synergy breakdown with Bayesian shrinkage toward delta 0", () => {
+        const ds = makeArenaDataset();
+        // Inject a 3-game +25% fluke pair on Garen (86) <-> Ahri (103)
+        ds.championData["86"]!.synergies["103"] = [0.81, 0.25, 3];
+
+        const oneMate = computeArenaTrioSynergyScore({
+            candidateKey: "86",
+            teammateKeys: ["875"],
+            arenaDataset: ds,
+        });
+        expect(oneMate.pairDetails).toHaveLength(1);
+        expect(oneMate.pairDetails[0]!.mateKey).toBe("875");
+        expect(oneMate.pairDetails[0]!.pairWinrate).toBe(0.61);
+        expect(oneMate.pairDetails[0]!.games).toBe(400);
+        // 0.05 * (400 / 480) = 0.04167 -> strongly positive (>= 0.015)
+        expect(oneMate.pairDetails[0]!.delta).toBeCloseTo(0.05 * (400 / 480), 4);
+        expect(getArenaSynergyDeltaClass(oneMate.pairDetails[0]!.delta)).toBe(
+            "text-emerald-400",
+        );
+
+        const twoMates = computeArenaTrioSynergyScore({
+            candidateKey: "86",
+            teammateKeys: ["875", "103"],
+            arenaDataset: ds,
+        });
+        expect(twoMates.pairDetails).toHaveLength(2);
+        const fluke = twoMates.pairDetails.find((d) => d.mateKey === "103")!;
+        // 3 games -> 0.25 * (3 / 83) = 0.0090 -> damped into neutral (< 0.015)
+        expect(fluke.delta).toBeLessThan(0.015);
+        expect(getArenaSynergyDeltaClass(fluke.delta)).toBe("text-zinc-400");
+        expect(getArenaSynergyDeltaClass(-0.02)).toBe("text-rose-400");
+        expect(getArenaSynergyDeltaClass(null)).toBe("text-zinc-500");
+
+        // Bravery mate neutrally ignored alongside a real mate
+        const withBravery = computeArenaTrioSynergyScore({
+            candidateKey: "86",
+            teammateKeys: ["875", "-3"],
+            arenaDataset: ds,
+        });
+        expect(withBravery.pairDetails).toHaveLength(1);
+        expect(withBravery.pairDetails[0]!.mateKey).toBe("875");
+    });
+
+    test("preserves exact LCU cellId order for local player at index 0, 1, and 2", () => {
+        const ds = makeArenaDataset();
+        const make18PlayerLobby = (champByCell: Record<number, number>) =>
+            Array.from({ length: 18 }, (_, cellId) => ({
+                cellId,
+                team: 1,
+                puuid: `p-${cellId}`,
+                summonerId: 1000 + cellId,
+                championId: champByCell[cellId] ?? 0,
+                championPickIntent: 0,
+            }));
+
+        const lobby = make18PlayerLobby({ 15: 875, 16: 86, 17: 103 });
+        // Shuffled input order still sorts strictly ascending by cellId (15, 16, 17)
+        const shuffled = [lobby[17]!, ...lobby.slice(0, 15), lobby[15]!, lobby[16]!];
+
+        // Position 0 (cell 15)
+        const pos0 = selectArenaLocalSubteam(shuffled, 15);
+        expect(pos0.map((p) => p.cellId)).toEqual([15, 16, 17]);
+        const localIdx0 = pos0.findIndex((p) => p.cellId === 15);
+        expect(localIdx0).toBe(0);
+        expect(
+            pos0.filter((_, i) => i !== localIdx0).map((p) => String(p.championId)),
+        ).toEqual(["86", "103"]);
+
+        // Position 1 (middle, cell 16)
+        const pos1 = selectArenaLocalSubteam(shuffled, 16);
+        expect(pos1.map((p) => p.cellId)).toEqual([15, 16, 17]);
+        const localIdx1 = pos1.findIndex((p) => p.cellId === 16);
+        expect(localIdx1).toBe(1);
+        const mates1 = pos1
+            .filter((_, i) => i !== localIdx1)
+            .map((p) => String(p.championId));
+        expect(mates1).toEqual(["875", "103"]);
+        const syn1 = computeArenaTrioSynergyScore({
+            candidateKey: "86",
+            teammateKeys: mates1,
+            arenaDataset: ds,
+        });
+        expect(syn1.pairDetails.map((d) => d.mateKey)).toEqual(["875", "103"]);
+
+        // Own lock-in & Bravery at index 1
+        const braveryLobbyMid = make18PlayerLobby({ 15: 875, 16: -3, 17: 103 });
+        const midSubteam = selectArenaLocalSubteam(braveryLobbyMid, 16);
+        const midRes = resolveArenaSlotSelection({
+            playerSel: midSubteam[1]!,
+            flatActions: [
+                {
+                    actorCellId: 16,
+                    championId: -3,
+                    completed: true,
+                    type: "pick",
+                },
+            ],
+            hasAnyPickActions: true,
+            knownChampionData: ds.championData,
+        });
+        expect(midRes.isBravery).toBe(true);
+        expect(midRes.locked).toBe(true);
+
+        // Position 2 (bottom, cell 17)
+        const pos2 = selectArenaLocalSubteam(shuffled, 17);
+        expect(pos2.map((p) => p.cellId)).toEqual([15, 16, 17]);
+        const localIdx2 = pos2.findIndex((p) => p.cellId === 17);
+        expect(localIdx2).toBe(2);
+        const mates2 = pos2
+            .filter((_, i) => i !== localIdx2)
+            .map((p) => String(p.championId));
+        expect(mates2).toEqual(["875", "86"]);
+
+        // Own lock-in & Bravery at index 2
+        const braveryLobbyBot = make18PlayerLobby({ 15: 875, 16: 86, 17: -3 });
+        const botSubteam = selectArenaLocalSubteam(braveryLobbyBot, 17);
+        const botRes = resolveArenaSlotSelection({
+            playerSel: botSubteam[2]!,
+            flatActions: [
+                {
+                    actorCellId: 17,
+                    championId: -3,
+                    completed: true,
+                    type: "pick",
+                },
+            ],
+            hasAnyPickActions: true,
+            knownChampionData: ds.championData,
+        });
+        expect(botRes.isBravery).toBe(true);
+        expect(botRes.locked).toBe(true);
+
+        // In-game verified trio preserves exact cellId order when local sits at index 1 or 2
+        const verifiedMid = resolveArenaVerifiedTeammateKeys({
+            arenaTrio: {
+                gameId: 17588,
+                subteamId: null,
+                localPlayerChampionId: 86,
+                source: "champ_select_cell_group",
+                verified: true,
+                players: [
+                    { puuid: "p-15", summonerId: 1015, riotId: "A#EUW", summonerName: "A", championId: 875, subteamId: null },
+                    { puuid: "p-16", summonerId: 1016, riotId: "Me#EUW", summonerName: "Me", championId: 86, subteamId: null },
+                    { puuid: "p-17", summonerId: 1017, riotId: "C#EUW", summonerName: "C", championId: 103, subteamId: null },
+                ],
+            },
+            localChampionKey: "86",
+        });
+        expect(verifiedMid.verified).toBe(true);
+        expect(verifiedMid.championKeys).toEqual(["875", "86", "103"]);
+    });
+
+    test("excludes locked and hovered teammate champions reactively while preserving own hover and re-including on clear/switch", () => {
+        const base = makeArenaDataset();
+        const ds: ArenaDataset = {
+            ...base,
+            championData: {
+                ...base.championData,
+                "804": {
+                    id: "Yunara",
+                    key: "804",
+                    name: "Yunara",
+                    games: 10000,
+                    wins: 5700,
+                    winrate: 0.57,
+                    firstPlaceRate: 0.21,
+                    placements: [0.21, 0.19, 0.17, 0.15, 0.15, 0.13],
+                    avgPlacement: 3.15,
+                    pickrate: 0.08,
+                    banrate: 0.05,
+                    tier: "S",
+                    damageProfile: { physical: 1, magic: 0, true: 0 },
+                    synergies: { "103": [0.62, 0.05, 300] },
+                },
+                "117": {
+                    id: "Lulu",
+                    key: "117",
+                    name: "Lulu",
+                    games: 12000,
+                    wins: 6960,
+                    winrate: 0.58,
+                    firstPlaceRate: 0.22,
+                    placements: [0.22, 0.19, 0.17, 0.15, 0.14, 0.13],
+                    avgPlacement: 3.1,
+                    pickrate: 0.09,
+                    banrate: 0.04,
+                    tier: "S",
+                    damageProfile: { physical: 0, magic: 1, true: 0 },
+                    synergies: { "804": [0.64, 0.06, 500] },
+                },
+                "99": {
+                    id: "Lux",
+                    key: "99",
+                    name: "Lux",
+                    games: 11000,
+                    wins: 6160,
+                    winrate: 0.56,
+                    firstPlaceRate: 0.2,
+                    placements: [0.2, 0.19, 0.17, 0.16, 0.15, 0.13],
+                    avgPlacement: 3.2,
+                    pickrate: 0.07,
+                    banrate: 0.03,
+                    tier: "A",
+                    damageProfile: { physical: 0, magic: 1, true: 0 },
+                    synergies: {},
+                },
+            },
+        };
+
+        const resolveMatesForSlot = (
+            slots: readonly {
+                cellId: number;
+                championId: number;
+                championPickIntent: number;
+                completed?: boolean;
+            }[],
+            localSlotIndex: number,
+        ) => {
+            const flatActions = slots.map((s) => ({
+                actorCellId: s.cellId,
+                championId: s.completed ? s.championId : 0,
+                completed: Boolean(s.completed),
+                isInProgress: !s.completed,
+                type: "pick",
+            }));
+            const resolved = slots.map((playerSel) =>
+                resolveArenaSlotSelection({
+                    playerSel,
+                    flatActions,
+                    hasAnyPickActions: true,
+                    knownChampionData: ds.championData,
+                }),
+            );
+            const excluded = new Set<string>();
+            resolved.forEach((slot, idx) => {
+                if (idx === localSlotIndex || slot.isBravery || !slot.championKey) {
+                    return;
+                }
+                excluded.add(slot.championKey);
+            });
+            return { resolved, excluded };
+        };
+
+        const entries = listSortedArenaChampions(ds);
+
+        // Initial state: Mate 0 locks Yunara (804), local player on slot 1 hovers Ahri (103), Mate 2 hovers Lulu (117)
+        const initial = resolveMatesForSlot(
+            [
+                { cellId: 15, championId: 804, championPickIntent: 0, completed: true },
+                { cellId: 16, championId: 0, championPickIntent: 103, completed: false },
+                { cellId: 17, championId: 0, championPickIntent: 117, completed: false },
+            ],
+            1,
+        );
+        expect(initial.resolved[0]?.locked).toBe(true);
+        expect(initial.resolved[1]?.championKey).toBe("103");
+        expect(initial.resolved[2]?.hovered).toBe(true);
+
+        const initialSuggestions = filterAndOrderArenaSuggestions({
+            entries,
+            excludedChampionKeys: initial.excluded,
+            ownedChampions: new Set(),
+            unownedPlacement: "in-place",
+        }).map((e) => e.championKey);
+
+        expect(initialSuggestions).not.toContain("804"); // locked mate excluded
+        expect(initialSuggestions).not.toContain("117"); // hovered mate excluded
+        expect(initialSuggestions).toContain("103"); // own hover stays visible
+        expect(initialSuggestions).toContain("99");
+
+        // Self-synergy guard: candidate identical to mateKey is never included in pairDetails
+        const selfGuard = computeArenaTrioSynergyScore({
+            candidateKey: "804",
+            teammateKeys: ["804", "117"],
+            arenaDataset: ds,
+        });
+        expect(selfGuard.pairDetails.map((d) => d.mateKey)).toEqual(["117"]);
+
+        // Mate 2 clears hover (championPickIntent = 0, no active pick) -> Lulu (117) immediately reappears
+        const cleared = resolveMatesForSlot(
+            [
+                { cellId: 15, championId: 804, championPickIntent: 0, completed: true },
+                { cellId: 16, championId: 0, championPickIntent: 103, completed: false },
+                { cellId: 17, championId: 0, championPickIntent: 0, completed: false },
+            ],
+            1,
+        );
+        expect(cleared.resolved[2]?.championKey).toBeUndefined();
+        const afterClear = filterAndOrderArenaSuggestions({
+            entries,
+            excludedChampionKeys: cleared.excluded,
+            ownedChampions: new Set(),
+            unownedPlacement: "in-place",
+        }).map((e) => e.championKey);
+        expect(afterClear).not.toContain("804");
+        expect(afterClear).toContain("117"); // re-included reactively!
+        expect(afterClear).toContain("103");
+
+        // Mate 2 switches hover from Lulu (117) to Lux (99) -> Lulu visible, Lux excluded
+        const switched = resolveMatesForSlot(
+            [
+                { cellId: 15, championId: 804, championPickIntent: 0, completed: true },
+                { cellId: 16, championId: 0, championPickIntent: 103, completed: false },
+                { cellId: 17, championId: 0, championPickIntent: 99, completed: false },
+            ],
+            1,
+        );
+        const afterSwitch = filterAndOrderArenaSuggestions({
+            entries,
+            excludedChampionKeys: switched.excluded,
+            ownedChampions: new Set(),
+            unownedPlacement: "in-place",
+        }).map((e) => e.championKey);
+        expect(afterSwitch).not.toContain("804");
+        expect(afterSwitch).not.toContain("99");
+        expect(afterSwitch).toContain("117");
+        expect(afterSwitch).toContain("103");
     });
 });

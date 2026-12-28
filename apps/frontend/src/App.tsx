@@ -32,7 +32,6 @@ import { BuildsView } from "./components/views/builds/BuildsView";
 import { AramDraftView } from "./components/views/aram/AramDraftView";
 import { AramManualDraftView } from "./components/views/aram/AramManualDraftView";
 import { AramTeamSidebar } from "./components/views/aram/AramTeamSidebar";
-import { ArenaBuildsView } from "./components/views/arena/ArenaBuildsView";
 import { ArenaDraftView } from "./components/views/arena/ArenaDraftView";
 import { ArenaTrioSidebar } from "./components/views/arena/ArenaTrioSidebar";
 import { SrAllRandomSidebar } from "./components/views/srAllRandom/SrAllRandomSidebar";
@@ -215,10 +214,8 @@ const App: Component = () => {
     createEffect(() => {
         const view = currentDraftView().type;
         if (isArenaMode()) {
-            if (view === "analysis") {
-                setCurrentDraftView({
-                    type: isArenaMatchActive() ? "builds" : "draft",
-                });
+            if (view === "analysis" || view === "builds") {
+                setCurrentDraftView({ type: "draft" });
             }
             return;
         }
@@ -608,8 +605,8 @@ const App: Component = () => {
                     autoSwitchedInGameBuildsMatchSeq = matchSeq;
                     setShowTeamsInGame(false);
                     const viewType = untrack(() => currentDraftView().type);
-                    if (viewType !== "builds") {
-                        setCurrentDraftView({ type: "builds" });
+                    if (viewType !== "draft") {
+                        setCurrentDraftView({ type: "draft" });
                     }
                 }
             }
@@ -721,7 +718,6 @@ const App: Component = () => {
         if (isArenaMode()) {
             return [
                 { label: "Arena", value: "draft" },
-                { label: "Builds", value: "builds" },
                 { label: "History", value: "history" },
             ] as const;
         }
@@ -947,9 +943,7 @@ const App: Component = () => {
                             <div
                                 class={cn(
                                     "flex flex-col flex-1",
-                                    !isArenaMatchActive() &&
-                                        !isHistoryTab() &&
-                                        !isBuildsTab()
+                                    !isArenaMatchActive() && !isHistoryTab()
                                         ? "h-full min-h-0 overflow-hidden"
                                         : "min-h-full",
                                 )}
@@ -963,15 +957,6 @@ const App: Component = () => {
                                     >
                                         <div class="h-full overflow-y-auto">
                                             <DraftHistoryView />
-                                        </div>
-                                    </Match>
-                                    <Match
-                                        when={
-                                            currentDraftView().type === "builds"
-                                        }
-                                    >
-                                        <div class="h-full overflow-y-auto overflow-x-hidden">
-                                            <ArenaBuildsView />
                                         </div>
                                     </Match>
                                     <Match when={true}>

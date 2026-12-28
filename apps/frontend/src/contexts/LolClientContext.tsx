@@ -42,8 +42,12 @@ import {
     shouldClearDraftOnGameflowTransition,
 } from "../utils/aramSync";
 import {
+    ARENA_BRAVERY_KEY,
+    extractArenaAllBans,
     extractArenaEogPlacement,
+    resolveArenaSlotSelection,
     resolveArenaVerifiedTeammateKeys,
+    selectArenaLocalSubteam,
 } from "../utils/arena";
 import { areLcuModeMetasEqual, resolveGameModeState } from "../utils/gameMode";
 import { getHistoryEntryMode } from "../utils/historyMode";
@@ -116,6 +120,7 @@ export const createLolClientContext = () => {
     const { dataset, aramDataset, arenaDataset } = useDataset();
     const { currentDraftView } = useDraftView();
     const {
+        effectiveMode,
         setLcuModeMeta,
         setChampSelectBenchEnabled,
         setChampSelectCustomGame,
@@ -134,6 +139,8 @@ export const createLolClientContext = () => {
         dismissedClientKeys,
         setDismissedClientKeys,
         setTeamBans,
+        setArenaBans,
+        ownedChampions,
         setOwnedChampions,
         selection,
         selectNextPick,
@@ -214,6 +221,30 @@ export const createLolClientContext = () => {
 
     const localPlayerSlotIndex = createMemo(() => {
         if (clientState() !== ClientState.InChampSelect) return -1;
+        const identity = hasCurrentSummoner()
+            ? {
+                  summonerId: currentSummoner.summonerId,
+                  puuid: currentSummoner.puuid,
+              }
+            : undefined;
+        if (effectiveMode() === "arena") {
+            const subteam = selectArenaLocalSubteam(
+                champSelectSession.myTeam,
+                champSelectSession.localPlayerCellId,
+                identity,
+            );
+            return subteam.findIndex(
+                (playerSel) =>
+                    playerSel.cellId === champSelectSession.localPlayerCellId ||
+                    (identity?.summonerId &&
+                        identity.summonerId > 0 &&
+                        identity.summonerId === playerSel.summonerId) ||
+                    (identity?.puuid &&
+                        playerSel.puuid &&
+                        playerSel.puuid.toLowerCase() ===
+                            identity.puuid.toLowerCase()),
+            );
+        }
         return champSelectSession.myTeam.findIndex(
             (playerSel) =>
                 playerSel.cellId === champSelectSession.localPlayerCellId ||
@@ -301,8 +332,20 @@ export const createLolClientContext = () => {
 
             let clientKey: string | undefined;
             let isHovered = false;
+            let isBravery = false;
 
-            if (team === "opponent") {
+            if (isArenaMode && team === "ally") {
+                const resolvedSlot = resolveArenaSlotSelection({
+                    playerSel,
+                    flatActions,
+                    hasAnyPickActions,
+                    knownChampionData:
+                        arenaDataset()?.championData ?? dataset()?.championData,
+                });
+                clientKey = resolvedSlot.championKey;
+                isHovered = resolvedSlot.hovered;
+                isBravery = resolvedSlot.isBravery;
+            } else if (team === "opponent") {
                 // Opponent slots: strictly ignore championPickIntent and uncompleted hovers.
                 if (completedPickAction) {
                     const champId =
@@ -351,9 +394,11 @@ export const createLolClientContext = () => {
                     ? getRole(playerSel.assignedPosition)
                     : undefined;
 
-            const dismissToken = clientKey
-                ? `${clientKey}:${isHovered ? "h" : "l"}`
-                : undefined;
+            const dismissToken = isBravery
+                ? `${ARENA_BRAVERY_KEY}:${isHovered ? "h" : "l"}`
+                : clientKey
+                  ? `${clientKey}:${isHovered ? "h" : "l"}`
+                  : undefined;
             const dismissedKey = dismissedClientKeys[team][index];
             if (dismissedKey !== undefined) {
                 if (dismissedKey === dismissToken) {
@@ -361,6 +406,7 @@ export const createLolClientContext = () => {
                         syncLcuSlot(team, index, {
                             championKey: undefined,
                             hovered: false,
+                            isBravery: false,
                             lcuRole,
                         });
                     }
@@ -372,27 +418,33 @@ export const createLolClientContext = () => {
             const changed =
                 prevPick?.championKey !== clientKey ||
                 Boolean(prevPick?.hovered) !== isHovered ||
+                Boolean(prevPick?.isBravery) !== isBravery ||
                 prevPick?.lcuRole !== lcuRole;
 
             if (changed) {
                 syncLcuSlot(team, index, {
                     championKey: clientKey,
                     hovered: isHovered,
+                    isBravery,
                     lcuRole,
                 });
             }
 
-            const nowLocked = clientKey !== undefined && !isHovered;
+            const nowLocked = (clientKey !== undefined || isBravery) && !isHovered;
             if (team === "ally" && isLocalPlayerSelection(playerSel)) {
                 nextAutoSelfChampionKey = clientKey;
                 const completedChampId = completedPickAction
-                    ? playerSel.championId > 0
+                    ? playerSel.championId !== 0
                         ? playerSel.championId
                         : completedPickAction.championId
-                    : !hasAnyPickActions && playerSel.championId > 0
+                    : !hasAnyPickActions && playerSel.championId !== 0
                       ? playerSel.championId
                       : 0;
-                nextLocalPlayerLocked = completedChampId > 0 || nowLocked;
+                nextLocalPlayerLocked =
+                    nowLocked ||
+                    (isArenaMode
+                        ? Boolean(completedPickAction)
+                        : completedChampId > 0);
             }
             if (team === "ally" && !wasLocked && nowLocked) {
                 const lockedRole = prevPick?.roleOverridden
@@ -409,51 +461,49 @@ export const createLolClientContext = () => {
             return changed;
         };
 
+        let arenaLocalSubteam: LolChampSelectChampSelectPlayerSelection[] = [];
+
         batch(() => {
             let draftChanged = firstTime;
             if (isArenaMode) {
-                // CRITICAL ARENA SAFETY: Only sync myTeam (max 3 slots), NEVER theirTeam!
-                const myTeamList = session.myTeam;
-                const localInMyTeam = myTeamList.findIndex((p) =>
-                    isLocalPlayerSelection(p),
+                // CRITICAL ARENA SAFETY: isolate strictly the local player's trio/duo
+                // (supports Queue 1750 18-player 6x3 & 16-player 8x2 myTeam layouts; NEVER theirTeam!).
+                arenaLocalSubteam = selectArenaLocalSubteam(
+                    session.myTeam,
+                    session.localPlayerCellId,
+                    hasCurrentSummoner()
+                        ? {
+                              summonerId: currentSummoner.summonerId,
+                              puuid: currentSummoner.puuid,
+                          }
+                        : undefined,
                 );
-                if (myTeamList.length <= 3) {
-                    for (let i = 0; i < 3; i++) {
-                        const sel = myTeamList[i];
-                        if (sel) {
-                            draftChanged =
-                                processSelection(sel, "ally", i) || draftChanged;
-                        } else if (allyTeam[i]?.championKey !== undefined) {
-                            syncLcuSlot("ally", i, {
-                                championKey: undefined,
-                                hovered: false,
-                                lcuRole: undefined,
-                            });
-                        }
-                    }
-                } else if (localInMyTeam >= 0) {
-                    // Fail-safe if LCU ever puts >3 players in myTeam: local player ONLY
-                    draftChanged =
-                        processSelection(
-                            myTeamList[localInMyTeam]!,
-                            "ally",
-                            0,
-                        ) || draftChanged;
-                    for (let i = 1; i < 3; i++) {
-                        if (allyTeam[i]?.championKey !== undefined) {
-                            syncLcuSlot("ally", i, {
-                                championKey: undefined,
-                                hovered: false,
-                                lcuRole: undefined,
-                            });
-                        }
-                    }
-                }
-                for (let i = 3; i < 5; i++) {
-                    if (allyTeam[i]?.championKey !== undefined) {
+                for (let i = 0; i < 3; i++) {
+                    const sel = arenaLocalSubteam[i];
+                    if (sel) {
+                        draftChanged =
+                            processSelection(sel, "ally", i) || draftChanged;
+                    } else if (
+                        allyTeam[i]?.championKey !== undefined ||
+                        allyTeam[i]?.isBravery
+                    ) {
                         syncLcuSlot("ally", i, {
                             championKey: undefined,
                             hovered: false,
+                            isBravery: false,
+                            lcuRole: undefined,
+                        });
+                    }
+                }
+                for (let i = 3; i < 5; i++) {
+                    if (
+                        allyTeam[i]?.championKey !== undefined ||
+                        allyTeam[i]?.isBravery
+                    ) {
+                        syncLcuSlot("ally", i, {
+                            championKey: undefined,
+                            hovered: false,
+                            isBravery: false,
                             lcuRole: undefined,
                         });
                     }
@@ -512,8 +562,15 @@ export const createLolClientContext = () => {
                 }
                 return bans;
             };
-            setTeamBans("ally", getBannedChampions(true));
-            setTeamBans("opponent", getBannedChampions(false));
+            if (isArenaMode) {
+                setArenaBans(extractArenaAllBans(session));
+                setTeamBans("ally", []);
+                setTeamBans("opponent", []);
+            } else {
+                setArenaBans([]);
+                setTeamBans("ally", getBannedChampions(true));
+                setTeamBans("opponent", getBannedChampions(false));
+            }
 
             // Clear stale role filters immediately when an ally locks that role
             // (or when the local player locks after an auto-focused role tab)
@@ -612,23 +669,36 @@ export const createLolClientContext = () => {
             }
 
             setLocalPlayerLocked(nextLocalPlayerLocked);
+            const checkedAllyTeam = isArenaMode
+                ? arenaLocalSubteam
+                : session.myTeam;
+            const checkedAllyCells = new Set(
+                checkedAllyTeam.map((p) => p.cellId),
+            );
             const allyPickActions = flatActions.filter(
-                (a) => a.type === "pick" && a.isAllyAction,
+                (a) =>
+                    a.type === "pick" &&
+                    (isArenaMode
+                        ? checkedAllyCells.has(a.actorCellId)
+                        : a.isAllyAction),
             );
             const hasAllAllyPickActionsCompleted =
                 !hasAnyPickActions ||
                 (allyPickActions.length > 0 &&
                     allyPickActions.every((a) => a.completed));
             const nextAllAlliesLocked =
-                session.myTeam.length > 0 &&
+                checkedAllyTeam.length > 0 &&
                 hasAllAllyPickActionsCompleted &&
-                session.myTeam.every((playerSel) => {
+                checkedAllyTeam.every((playerSel) => {
                     const completedAction = flatActions.find(
                         (a) =>
                             a.type === "pick" &&
                             a.actorCellId === playerSel.cellId &&
                             a.completed,
                     );
+                    if (isArenaMode && completedAction) {
+                        return true;
+                    }
                     const champId = hasAnyPickActions
                         ? completedAction
                             ? playerSel.championId > 0
@@ -636,7 +706,7 @@ export const createLolClientContext = () => {
                                 : completedAction.championId
                             : 0
                         : playerSel.championId;
-                    return champId > 0;
+                    return isArenaMode ? champId !== 0 : champId > 0;
                 });
             setAllAlliesLocked(nextAllAlliesLocked);
             setAutoSelfChampionKey(nextAutoSelfChampionKey);
@@ -645,14 +715,15 @@ export const createLolClientContext = () => {
     };
 
     const updateUnownedChampions = async () => {
-        const ownedChampions = await getPickableChampionIds();
-        if (!ownedChampions) {
-            console.error("Failed to get owned champions");
+        const pickable = await getPickableChampionIds();
+        if (!pickable || pickable.length === 0) {
             return;
         }
 
-        setOwnedChampions(new Set(ownedChampions.map((c) => String(c))));
+        setOwnedChampions(new Set(pickable.map((c) => String(c))));
     };
+
+    let lastPickableRetryAt = 0;
 
     let integrationTimeout: ReturnType<typeof setTimeout> | undefined;
     let pollGeneration = 0;
@@ -818,8 +889,14 @@ export const createLolClientContext = () => {
                                 0,
                                 3,
                             );
+                            const trioMetaLocalId =
+                                gameflow?.arenaTrio?.localPlayerChampionId ??
+                                arenaTrioMeta()?.localPlayerChampionId;
                             const localChampionKey =
-                                saveTrioKeys[0] ?? autoSelfChampionKey();
+                                autoSelfChampionKey() ??
+                                (trioMetaLocalId && trioMetaLocalId > 0
+                                    ? String(trioMetaLocalId)
+                                    : saveTrioKeys[0]);
 
                             if (saveTrioKeys.length > 0) {
                                 if (awaitingMatchStartCapture) {
@@ -1167,6 +1244,7 @@ export const createLolClientContext = () => {
 
                     batch(() => {
                         if (isNewChampSelect) {
+                            lastPickableRetryAt = Date.now();
                             void updateUnownedChampions();
                             resetAll();
                             clearLoadedEntry();
@@ -1175,6 +1253,12 @@ export const createLolClientContext = () => {
                             activeChampSelectGameId = 0;
                             awaitingGameIdAttach = false;
                             lastEogResolvedKey = undefined;
+                        } else if (
+                            ownedChampions().size === 0 &&
+                            Date.now() - lastPickableRetryAt >= 3000
+                        ) {
+                            lastPickableRetryAt = Date.now();
+                            void updateUnownedChampions();
                         }
 
                         if (session.gameId > 0) {
@@ -1228,7 +1312,19 @@ export const createLolClientContext = () => {
                         prev?.modeMeta?.isCustomGame ===
                             next?.modeMeta?.isCustomGame &&
                         prev?.modeMeta?.pickType === next?.modeMeta?.pickType;
+                    const trioSig = (t: ArenaTrioMeta | null | undefined) =>
+                        t
+                            ? `${t.verified}:${t.gameId ?? ""}:${t.subteamId ?? ""}:${t.players
+                                  .map(
+                                      (p) =>
+                                          `${p.puuid ?? ""}|${p.riotId ?? ""}|${p.summonerName ?? ""}|${p.championId ?? ""}`,
+                                  )
+                                  .join(",")}`
+                            : "";
+                    const sameTrio =
+                        trioSig(prev?.arenaTrio) === trioSig(next?.arenaTrio);
                     return sameModeMeta &&
+                        sameTrio &&
                         buildGameflowRoleSignature(prev) ===
                             buildGameflowRoleSignature(next)
                         ? prev
