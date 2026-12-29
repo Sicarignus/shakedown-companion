@@ -1,0 +1,309 @@
+# 8. UI/UX, Design-System & Interaktionslogik
+
+## 8.1 Design-Tokens & Obsidian-Dark-System
+* **Design-Philosophie:** „Obsidian Calm & Instant Signal“ (Mac/Linear-Stil), maximal **1 Rahmen-Ebene** („keine Box in einer Box“), klare typografische Hierarchie (`Inter` + `tabular-nums`, große Primär-WR rechts, dezente Sekundär-Stats darunter).
+* **Obsidian-Oberflächen-Tokens:**
+  * Canvas: `#090A0E`
+  * Surface / Panels: `#101218`
+  * Elevated Cards / Buttons: `#171A23`
+  * Active / Hover: `#1F2430`
+  * Hairlines: `white/[0.06]` (Standard) / `white/[0.11]` (hervorgehoben)
+* **Farb-Tokens (Tailwind v4):**
+  * Positiv / Synergie $\ge +1.5\text{ pp}$ / Connected / Equipped: `emerald-400` / `emerald-500`
+  * Negativ / Anti-Synergie $\le -1.5\text{ pp}$ / `Integration disabled`: `rose-400`, `bg-rose-500/10 border-rose-500/30`
+  * Neutral / Sekundär: `zinc-400` / `zinc-500`
+  * Aktiver Fokus-Rahmen (Manual-Slot): `border-violet-400/50`
+  * Unowned (ARAM Bench-Bar): `grayscale opacity-45` + Schloss-Icon + Tooltip `Not owned`
+  * Einheitliche neutrale Rollen-Pills (`Pick.tsx` & `RoleProbabilitySelector`, Ally & Opponent identisch): Aktiv/Gelockt `bg-white/[0.08] border-white/[0.16] text-zinc-100 hover:bg-white/[0.12]`, sekundäre Flex-Pill `bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.07]`
+  * Typografie (`index.css`): `--font-brand: "Oswald", sans-serif` **ausschließlich** für `SHAKEDOWN`-Wortmarke im Header; alle übrigen Texte `Inter, "Segoe UI Variable", system-ui, sans-serif` in Sentence/Title Case mit `tabular-nums` für numerische Werte.
+
+## 8.2 Layout-Spezifikationen
+* **SR `Draft`-Tab & `TeamSidebar`:**
+  * Zentrierter `max-w-[1060px] mx-auto w-full`-Wrapper für Toolbar und Tabelle (konstante Augen-Scan-Distanz von Fenstermodus bis 4K).
+  * `TeamSidebar`: Breite `w-[184px] min-[1440px]:w-[214px]`; `BanRow` klebt direkt unter Pick 5 (`mt-2.5 pt-2.5 border-t border-white/[0.06]`) statt am unteren Fensterrand.
+  * Sidebar-Karten (`Pick.tsx`, `min-h-[86px]`): **Winrate-only** (`% WR` + optionales `30D`-Badge; per-Champ Draft Score entfernt, voller Score-Breakdown nur im Hover-Tooltip `ScoreBreakdownTooltip`). Opponent-Auto-Pills (ungelockt): `flex-nowrap`, max. Top-2 (`>= 10%`); gelockt identisch zu Ally (`[ Role 🔒 ] + [ ↕ ]`). `RoleProbabilitySelector` (`placement="bottom-end"` rechts) zeigt unabhängige Dataset-Anteile (`—`/`<1%`/gerundet `%`) und `Reset to Auto Role`. `MobileTeamStrip.tsx` nutzt ebenfalls `bottom-end` für Opponent und einen neutralen `bg-zinc-200`-Flex-Punkt.
+  * `FilterMenu.tsx`: `w-[260px] bg-[#171A23] border-white/[0.11] rounded-xl shadow-2xl p-3.5 z-50` (`bottom-end`, Default `minPickratePct = 0.5`); kein `Draft Edge`, kein `Include Hovers`-Toggle (Hovers immer `true`), kein `Open Analysis` im Slot-Menü.
+  * Aufklappbares Inline-Breakdown (`DraftRowBreakdown.tsx`) direkt in der Tabellenzeile mit getrennten Oberflächen-Karten (`Matchups vs. Opponent` / `Synergies with Ally`) und `Low sample`-Pill (statt `Low n`).
+* **SR `Analysis` — `LaneBoardTable.tsx` & `KeyInsightsRow.tsx`:**
+  * Net-Impact-Pill und `Base · MU · Duo`-Sub-Metriken nutzen seit `v1.3.0` auf beiden Team-Seiten einheitlich `Emerald` (`> +0.05`) / `Soft Rose` (`< -0.05`) / Neutral (`zinc-300`); die Center-Spalte `Lane 1v1` nutzt `Blue` (links = Ally edge) / `Red` (rechts = Enemy edge) mit aktuell Unicode `◀`/`▶` (`BUG-034`).
+  * `KeyInsightsRow.tsx`: Dynamisches Label `Weakest Ally Duo` / `Weakest Enemy Duo` bei negativem Synergie-Delta.
+* **SR `Builds`-Tab (Pre-Game vs. In-Game-Reflow):**
+  * Obere Steuerleiste auf Desktop einzeilig (`px-2.5 py-1.5 flex-wrap lg:flex-nowrap items-center justify-between gap-2`) inkl. kompakten Ally-Chips (`h-7 px-2 py-1`, `w-5 h-5`, `truncate`), Rolle, Games (`hidden xl:inline` auf dem Wort `games`), `30D Data`, `CopyPngButton` / `SavePngButton`, Suchfeld (`w-28 sm:w-36 xl:w-44`) und `Show Teams` (keine separate Champion-Header-Zeile mehr).
+  * Pre-Game (`runesExpanded === true`, `max-w-[1260px]`): `xl:col-span-5` links (`Runes & Spells` + `Skill Order`), `xl:col-span-7` rechts (`Starter/Boots/Support` + `Core Build Paths` + `Situational`).
+  * In-Game (`runesExpanded === false`, `max-w-[1360px]`, `py-3 space-y-3`): Balanciertes `5 / 7`-Grid (`lg:col-span-5 space-y-3` links: kompakter einzeiliger `Runes & Spells`-Chip `py-2.5 px-3.5` ohne `h-full` mit `Equipped`/`Recommended`-Badge $\to$ `Skill Order` inkl. `Lv 1–11`, Anomalie-Badges `{n}× {cand} → {firstMax} Max` / `2× {slot} @ LV3` & klickbaren Alt-Max-Order-Buttons $\to$ `Starter & Boots` in `sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-3` + ggf. `Support Upgrade`; `lg:col-span-7 space-y-3` rechts: `Core Build Paths` mit `HIGHEST_WR_BADGE_TOOLTIP` und `py-2`-Rows $\to$ `Situational (4th / 5th)` als schlankes `grid-cols-2 sm:grid-cols-3 gap-2`-Horizontal-Tile-Grid mit `32×32`-Icons). Unter `< 1024px` (Portrait) automatischer Umbruch auf `grid-cols-1`.
+* **Erststart-Modal (`WelcomeDialog.tsx`):**
+  * `max-w-[520px] rounded-xl bg-[#14171E] border-white/[0.08] p-6`, 4 Punkte (`Zero Setup, Auto-Sync`, `Automatic Match Flow`, `Real Win Probabilities`, `Automatic 30D Safety Net`), persistiert via `shakedown_welcome_seen_v1`, wiederaufrufbar über `Open Quick Guide` im `FAQDialog.tsx`.
+* **Arena `Draft`-Tab:**
+  * Links: `ArenaTrioSidebar` (3 Slots + `Bans (N)` Multi-Row-Grid).
+  * Rechts/Mitte: Vollbreite Obsidian-Tabelle (`#`, Champion + Tier + `30D`-Tag + Per-Mate-Chips, `Syn Δ`, `Top-3 WR`, `1st %`, `Avg`, `PR / BR`, `Build →`).
+* **Arena `Builds`-Tab (2-Spalten-Desktop `lg:`):**
+  * **Linke Spalte:** `Augments`-Card (Filter `All | Prismatic | Gold | Silver`, Sort `WR | PR`, flache `divide-y`-Zeilen mit Rarity-Farbpunkt, `PR / games` + `WR`) $\to$ darunter `Skill Order` (`Skill Max` + `Lv 1–11`).
+  * **Rechte Spalte:** Kompakte `Boots`-Card (`py-2` Header, `py-1.5` Rows, `28×28` Icons) $\to$ `Prismatic Items`-Card (flache Zeilen) $\to$ `Core Build Paths`-Card (flache Zeilen, `Popular · Best WR` / `Popular` / `Best WR` / `#N`) $\to$ **rahmenloses** `Situational Items` 3×3-Mini-Card-Grid (9 Slots).
+* **Auto-Updater UI (`UpdateBanner.tsx` & `SettingsDialog.tsx`):**
+  * `UpdateBanner.tsx`: Kompakte `h-8`-Leiste oberhalb des Headers (nur in Desktop-Mode), zeigt Version, `Notes`-Toggle + Hover-Tooltip, `Update & Restart`, `Downloading X%` / `Installing...` Progress-Bar, `Retry`-Error-State (`bg-rose-500/10`) und `×`-Dismiss.
+  * `SettingsDialog.tsx`: Desktop-Sektion `Updates` mit `Current version: v{appVersion()}`, Live-Status (`Checking…`, `Up to date`, `Update v... available`, Progress, Fehler), `Update & Restart` / `Retry Update` und `Check for Updates`.
+* **PNG-Exports (2× HiDPI, native Canvas 2D):**
+  * `draftCardCanvas.ts` (`Analysis` & `History`, `960×676` @ 2×): Obsidian-Theme, Verdict-Split-Balken, 5v5-Lane-Board mit strikten Performance-Farben (`+` Emerald / `-` Soft Rose auf beiden Team-Seiten) und echte Power-Curve-Karte (5 Zeitfenster `0–20m` bis `35+m`, Monotone Spline, gestrichelte `50%`-Linie, symmetrische Y-Skala, Ally-Blue-/Opponent-Red-Clipping-Gradienten + 50%-Breakpoint-Marker mit `~XXm`-Tag-Pills).
+  * `buildCardCanvas.ts` (`SR`/`ARAM` Builds, `940×500` @ 2×): Champion-Header, gewählte/ausgerüstete Runen-Seite, Summoner Spells, Skill-Max + Lv-1–11-Streifen, Starter/Boots/Support, Top-Core-Pfade & Situational-Leiste.
+  * `arenaBuildCardCanvas.ts` (`Arena` Builds): Rechte Spalte bündig ausgerichtet auf `Boots (y=76) → Top Prismatic Items (y=152) → Core Build Paths (y=292)`.
+* **SR Settings & Power Curve (Stage 11 + Stage 12):**
+  * `SettingsDialog.tsx`: Ohne `CurveTuner.tsx`, ohne Meta-Preset-Buttons, ohne Riot-API-Key (entfernt in Stage 12 `8310617`); bewahrt `showFavouritesAtTop: true`, `minPickratePct` (Default `0.5` in `v5`, gültig `{0, 0.5, 1, 2}`), `unownedPlacement` (Default `"bottom"`) und Favoriten (`CURRENT_CONFIG_VERSION = 5`).
+  * `ScalingChart.tsx` / `PowerCurveCard.tsx`: Dynamische `yBounds()` (`step = Math.ceil((maxDeviation + 1.5) / 2) * 2`, geklemmt auf **`[25, 75]`** passend zu `MIN_/MAX_ANCHORED_WINRATE_PCT`) und Chart.js `layout.padding` für stärkere kalibrierte $\gamma_t$-Ausschläge ohne Clipping.
+  * **30D-Stabilisierung:** Kein Banner (`LowSampleStabilizeBanner.tsx` entfernt) und kein Header-Toggle mehr; rein passive Badges (`30D Blend`, `30D BLEND`, `30D DATA`).
+
+## 8.3 Vollständige UI-Zustandsmatrix
+
+| Zustand | Header-Status | Aktiver Tab | Sidebar-Verhalten | Hauptbereich |
+| :--- | :--- | :--- | :--- | :--- |
+| **Live Champ Select (Picking/Hovering)** | `Connected` (grün) | `Draft` (Auto) | Echte `cellId`-Order (0/1/2), `YOU`-Badge, `Hovering`/`Locked`/Bravery, bis zu 18 Bans | Vollbreite Tabelle, Mate-Champs & Bans gefiltert, `Best Pick \| Synergy \| Top-3 WR` |
+| **Live Champ Select (Eigener Bravery-Lock)** | `Connected` (grün) | `Draft` / `Builds` | `Bravery` (`?`-Icon, Locked) | Im `Builds`-Tab: ruhige Hinweis-Card bis Loading-Reveal |
+| **SR Loading Screen (`gameTime <= 0.1` / Live API offline)** | `Connected` (grün) | `Analysis` (Auto, `1×`/Match) | Sichtbar (Riot-Positionen gesynct) | Verdict Banner, 5v5 Lane Board, Power Curve & Full Matrix (keine Überschreibung manueller Tab-Klicks) |
+| **In-Game (`gameTime > 0.1` / `GameStart`)** | `Connected` (grün) | `Builds` (Auto, `1×`/Match; Classic ARAM: `ARAM`) | Ausgeblendet (Trio-/Ally-Header-Leiste oben, `Show Teams`-Toggle) | Vollbreites 2-Spalten-Build (`5 / 7` in SR mit `Equipped`-Runen/Spells; 2-Spalten in Arena) + Smart-Situational-Filter + grüne Built-Haken |
+| **Manual (Client verbunden, Menü/Lobby)** | `Connected` (grün) | Frei wählbar | Neutrale `Pick 1 / Pick 2 / Pick 3`-Slots (kein Reset!) | Voller Theorycraft-Draft, Synergie gegen `index !== activeSlotIndex` |
+| **Manual (Client geschlossen)** | `Not connected` | Frei wählbar | Neutrale `Pick 1–3`-Slots | Voller Theorycraft-Draft, Unowned-Filter im Offline-No-Op |
+| **Integration deaktiviert** | `Integration disabled` (rot) | Frei wählbar (Mode-Switch entsperrt) | Neutrale `Pick 1–3`-Slots | Voller Theorycraft-Draft ohne LCU-Interferenz |
+
+---
+
+# 9. Testing, Qualitätssicherung & Bekannte Grenzen
+
+## 9.1 Verifizierte Test-Suite (Stand `v1.6.2` + `stage-11` auf `main` + `tools/validation/` in `stash@{0}`)
+* **Core Unit-Tests (`bun --cwd packages/core test`, Stage 11):** **69 passed, 0 failed** (619 `expect()` Calls über 8 Dateien), inkl. Stage-11-Konstanten, Option-A-Verhalten (`0.6%` PR / `53%` WR bleibt `> 50.0`, `< 0.2%` PR sanft gedämpft), Zero-Sum-Symmetrie, Breakdown-Additivität und kalibrierte $\gamma_t$-Swings.
+* **Validierungs-Suite (`cd tools/validation && bun test`, `exp/draft-validation` + `stash@{0}`):** **32 passed, 0 failed** (1.908 `expect()` Calls über 5 Testdateien):
+  * `tests/parity.test.ts`: `ShadowEvaluator` vs. echtes `analyzeDraft` (`< 1e-12` für `meta`/`balanced`/`pocket` × `blend30DaysBase={false,true}` + Partial-Draft `blindPick` + 50.000 Matches in `~40–53 ms` `< 150 ms`).
+  * `tests/filters.test.ts`: Patch-/Timestamp-Guards, `queueId === 420`, Remake/Short-Duration, Rollen-Bijection, `PerHostRateLimiter` (`429` + `250 ms`, `503` Backoff, `401` Fast-Fail).
+  * `tests/metrics.test.ts`: Log-Loss, Brier, BSS, ROC-AUC (inkl. Ties), ECE, Wilson CI, 60/20/20-Split-Disjunktheit, `HoldoutGuardError`, Paired-Bootstrap-Reproduzierbarkeit.
+  * `tests/pipeline-e2e.test.ts`: 1.000-Match-E2E (`snapshot → tamper check → SQLite → audit → evaluate → calibrate --unlock-holdout`), League-V4 + Summoner-V4 Fallback, non-destruktive Migration, 1-Hop `depth=1` ohne Rekursion, Platin-Drift-Guard (`EMERALD IV = 0`), `maxPerHopSeed`.
+  * `tests/bonus-analysis.test.ts`: Hard-Holdout-Guard (Default blockiert + `HoldoutGuardError` bei `unlockHoldout: true` auf versiegeltem Split), `k=50` EB-Scaling-Formel, Module A–D inkl. `SIGNAL`-Detektion & Shapley-Summe `< 1e-12`, DDragon-Disk-Cache-Reuse, Bit-Identität der Train-Fits bei `--unlock-holdout`.
+* **Bun Unit-Tests (`bun test apps/dataset/src apps/frontend/src`):** **121 passed, 0 failed** (861 Assertions in 20 Dateien), u. a.:
+  * `apps/dataset/src/item-builds.test.ts`: `ep=build-itemset` Aggregation, Mejai's `3041`-Ausschluss, Bayesian Prior `60`, `(≥1% PR || ≥300g)` (Kai'Sa-555g), `ALT_STYLE`-Boden & Cap `3` Same-1st-Item, `LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 1000`.
+  * `apps/dataset/src/static-game-data.test.ts`: Spell-Cooldowns, Charge-Recharges, Item-Haste, `itemMeta`/`runeMeta`/`abilityMeta`.
+  * `apps/dataset/src/arena.test.ts`: Boot-/Anvil-Filter, 4-Stufen-Augment-Kaskade (`desc` $\to$ `tooltip`, Name-Fallback `1205→205`, Stringtable `Titan's Resolve`).
+  * `apps/frontend/src/utils/arena.test.ts`: 18-Spieler-Dump (`localCell: 15, 16, 17`), 18 Bans inkl. `-1`, Hover/Lock/Bravery, reaktiver Mate-Ausschluss + Clear/Wechsel, Per-Mate-Synergie & Shrinkage, `extractArenaTeammateKeysForSlot` (Slots 0/1/2).
+  * `apps/frontend/src/utils/situationalFilter.test.ts`: Alle 4 Filterfälle, Ornn `baseItemId`, Arena `22xxxx`-Normalisierung, `limit: 9` mit Nachrücken.
+  * `apps/frontend/src/utils/coreBuildSort.test.ts`: Natürliche PR-Sortierung & `Best WR`-Badge.
+  * `apps/frontend/src/utils/unowned.test.ts`: `hidden` / `bottom` / `in-place` + Offline-No-Op.
+  * `apps/frontend/src/utils/aramSync.test.ts`: `shouldClearDraftOnIdlePoll`-Regressionstest.
+  * `apps/frontend/src/utils/auxDatasetFetch.test.ts`: jsDelivr-Mirror-Fallback & Retry-Backoff.
+  * `apps/frontend/src/utils/matchPhase.test.ts` (4 Tests): `ChampSelect → InProgress` mit Offline-Live-API = `loading`, `gameTime <= 0.1` ohne `GameStart` = `loading`, `gameTime > 0.1` / `GameStart`-Event = `in_game`, Post-Game-Phasen = `not_in_game`.
+  * `apps/frontend/src/utils/liveBuildMatch.test.ts` (3 Tests): Reihenfolge-unabhängiges Secondary-Perk-Matching, Off-Meta `-1` + `buildSyntheticEquippedRunePage`, D/F-Swap-Invarianz bei Summoner Spells.
+  * `apps/frontend/src/utils/liveBuildReactivity.test.ts` (2 Tests): Verzögerte Runen-Hydration (`null → partial → full`), `gameTime`/`CS`-Tick-Stabilität, Spell- & Item-Upgrade-Erkennung bei unverändertem Champion.
+* **Rust Unit-Tests (`cargo test`):** **25 `#[test]`-Funktionen im Quellcode** (`game_mode.rs`: 15, `live_client.rs`: 10; zuletzt im früheren Lauf als `23 passed, 0 failed, 0 warnings` dokumentiert; deckt u. a. `rawDisplayName` → Spell-ID-Mapping inkl. DE-Fallback, Unleashed Teleport & Jungle-Pet-Smite, defensive `allgamedata`-Deserialisierung, `preserves_bravery_teammates_through_champ_select_and_gameflow_reveal` & 18-Spieler-Queue-1750-Extraktion ab). *(Historie `v1.5.0` vor Arena: `14 → 15 → 16 passed, 0 failed`, nach Arena +7 in `game_mode.rs` & +2 in `live_client.rs` = `25` `#[test]`-Funktionen auf `main` `v1.6.2`.)*
+* **Historischer `v1.5.0` Live-Smoke-Test & Dead-Code-Audit (Classic ARAM, DDragon `16.24.1`):**
+  * **Dataset-Tests (`bun --cwd apps/dataset test`):** `29 pass, 0 fail` (`218` Assertions über `aram.test.ts`, `item-builds.test.ts`, `static-game-data.test.ts`); `typecheck` Exit 0.
+  * **Echter Live-Smoke-Test (`--aram-only --champions=Aatrox,Lux,Aphelios`, plus `Braum`):**
+    * `Aatrox (266)`: `games: 1627`, `winrate: 0.5366`, `damageProfile: { physical: 30650.49, magic: 2483.74, true: 1254.17 }`, `starters: ["1001","3133"], ["1036","3133"], ["2021","2022"]`, `boots: 3111, 3047, 3008` (Gluttonous Greaves), `coreBuilds: 4` (inkl. `["126697","6610","6333"]` ARAM Hubris), `runes: 2`, `spells: ["4","32"]` (`88.1%` PR), `["4","6"]`, `["4","14"]`, `skillOrders: Q>E>W, Q>W>E, E>Q>W + Lv 1–11`.
+    * `Lux (99)`: `games: 3361`, `winrate: 0.5335`, `damageProfile: { physical: 1250.64, magic: 27512.53, true: 1328.75 }`, `starters: ["3802","2031"], ["3802"], ["1001","3145"]`, `boots: 3020, 3158`, `coreBuilds: 5`, `runes: 3`, `spells: ["4","13"], ["4","21"], ["4","32"]` (Clarity & Snowball), `skillOrders: E>Q>W, Q>E>W, E>W>Q + Lv 1–11`.
+    * `Aphelios (523)`: `games: 2129`, `winrate: 0.5303`, `damageProfile: { physical: 34351.76, magic: 1129.15, true: 612.41 }`, `starters: ["1001","3134","2003","2003"], ["1038","2003","2003"], ["1036","1037","2031"]`, `boots: 3006, 3008, 3111`, `coreBuilds: 5`, `runes: 4`, `spells: ["4","6"], ["4","21"], ["4","1"]`, `skillOrders: Q>W>E, Q>E>W, E>Q>W + Lv 1–11` (kein Crash trotz fehlendem `skill6`).
+    * `Braum (201)`: `starters` enthält `["2051","3070","2003"]` (Guardian's Horn, `9.4%` PR, `60.82%` WR).
+    * `static-game-data.json`: `itemMeta["3112"]` (Guardian's Orb, `950g`), `2051`, `3177`, `3184`, `126697`, `3008`, `summonerSpells["32"]` (Mark), `summonerSpells["13"]` (Clarity); `0` ARAM-Keys in `staticGameData.skillOrders`.
+  * **Frontend-Verlauf `v1.5.0` (vor Arena):** `20` (Phase 3A) → `25` (Phase 3B) → `29` (UX-Rework) → `33` (Custom Games & `3100`/`3200`) → `35 pass, 0 fail (208 expect() calls, 8 files)` (Custom ARAM Manual Pick); `vite v7.3.1`, `708` Module; `aram ↔ sr`-Lookup-Edge-Case in `BuildsView` verifiziert.
+  * **Read-Only Dead-Code-Audit (`v1.5.0`):** `0` ungenutzte Dateien (`AramPlaceholders.tsx` restlos gelöscht), `0` `console.log`/`TODO`/`FIXME`. Nur kosmetische Funde (bewusst nicht vor Release umgebaut, siehe `ADR-049`): ungenutzter externer Context-Export `champSelectBenchEnabled` (`GameModeContext.tsx`), rein intern genutzte Exports (`aramBench.ts`, `srAllRandomBench.ts`) sowie 4 duplizierte UI-Format-Helper (`formatCompactGames`, `resolveAvailableBuildRoles`, `formatSignedDeltaPct`/`getDeltaColorClass`, `formatPct`/`getTierBadgeClasses`/`getDamageLabel`/`getAramWinrateColor`/`getWinrateColor` inkl. explizitem `true`-Branch in `AramManualDraftView.tsx`).
+* **Statische Checks & Build:** `packages/core typecheck`, `@shakedown/dataset typecheck`, `@shakedown/frontend typecheck`, `@shakedown/frontend lint`, `@shakedown/frontend build`, `cargo check`, `tools/validation typecheck` — alle **Exit 0, 0 Warnings**. Stage-13B-Verification (`1bf79ab`): `bun --cwd apps/frontend typecheck`, `build`, `cargo check` (2.01s, 0 Warnings), `Bun.YAML.parse` auf `release.yml`, Binärcheck `cli.win32-x64-msvc.node@2.13.1` (`has STATIC_VCRUNTIME: false`, `has __TAURI_BUNDLE_TYPE: true`).
+* **Live-Smoke-Test (`Jayce`, `Smolder`, `Ahri`, `patch=30`):** Jeweils 5 echte, boot- und anvilfreie Core Builds, 0 Platzhalter in Situational.
+* **Stage-12-Rückbau-Audit (`git grep`, 2026-12-29):** 0 Resttreffer für `cooldowns`, `riot_api` oder `spectator` in `packages/`, `apps/`, `.github/`; einziger `riotApiKey`-Treffer ist `delete cleanedInitialConfig.riotApiKey;` in `UserContext.tsx:87`.
+
+## 9.2 Bekannte Grenzen & Limitierungen
+1. **Lolalytics 2-Item-Core-Limit:** Serverseitig existiert kein `builtItemSet4` für Arena; nach Boot-Stripping sind echte Kombi-Statistiken auf 2 Legendaries begrenzt (kompensiert durch 9 Situational Items).
+2. **24 verbleibende Augments ohne Beschreibung (4,0 %):** Neuere/spezifische Varianten (z. B. `Vengeance`, `Got That Dog In Em`, `Poro Blaster`, `Ultra Hydra`, `RISE`/`HEAVY`/`POWER`) besitzen aktuell weder in `arena/en_us.json` noch in `lol.stringtable.json` Beschreibungstexte.
+3. **Vite-Bundle-Größenhinweis:** Bestehender Vite-Hinweis für `index-*.js` beim Production-Build (keine funktionale Einschränkung).
+4. **Dataset-Deployment-Abhängigkeit:** Die +351 neuen Augment-Beschreibungen und der 18er-Situational-Pool greifen live erst nach einem `Update Datasets`-Workflow-Lauf auf `main`.
+5. **Einzel-Patch-Validierung (`16.24.1`) & `blindPickRiskWeight`:** Die 51.076-Match-Studie entstammt einem einzelnen Patch-Zyklus (~31,5 Std., einziger Build `16.24.846.9498`) mit leicht erhöhtem Master-Anteil (`19.84%`, `n=10.135`, durch 1-Hop-Aktivität; Emerald/Diamond-Slices konsistent). `blindPickRiskWeight = 0.35` ist aus fertigen 5v5-Matches ohne Pick-Reihenfolge nicht direkt testbar und bleibt eine UX-Heuristik.
+6. **Geringfügige Doku-Abweichung in `README.md`:** `README.md` Zeile 16 erwähnt „every 6 hours“, während `.github/workflows/update-datasets.yml` aktuell auf Cron `"37 */2 * * *"` (alle 2 Stunden) läuft.
+7. **Stash-Zustand von `bonus-analysis`:** Die Basis von `tools/validation/` ist auf `origin/exp/draft-validation` (`cdc0138`) eingecheckt; die Erweiterung `bonus-analysis` inkl. `--unlock-holdout` liegt aktuell noch im lokalen `stash@{0}` (`bd5c5b2`, untracked Dateien in `stash@{0}^3` `eab0868`).
+8. **Portrait-Breakpoint (`1080×1920`):** Im In-Game-`Builds`-Tab liegt `1080px` Breite knapp über Tailwind `lg:` (`1024px`), sodass auf hochkantigen 1080p-Monitoren noch das 2-Spalten-Layout greift und in der einzeiligen `lg:flex-nowrap`-Top-Bar Ally-Champion-Namen sanft gekürzt werden (`min-w-0 truncate`, Wort `games` `hidden xl:inline`). Bei Bedarf kann der `flex-nowrap`- bzw. `grid-cols-12`-Breakpoint leicht auf `min-[1180px]:` / `xl:` (`1280px`) angehoben werden.
+9. **Repo-Hygiene & Stale-Fallback (`v1.6.6` Audit):**
+   * `apps/frontend/package.json.sig` liegt seit Commit `1bf79ab` als versehentliche Test-Signaturdatei im Repo (`BUG-032`).
+   * `apps/frontend/src/contexts/UpdaterContext.tsx:15` führt noch `const FALLBACK_APP_VERSION = "1.5.1";` statt `"1.6.2"` (`BUG-033`, Ursprung: Logo-Patch-Release `v1.5.1`).
+   * `LaneBoardTable.tsx:296–305` verwendet aktuell wieder Unicode `◀`/`▶` statt des früheren Inline-`<svg>`-Pfeils (`BUG-034`).
+   * Schicht-Unterschied SR/ARAM: `item-builds.ts` gibt `[MOST_POPULAR, HIGHEST_WR?, ...tail desc by games]` aus, während die Anzeige in `coreBuildSort.ts` strikt nach Pickrate absteigend sortiert (beabsichtigt, kein Bug).
+10. **ARAM: Mayhem (`queueId = 2400` / `KIWI`) Riot Match-V5 API Block:** Riot schließt ARAM: Mayhem absichtlich aus der offiziellen Match-V5 API aus (bestätigt in `RiotGames/developer-relations#1154` & OP.GG Help Center), sodass Lolalytics keine Mayhem-Daten führen kann. `2400`/`KIWI` bleibt daher bewusst `unsupported`. *(OP.GG sammelt Desktop-App-Telemetrie unter `op.gg/lol/modes/aram-mayhem/<champ>/build` & `/augments` inkl. Patch `16.24` Items, Skill-Orders & Augment-Rankings; siehe Kapitel 10 `#9`.)*
+
+---
+
+# 10. Roadmap & Next Steps
+
+1. **`[IMPLEMENTIERT / AUF MAIN]` Stage 11 (`stage-11-calibrated-engine`) sichten, committen, mergen & bauen:** Bereits als Commit `25f4215` auf `main` gemergt und im Release `v1.6.2` (`7f0ceab`, 2026-12-28) enthalten; optionaler lokaler Dev-Sichtcheck bei künftigen UI-Änderungen (Power Curve bei Extrem-Drafts, `<1%`-Nischen- & High-PR-Picks, Settings-Migration `v5`, passive 30D-Badges).
+2. **`[GEPLANT / OFFEN]` GitHub Actions `Update Datasets` auf `main` verifizieren:** Sicherstellen, dass der Orphan-Branch `datasets` (`v5/*.json`) den aktuellen Scraper-Stand (`MAX_SITUATIONAL = 18`, 96 % Augment-Beschreibungen inkl. `Titan's Resolve`) ausgeliefert hat; optional Cron-Angabe in `README.md` (`6 hours` vs. `2 hours`) angleichen.
+3. **`[IMPLEMENTIERT / TAG EXISTIERT]` Release `v1.6.2` finalisieren & Worktree aufräumen:** Git-Tag `v1.6.2` (`7f0ceab`) ist bereits erstellt und auf `origin/main` gepusht; ein lokaler Worktree `add_arena_mode_support` existiert nicht mehr (`git worktree list` zeigt nur `main`).
+4. **`[GEPLANT / OFFEN]` `bonus-analysis` WIP sauber auf `exp/draft-validation` sichern & optionale Erweiterungen:**
+   * Auf Wunsch `stash@{0}` (`bd5c5b2` / `eab0868`) auf `exp/draft-validation` einspielen und committen/pushen.
+   * Schlanke Replikationsprüfung (~10.000 Matches via `tools/validation/`) nach einem größeren Balance-Patch zur Prüfung auf Meta-Drift.
+   * Nachziehen der letzten 24 Augment-Beschreibungen, sobald CommunityDragon sie in `en_us.json` / `lol.stringtable.json` ergänzt.
+   * Code-Splitting im Vite-Build zur Reduktion des `index-*.js`-Bundle-Hinweises.
+5. **`[GEPLANT / OFFEN]` `FALLBACK_APP_VERSION` synchronisieren (`BUG-033`):** `apps/frontend/src/contexts/UpdaterContext.tsx:15` von `"1.5.1"` auf `"1.6.2"` aktualisieren (und künftig in die Release-Checkliste aufnehmen).
+6. **`[GEPLANT / OFFEN]` `apps/frontend/package.json.sig` entfernen (`BUG-032`):** Versehentlich in `1bf79ab` committete Test-Signaturdatei löschen; sicherstellen, dass Minisign-Key-Dateien dauerhaft außerhalb des Repos liegen (z. B. `C:\Users\<user>\.tauri\`).
+7. **`[GEPLANT / OFFEN]` Optionaler `LaneBoardTable`-SVG-Pfeil (`BUG-034`):** Falls Unicode `◀`/`▶` unter Windows/WebView2 clippt, auf das frühere Inline-`<svg>` (`viewBox="0 0 16 16"`, `w-3.5 h-3.5 shrink-0`) zurückstellen.
+8. **`[GEPLANT / OFFEN]` Rust-Testlauf lokal bestätigen & optionaler Portrait-Feinschliff:** Bei nächstem Cargo-Lauf `cargo test --manifest-path apps/frontend/src-tauri/Cargo.toml` ausführen, um alle `25` vorhandenen `#[test]`-Funktionen (`game_mode.rs`: 15, `live_client.rs`: 10) zu protokollieren; falls auf `1080×1920`-Portrait-Monitoren die `Builds`-Steuerleiste zu eng wirkt, `lg:flex-nowrap` auf `min-[1180px]:flex-nowrap` oder `xl:flex-nowrap` anheben.
+9. **`[GEPLANT / OFFEN]` ARAM: Mayhem (`queueId = 2400` / `KIWI`) Option & `v1.5.0` Dead-Code-Audit-Cleanup:**
+   * **Option A (risikofreie Basis):** In Mayhem Classic-ARAM-Item-Builds, Spells & Skill-Order mit Hinweis anzeigen (Runen ausblenden, da in Mayhem deaktiviert).
+   * **Option B (echtes Mayhem-Upgrade):** Prüfen, ob `op.gg/lol/modes/aram-mayhem/<champ>/build` & `/augments` sauberes SSR-JSON (`__NEXT_DATA__`/RSC) ohne Cloudflare-Block liefern (unter Beachtung der Regel gegen unerwünschte Zweitscraper, `ADR-003`).
+   * **Optionales Cleanup (kosmetisch, `v1.5.0`-Audit):** Ungenutzten Export `champSelectBenchEnabled` (`GameModeContext.tsx`), rein interne Exports (`aramBench.ts`, `srAllRandomBench.ts`) und die 4 duplizierten Format-Helper (`formatCompactGames`, `resolveAvailableBuildRoles`, `formatSignedDeltaPct`/`getDeltaColorClass`, `formatPct`/`getTierBadgeClasses`/`getDamageLabel`/`getWinrateColor`) in ein kleines Shared-Modul zusammenführen, sobald die Views ohnehin wieder bearbeitet werden.
+
+---
+
+# 11. Referenz-Payloads & Live-Daten-Schemata
+
+## 11.1 Lolalytics Arena Qwik-JSON (Live-Scan `jayce` & `smolder`)
+* **Top-Level-Keys:** `header`, `analysed`, `avgWr`, `graph`, `sidebar`, `builtItemSet3`, `augment`, `enemy_h`, `enemy`, `team_h`, `team`, `startItem`, `items`, `popularItem`, `winningItem`, `skill6`, `skill12`, `skill15`, `item`, `item1`–`item6`, `prismatic`, `response`.
+* **Nicht vorhanden:** `builtItemSet4`, `builtBootSet3`, `itemSets`.
+* **Slot-Zuordnung:** `item1` = Boots, `item2` = 1. Legendary, `item3` = 2. Legendary, `item4`–`item6` = 3.–5. Legendary.
+
+## 11.2 LCU `/lol-champ-select/v1/session` in Queue `1750` (Realer Live-Befund)
+* `localPlayerCellId: 15`, `myTeam.length: 18`, `theirTeam.length: 0`.
+* `myTeam[i]`-Keys: `assignedPosition`, `cellId`, `championId`, `championPickIntent`, `gameName`, `internalName`, `isAutofilled`, `isHumanoid`, `nameVisibilityType`, `obfuscatedPuuid`, `obfuscatedSummonerId`, `pickMode`, `pickTurn`, `playerAlias`, `playerType`, `puuid`, `selectedSkinId`, `spell1Id`, `spell2Id`, `summonerId`, `tagLine`, `team`, `wardSkinId`.
+* `subteamId` ist `undefined`; `team` ist für alle 18 Spieler `1`.
+* Gegner-Cells (`0..14`) sind komplett auf `0` maskiert; nur der eigene 3er-Block (`15, 16, 17`) enthält echte Bans (`23`, `-1`, `34`) und Hovers (`intent: 143`).
+
+## 11.3 Validation-Toolkit SQLite-Schema (`tools/validation/src/db.ts`, WAL-Mode)
+* `meta (key PK, value)`
+* `seed_cursors (region, tier, division, next_page, exhausted, PK(region, tier, division))`
+* `seeds (puuid PK, region, tier, division, depth DEFAULT 0, status DEFAULT 'pending', accepted_matches DEFAULT 0, last_fetched_at)` + Indizes `idx_seeds_region_status`, `idx_seeds_region_status_depth`
+* `seen_matches (match_id PK, region, status, reject_reason, fetched_at)` + Index `idx_seen_matches_status_reason`
+* `matches (match_id PK, region, seed_tier, seed_depth DEFAULT 0, game_version, game_start_ts, game_duration, blue_win, blue_top..blue_sup, red_top..red_sup, blue_team_json, red_team_json)` + Indizes `idx_matches_region_tier`, `idx_matches_seed_depth`, `idx_matches_game_start`, `idx_matches_version`
+
+## 11.4 `patch-16-24` Snapshot-Manifest (`tools/validation/data/patch-16-24/snapshot/manifest.json`)
+```json
+{
+  "runId": "patch-16-24",
+  "snapshotTimestampMs": 1797072212026,
+  "snapshotIso": "2026-12-12T10:43:32.026Z",
+  "patchVersion": "16.24.1",
+  "patchMajorMinor": "16.24",
+  "currentPatchDate": "2026-12-12T02:36:07.288Z",
+  "thirtyDaysDate": "2026-12-12T02:36:38.919Z",
+  "championCount": 173,
+  "roleTotalsCurrent": { "0": 1086182, "1": 1088018, "2": 1092617, "3": 1100001, "4": 1078667 },
+  "roleTotals30d": { "0": 11777221, "1": 11799479, "2": 11883078, "3": 11935953, "4": 11664030 },
+  "sha256CurrentPatch": "0c0f3c6b394eb68d16b96430d9f0374c74271aabf3bedc06cf92ceb7de20864a",
+  "sha256ThirtyDays": "1f845c7a1ece64fc8235b136aa1796b0bc95fe49c6e46dccaad8a5815ec52db7"
+}
+```
+
+## 11.5 `item-builds.json` & `static-game-data.json` Schema-Referenz (`packages/core/src/builds/types.ts`)
+```ts
+type CoreBuildLabel = "MOST_POPULAR" | "HIGHEST_WR" | "ALT_STYLE" | "ALT_POPULAR";
+
+type SkillMaxOrderEntry = {
+    order: string[];
+    games: number;
+    pickrate: number; // 0..1
+    winrate: number;  // 0..1
+    earlySkillOrder?: Array<"Q" | "W" | "E" | "R">; // bis zu 11 Stufen (skill15)
+};
+
+type RoleBuildSnapshot = {
+    games: number;
+    starters: Array<{ itemIds: string[]; games: number; pickrate: number; winrate: number }>;
+    boots: Array<{ itemId: string; games: number; pickrate: number; winrate: number }>;
+    supportUpgrades?: Array<{ itemId: string; games: number; pickrate: number; winrate: number }>;
+    coreBuilds: Array<{ label: CoreBuildLabel; itemIds: [string, string, string]; games: number; pickrate: number; winrate: number }>;
+    situational: Array<{ itemId: string; games: number; pickrate: number; winrate: number }>;
+    earlySkillOrder?: Array<"Q" | "W" | "E" | "R">;
+    skillMaxOrders?: SkillMaxOrderEntry[];
+    runePages: Array<{
+        primaryStyleId: number;
+        subStyleId: number;
+        primaryPerks: number[];
+        secondaryPerks: number[];
+        statShards: number[];
+        games: number;
+        pickrate: number;
+        winrate: number;
+    }>;
+    summoners: Array<{ spellIds: [string, string]; games: number; pickrate: number; winrate: number }>;
+};
+
+type ItemBuildsDataset = {
+    updatedAt: string;
+    ddragonVersion: string;
+    builds: Record<string, Partial<Record<string, {
+        currentPatch?: RoleBuildSnapshot;
+        thirtyDays?: RoleBuildSnapshot;
+    }>>>;
+};
+
+type StaticGameData = {
+    ddragonVersion: string;
+    updatedAt: string;
+    champions: Record<string, { id: string; alias: string; name: string; spells: Array<{ slot: "Q" | "W" | "E" | "R"; id: string; name: string; icon: string; maxrank: number; cooldown: number[]; rechargeTime?: number[]; isChargeSpell?: boolean }> }>;
+    items: Record<string, { name: string; abilityHaste: number; basicAbilityHaste: number; ultimateHaste: number }>;
+    skillOrders: Record<string, Partial<Record<string, ["Q" | "W" | "E", "Q" | "W" | "E", "Q" | "W" | "E"]>>>;
+    itemMeta?: Record<string, { name: string; icon: string; goldTotal: number; goldBase?: number; from?: string[]; baseItemId?: string; plaintext?: string; description?: string }>;
+    runeTrees?: Record<string, { id: number; name: string; icon: string; slots: Array<Array<{ id: number; name: string; icon: string }>> }>;
+    statShards?: Record<string, { id: number; name: string; icon: string; description?: string }>;
+    runeMeta?: Record<string, { name: string; icon: string; treeName?: string; description: string }>;
+    summonerSpells?: Record<string, { key: string; id: string; name: string; icon: string }>;
+    abilityMeta?: Record<string, { passive: StaticAbilityDetail; spells: StaticAbilityDetail[] }>;
+};
+```
+
+## 11.6 ARAM-Dataset-, `modeMeta`-, `benchChampions`- & `LiveGameSnapshot`-Verträge (`v1.5.0`+)
+
+### A) `v5/aram-dataset.json`, `v5/aram-dataset-30-days.json` & `v5/aram-item-builds.json`
+```ts
+type AramChampionStats = {
+    id: string;              // DDragon id, z. B. "Aatrox"
+    key: string;             // DDragon key, z. B. "266"
+    name: string;
+    i18n?: Record<string, { name?: string }>;
+    games: number;           // header.n
+    wins: number;            // Math.round((games * safeWrPct) / 100) — unkalibriert (kein removeRankBias)
+    winrate: number;         // 0..1 (round4)
+    pickrate: number;        // 0..1 (round4)
+    tier?: string;
+    damageProfile: { physical: number; magic: number; true: number }; // identische Rohskala wie SR
+};
+
+type AramDataset = {
+    version: string;         // DDragon-Patch bzw. "30" bei aram-dataset-30-days.json
+    date: string;            // ISO-Timestamp
+    mode: "aram";
+    avgWinrate?: number;     // spielgewichtetes Tier-Mittel zur Log-Odds-Zentrierung
+    championData: Record<string, AramChampionStats>;
+};
+
+type AramItemBuildsDataset = {
+    updatedAt: string;
+    ddragonVersion: string;
+    mode: "aram";
+    builds: Record<string, { currentPatch?: RoleBuildSnapshot; thirtyDays?: RoleBuildSnapshot }>;
+};
+```
+
+### B) Rust/LCU IPC-Vertrag (`get_gameflow_session`, `get_champ_select_session`, `LiveGameSnapshot`)
+```json
+// 1. get_gameflow_session (additiv um modeMeta erweitert; resolvedMode: null in Phase "None" / leerer "Lobby")
+{
+  "phase": "ChampSelect",
+  "modeMeta": {
+    "queueId": 3120,
+    "rawGameMode": "CLASSIC",
+    "mapId": 11,
+    "isCustomGame": true,
+    "pickType": "ALL_RANDOM",
+    "resolvedMode": "sr"
+  }
+}
+
+// 2. get_champ_select_session (synchronisiert in exakter LCU-Einfüge-Reihenfolge, IDs <= 0 gefiltert)
+{
+  "benchEnabled": true,
+  "benchChampions": [{ "championId": 103, "isPriority": true }],
+  "benchChampionIds": [103]
+}
+
+// 3. LiveGameSnapshot (get_live_game_snapshot / Event "live-game-update"; null bei phase === "not_in_game")
+{
+  "phase": "in_game",
+  "gameTime": 12.5,
+  "gameMode": "ARAM",
+  "mapNumber": 12,
+  "detectedMode": "aram",
+  "activePlayerTeam": "ORDER",
+  "activePlayerRiotId": "...",
+  "activePlayerRunes": null,
+  "players": [],
+  "events": []
+}
+```

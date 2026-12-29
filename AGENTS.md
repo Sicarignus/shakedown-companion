@@ -2,6 +2,31 @@
 
 This guide is for agentic coding assistants working in this repository. Shakedown is a League of Legends draft and build companion built as a Tauri desktop app and web app.
 
+## Mandatory Blueprint Documentation Workflow
+
+### Fast Path (Token Saver)
+- For trivial tasks (typos, minor Tailwind/CSS tweaks, formatting, or simple renames with zero logic, data-model, or architecture impact), skip BOTH reading and updating `docs/blueprint/`.
+
+### 1. Before Starting Any Non-Trivial Task (Read)
+- ALWAYS read `docs/blueprint/00_CORE_INDEX.md` first to check the 21 Sacred Invariants, architecture overview, and module routing.
+- Then open ONLY the specific module file(s) in `docs/blueprint/` relevant to the current task.
+
+### 2. Before Finishing Any Non-Trivial Task (Auto-Update Rule)
+Treat blueprint updates as part of **Definition of Done**. You MUST update the affected module file(s) in `docs/blueprint/` whenever your changes include any of the following:
+- New or modified features, UI flows, schemas, or Tauri/LCU commands (`04_FEATURES.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
+- Changes to math, statistical analysis, algorithms, or data models in `packages/core` (`03_MATHEMATIK_ALGORITHMEN.md`)
+- Non-trivial bug fixes — log symptom, root cause, fix, and regression guard as the next `BUG-xxx` (`06_BUG_GRAVEYARD.md`)
+- Architecture, build/tooling, dependency, or design decisions — log as the next `ADR-xxx` including rejected alternatives (`02_ARCHITEKTUR_BUILD.md`, `05_ADRS_DESIGN.md`)
+- Changes to Sacred Invariants, metadata/changelog, known limitations, or roadmap items (`01_META_OVERVIEW_INVARIANTEN.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
+
+### 3. Update & Re-Index Protocol
+- Never shorten, summarize, or delete existing blueprint details when editing a module.
+- If any of the Sacred Invariants change, update BOTH `docs/blueprint/01_META_OVERVIEW_INVARIANTEN.md` AND the verbatim copy in `docs/blueprint/00_CORE_INDEX.md`.
+- After ANY edit to files inside `docs/blueprint/`, ALWAYS rebuild the index:
+  - Run `python scripts/rebuild_blueprint_index.py` (or `py scripts/rebuild_blueprint_index.py`).
+  - **Windows environment note:** If `python` in `PATH` hits the blocked WindowsApps Store alias, invoke `$env:LOCALAPPDATA\Programs\Python\Python313\python.exe scripts/rebuild_blueprint_index.py`.
+- In your final summary to the user, explicitly state which `docs/blueprint/` files were updated and confirm the index was rebuilt (or state why the Fast Path / no blueprint update applied).
+
 ## Build, Lint, and Test Commands
 
 ### Root Commands
