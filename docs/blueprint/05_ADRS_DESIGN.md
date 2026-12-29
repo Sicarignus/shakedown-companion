@@ -214,5 +214,48 @@
 * **Kontext:** Nach `v1.5.0` wurde das neue App-Logo (`1754×1646` → `1024×1024` via PowerShell `System.Drawing` + `tauri icon`) eingebunden.
 * **Entscheidung:** Eigenes SemVer-Patch-Release `v1.5.1` statt `v1.5.0`-Tag zu force-pushen, damit der Tauri-v2-Auto-Updater bestehende `1.5.0`-Installationen zuverlässig aktualisiert.
 
+### ADR-051: Persistenter `DraftContext.buildSelection`-State mit manuellen Lock-Flags statt lokaler Component-Signals (`v1.5.2`)
+* **Kontext:** Lokale `createSignal(0)` in `BuildsView.tsx`, `AramDraftView.tsx` und `SrAllRandomView.tsx` wurden durch LCU-Tab-Wechsel (`select()`), `hydrateLiveTeams` (`resetBuildState()`), fehlende `manual*Selected`-Locks und flackernde Live-API-Misses bei jedem Poll bzw. Champ-Select→In-Game-Übergang zurückgesetzt.
+* **Entscheidung:** Zentraler `buildSelection`-State in `DraftContext.tsx` (`apps/frontend/src/utils/buildSelection.ts`) mit primitivem Identity-Key `${mode}:${championKey ?? "none"}:${role ?? "none"}`, `manualRuneSelected`/`manualSummonerSelected`, `selectedSkillMaxIndex`, `runesExpandedInGame`, `equals`-Memos, `updateView`-Guard in `LolClientContext.tsx` und `MAX_TRANSIENT_LIVE_FAILURES = 2` in `live_client.rs`.
+* **Verworfene Alternative:** Nur `createEffect(on(...))` innerhalb `BuildsView.tsx` flicken — verworfen, weil Unmounts beim Tab-Wechsel oder Übergang `AramDraftView → BuildsView` lokalen State weiterhin vernichten.
+
+### ADR-052: Vollständiges `DraftGap → Shakedown`-Rebranding mit Erhalt externer URLs & Legacy-Migration (`v1.5.2`)
+* **Kontext:** Interne Scopes (`@draftgap/*`), `DraftGapConfig`, `com.draftgap`, `Cargo.toml` (`name = "app"`), `localStorage`-Keys (`draftgap-*`) und S3-Fallbacks zeigten noch Reste des Ursprungsprojekts.
+* **Entscheidung:** Vollständige Umstellung auf `Shakedown` / `@shakedown/*` / `com.shakedown.app` / `shakedown` inkl. einmaliger Lese-Migration (`readMigratedStorageItem`) für `shakedown-config` und `shakedown-favourite-picks`. Bewusste Ausnahme: aktive externe URLs (`https://bucket.draftgap.com/datasets/v5`, `https://github.com/vigovlugt/draftgap`), Open-Source-Attribution (`README.md:68`) und unveränderte MIT-`LICENSE` (`Copyright (c) 2026 Vigo Vlugt`).
+* **Verworfene Alternative:** Blindes Suchen-&-Ersetzen aller `draftgap`-Strings — verworfen, weil es laufende externe Fallback-URLs und Lizenz-/Attribution-Pflichten zerstören würde.
+
+### ADR-053: jsDelivr-Mirror, `retry: 3` & `staleTime: 30 min` für Aux-JSONs statt `bucket.draftgap.com` (`v1.5.3`)
+* **Kontext:** Live-Prüfung ergab, dass `bucket.draftgap.com` für alle 5 Shakedown-spezifischen JSONs HTTP `404` liefert, während `retry: 0` + `6000ms`-Timeout gegen den parallelen `57.89 MB` raw / `10.14 MB` gzip `30-days.json`-Download (plus leere WebView2-IndexedDB nach `com.shakedown.app`) User dauerhaft in `"Item Builds Unavailable"` hängte.
+* **Entscheidung:** `apps/frontend/src/utils/auxDatasetFetch.ts` mit `AUX_MIRROR_DATASET_BASE_URL` (`cdn.jsdelivr.net/gh/Sicarignus/shakedown-companion@datasets/v5`, verifiziert HTTP `200` auf allen 5 Aux-Files), `15s`/`20s`-Timeouts, `console.warn`-Logging, `AUX_QUERY_RETRY_COUNT = 3`, `DATASET_STALE_TIME_MS = 30 * 60 * 1000`, `.catch(...)`-geschütztem `idb-keyval`-Persister, SR-Ladezustand und Retry-Buttons + `staticDataError`-Warnleiste — bei 100 % strikter SR/ARAM-Trennung.
+* **Verworfene Alternative:** Fallback auf SR-Builds in ARAM oder unbegrenztes Ignorieren von `staticGameData`-Fehlern — verworfen wegen Modus-Kontamination bzw. stummer kaputter Tooltips/Runen.
+
+### ADR-054: Konsistentes Skill-Sequence-Matching (`full → first`) & klickbare `Alt Max`-Auswahl (`v1.5.4`)
+* **Kontext:** `extractEarlySkillOrder` wählte unabhängig von `skillMaxOrders[0]` die einzelne meistgespielte 11-Level-Sequenz aus `qwik.skill15`, wodurch bei Champions mit breiten Start-Permutationen (Shaco JGL `110.053g`, Kog'Maw MID `12.486g`, Urgot alle 5 Rollen) widersprüchliche `Lv 1–11`-Pfade unter `Skill Max` erschienen.
+* **Entscheidung:** Gemeinsamer Helper `packages/core/src/builds/skillOrder.ts` (`full`-Match `firstMax + secondHint`, dann `first`-Match, sonst `undefined`; Udyr `R`-first unterstützt), optionales `earlySkillOrder` pro `SkillMaxOrderEntry` in `apps/dataset/src/item-builds.ts` (SR & ARAM), persistentes `selectedSkillMaxIndex` in `buildSelection.ts`, klickbare `Alt Max`-Pills inkl. `Main`-Badge und Legacy-Dataset-Guard in `ChampionBuildsView.tsx` & `buildCardCanvas.ts`.
+* **Verworfene Alternative:** Global `skill15`-Top-Zeile beibehalten und nur den Text darüber ändern — verworfen, weil es die schwächere statt der aggregiert meistgespielten Max-Order bewerben würde.
+
+### ADR-055: Getrenntes `100 / 100`-History-Cap mit `archivedStats`-Lifetime-Zählern (`v1.5.4`)
+* **Kontext:** Der bisherige gemeinsame `200`-Einträge-Cap löschte ältere Matches inklusive ihrer Wirkung auf `Overall`, `Favored` und `Underdog`; zudem fehlten im Header die Winrate-Prozente, und ARAM-Sessions konnten SR-Drafts verdrängen.
+* **Entscheidung:** `MAX_HISTORY_ENTRIES_PER_MODE = 100` (SR & ARAM getrennt) + `StoredDraftHistoryV2` mit `archivedStats` (`foldEntryIntoArchivedStats`, `pruneModeEntriesWithArchive`), sodass Winrates selbst nach `300+` Spielen exakt über alle je entschiedenen Matches bleiben; UI zeigt `20` initial + `Show more` und kompakte KPI-Pills (`Overall`, `Favored ≥50%`, `Underdog <50%`) ohne `Expected WR` / `Ø Draft Score` und ohne `X / 100`-Cap-Anzeige (beides explizit vom Nutzer ausgeschlossen).
+* **Verworfene Alternative:** Alle `1.000+` Match-Karten unbegrenzt im DOM/Storage halten — verworfen wegen Performance- und Übersichtlichkeitsverlust.
+
+### ADR-056: `<Portal>` + `position: fixed` für den Draft-History-Lane-Picker (`v1.5.4`)
+* **Kontext:** Der bisherige `absolute top-full`-Lane-Picker lag innerhalb `<div class="overflow-x-auto">` und `<article class="... overflow-hidden">`, weshalb CSS vertikales Scrollen erzwang und das Overlay in der `Opp`-Zeile abschnitt.
+* **Entscheidung:** SolidJS `<Portal>` mit `position: fixed; z-index: 50`, berechnet über `getBoundingClientRect()`, automatischem Flip nach oben bei knappem Platz unterhalb, Viewport-Clamping (`ROLE_PICKER_WIDTH = 178`, `ROLE_PICKER_HEIGHT = 40`) und Schließen bei Außenklick, `Escape`, `scroll` oder `resize`.
+* **Verworfene Alternative:** `overflow-x-auto` entfernen — verworfen, weil schmale Fenster das 5-Rollen-Raster dann horizontal abschneiden.
+
+### ADR-057: CDragon `lol.stringtable.json` als 4. Stufe der Augment-Beschreibungs-Kaskade (`v1.6.2`)
+* **Kontext:** `v1/cherry-augments.json` enthält `600` Augments (alle mit leerer `summaryDescription`), `cdragon/arena/en_us.json` aber nur `225` (zudem nutzen `115` Augments `1000+`-Offset-IDs). `260` Kiwi-/Mayhem-/Arena-Augments inkl. `Titan's Resolve` (`1001`, `ARAM_ImTheJuggernaut`) fehlten dort vollständig — auch auf PBE.
+* **Entscheidung:** Fail-soft Einbindung von `https://raw.communitydragon.org/latest/game/en_us/data/menu/en_us/lol.stringtable.json` (`139.980` Einträge) nach `legacyById` $\to$ `legacyByName` $\to$ `summaryDescription` (`_summary` bevorzugt vor `_tooltip`, `%i:...%`-Stripping und vorsichtige Glättung fehlender `@Key@`-Tokens). Hebt die Abdeckung von `225/600` (`37,5 %`) auf `576/600` (`96,0 %`, `+351`).
+* **Verworfene Alternativen:**
+  1. *Wechsel auf PBE-`arena/en_us.json`:* Verworfen — live geprüft, `PBE legacy titan count: 0`.
+  2. *Scraping von Augment-Beschreibungen aus Lolalytics-HTML:* Verworfen — live geprüft, `Titan's Resolve` taucht im HTML nicht als Beschreibungstext auf.
+  3. *Leere Beschreibungen bei 375/600 Augments belassen:* Verworfen, weil Nutzer bei der 3-Karten-Auswahl In-Game den Effekt direkt im Tooltip sehen müssen.
+
+### ADR-058: Zentrale `scalingCurve.ts`-Utility mit `<20m`–`35m+` & 50%-Breakpoint-Interpolation (`v1.6.0`)
+* **Kontext:** Rohe `"0-20"`-Bucket-Labels waren erst beim Hover verständlich und über `ScalingChart`, `PowerCurveCard`, `MatchBriefCard`, `DraftHistoryView` und `draftCardCanvas.ts` uneinheitlich implementiert.
+* **Entscheidung:** Zentrale Utility `apps/frontend/src/utils/scalingCurve.ts` mit festen Bucket-Mittelpunkten `[17.5, 22.5, 27.5, 32.5, 37.5]`, einheitlichen X-Achsen-Labels (`<20m` bis `35m+`) und linear interpolierten 50%-Schnittpunkten (`~XXm` Marker + Header-Badge).
+* **Verworfene Alternative:** Lokale Label-Strings in jeder Chart-Komponente — verworfen wegen Drift-Risiko zwischen Live-UI, History und PNG-Exporten.
+
 ---
 

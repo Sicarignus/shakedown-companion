@@ -32,7 +32,12 @@
   * Pre-Game (`runesExpanded === true`, `max-w-[1260px]`): `xl:col-span-5` links (`Runes & Spells` + `Skill Order`), `xl:col-span-7` rechts (`Starter/Boots/Support` + `Core Build Paths` + `Situational`).
   * In-Game (`runesExpanded === false`, `max-w-[1360px]`, `py-3 space-y-3`): Balanciertes `5 / 7`-Grid (`lg:col-span-5 space-y-3` links: kompakter einzeiliger `Runes & Spells`-Chip `py-2.5 px-3.5` ohne `h-full` mit `Equipped`/`Recommended`-Badge $\to$ `Skill Order` inkl. `Lv 1–11`, Anomalie-Badges `{n}× {cand} → {firstMax} Max` / `2× {slot} @ LV3` & klickbaren Alt-Max-Order-Buttons $\to$ `Starter & Boots` in `sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-3` + ggf. `Support Upgrade`; `lg:col-span-7 space-y-3` rechts: `Core Build Paths` mit `HIGHEST_WR_BADGE_TOOLTIP` und `py-2`-Rows $\to$ `Situational (4th / 5th)` als schlankes `grid-cols-2 sm:grid-cols-3 gap-2`-Horizontal-Tile-Grid mit `32×32`-Icons). Unter `< 1024px` (Portrait) automatischer Umbruch auf `grid-cols-1`.
 * **Erststart-Modal (`WelcomeDialog.tsx`):**
-  * `max-w-[520px] rounded-xl bg-[#14171E] border-white/[0.08] p-6`, 4 Punkte (`Zero Setup, Auto-Sync`, `Automatic Match Flow`, `Real Win Probabilities`, `Automatic 30D Safety Net`), persistiert via `shakedown_welcome_seen_v1`, wiederaufrufbar über `Open Quick Guide` im `FAQDialog.tsx`.
+  * `max-w-[520px] rounded-xl bg-[#14171E] border-white/[0.08] p-6`, zeigt seit `v1.5.2` das neue `shakedown-logo.png` (`w-9 h-9`) im Header neben `Welcome to Shakedown`, 4 Punkte (`Zero Setup, Auto-Sync`, `Automatic Match Flow`, `Real Win Probabilities`, `Automatic 30D Safety Net`), persistiert via `shakedown_welcome_seen_v1`, wiederaufrufbar über `Open Quick Guide` im `FAQDialog.tsx`.
+* **SR `Draft History` & `ARAM History` (`DraftHistoryView.tsx`, Rework `v1.5.4`):**
+  * Header-Bar: Titel, Unterzeile (`X saved drafts` + optional `Y pending`, bewusst ohne `X / 100`-Cap-Anzeige), 3 kompakte KPI-Pills (**Overall**, **Favored ≥50%** blau, **Underdog <50%** rot — jeweils **`%` prominent** + `W–L`, ohne `Expected WR` / `Ø Draft Score`; ARAM zeigt kompakt nur `Overall`), `Clear All`.
+  * SR-Lane-Zellen (`HistoryLaneCell`): eigener Champion trägt dasselbe Sky-Blue-Highlight (`border-sky-400/45 bg-[#121B2B]`) + kompaktes `You`-Pill wie `AramTeamChipRow`.
+  * Lane-Picker-Overlay: `<Portal>` mit `position: fixed; z-index: 50` (kein Clipping, kein Scrollbalken), Flip nach oben bei wenig Platz unterhalb.
+  * Pagination: initial **`HISTORY_PAGE_SIZE = 20`** Einträge + `Show more (X of Y)`-Button.
 * **Arena `Draft`-Tab:**
   * Links: `ArenaTrioSidebar` (3 Slots + `Bans (N)` Multi-Row-Grid).
   * Rechts/Mitte: Vollbreite Obsidian-Tabelle (`#`, Champion + Tier + `30D`-Tag + Per-Mate-Chips, `Syn Δ`, `Top-3 WR`, `1st %`, `Avg`, `PR / BR`, `Build →`).
@@ -88,7 +93,7 @@
   * `apps/frontend/src/utils/matchPhase.test.ts` (4 Tests): `ChampSelect → InProgress` mit Offline-Live-API = `loading`, `gameTime <= 0.1` ohne `GameStart` = `loading`, `gameTime > 0.1` / `GameStart`-Event = `in_game`, Post-Game-Phasen = `not_in_game`.
   * `apps/frontend/src/utils/liveBuildMatch.test.ts` (3 Tests): Reihenfolge-unabhängiges Secondary-Perk-Matching, Off-Meta `-1` + `buildSyntheticEquippedRunePage`, D/F-Swap-Invarianz bei Summoner Spells.
   * `apps/frontend/src/utils/liveBuildReactivity.test.ts` (2 Tests): Verzögerte Runen-Hydration (`null → partial → full`), `gameTime`/`CS`-Tick-Stabilität, Spell- & Item-Upgrade-Erkennung bei unverändertem Champion.
-* **Rust Unit-Tests (`cargo test`):** **25 `#[test]`-Funktionen im Quellcode** (`game_mode.rs`: 15, `live_client.rs`: 10; zuletzt im früheren Lauf als `23 passed, 0 failed, 0 warnings` dokumentiert; deckt u. a. `rawDisplayName` → Spell-ID-Mapping inkl. DE-Fallback, Unleashed Teleport & Jungle-Pet-Smite, defensive `allgamedata`-Deserialisierung, `preserves_bravery_teammates_through_champ_select_and_gameflow_reveal` & 18-Spieler-Queue-1750-Extraktion ab). *(Historie `v1.5.0` vor Arena: `14 → 15 → 16 passed, 0 failed`, nach Arena +7 in `game_mode.rs` & +2 in `live_client.rs` = `25` `#[test]`-Funktionen auf `main` `v1.6.2`.)*
+* **Rust Unit-Tests (`cargo test`):** **25 `#[test]`-Funktionen im Quellcode** (`game_mode.rs`: 15, `live_client.rs`: 10) — **lokal verifiziert auf `shakedown v1.6.2` (`7f0ceab`): `25 passed, 0 failed, 0 ignored, 0 Warnings`** *(historisch: `23 passed` vor den letzten 2 Tests; `v1.5.0` vor Arena `14 → 15 → 16 passed`)*. Deckt u. a. `rawDisplayName` → Spell-ID-Mapping inkl. DE-Fallback, Unleashed Teleport & Jungle-Pet-Smite, defensive `allgamedata`-Deserialisierung, `preserves_bravery_teammates_through_champ_select_and_gameflow_reveal`, `preserves_ascending_cell_id_order_for_local_player_positions_0_1_and_2`, `bridges_champ_select_puuids_into_gameflow_without_subteam_id_in_queue_1750` & 18-Spieler-Queue-1750-Extraktion ab.
 * **Historischer `v1.5.0` Live-Smoke-Test & Dead-Code-Audit (Classic ARAM, DDragon `16.24.1`):**
   * **Dataset-Tests (`bun --cwd apps/dataset test`):** `29 pass, 0 fail` (`218` Assertions über `aram.test.ts`, `item-builds.test.ts`, `static-game-data.test.ts`); `typecheck` Exit 0.
   * **Echter Live-Smoke-Test (`--aram-only --champions=Aatrox,Lux,Aphelios`, plus `Braum`):**
@@ -98,7 +103,11 @@
     * `Braum (201)`: `starters` enthält `["2051","3070","2003"]` (Guardian's Horn, `9.4%` PR, `60.82%` WR).
     * `static-game-data.json`: `itemMeta["3112"]` (Guardian's Orb, `950g`), `2051`, `3177`, `3184`, `126697`, `3008`, `summonerSpells["32"]` (Mark), `summonerSpells["13"]` (Clarity); `0` ARAM-Keys in `staticGameData.skillOrders`.
   * **Frontend-Verlauf `v1.5.0` (vor Arena):** `20` (Phase 3A) → `25` (Phase 3B) → `29` (UX-Rework) → `33` (Custom Games & `3100`/`3200`) → `35 pass, 0 fail (208 expect() calls, 8 files)` (Custom ARAM Manual Pick); `vite v7.3.1`, `708` Module; `aram ↔ sr`-Lookup-Edge-Case in `BuildsView` verifiziert.
-  * **Read-Only Dead-Code-Audit (`v1.5.0`):** `0` ungenutzte Dateien (`AramPlaceholders.tsx` restlos gelöscht), `0` `console.log`/`TODO`/`FIXME`. Nur kosmetische Funde (bewusst nicht vor Release umgebaut, siehe `ADR-049`): ungenutzter externer Context-Export `champSelectBenchEnabled` (`GameModeContext.tsx`), rein intern genutzte Exports (`aramBench.ts`, `srAllRandomBench.ts`) sowie 4 duplizierte UI-Format-Helper (`formatCompactGames`, `resolveAvailableBuildRoles`, `formatSignedDeltaPct`/`getDeltaColorClass`, `formatPct`/`getTierBadgeClasses`/`getDamageLabel`/`getAramWinrateColor`/`getWinrateColor` inkl. explizitem `true`-Branch in `AramManualDraftView.tsx`).
+* **Release-Meilensteine `v1.5.2`–`v1.5.4` (historische Läufe auf `main`):**
+  * **`v1.5.2` (`f0c542b` / `65a8bff`):** `bun test` `133 pass, 0 fail` (`1.044` `expect()` Calls, 20 Dateien), `typecheck`, `lint`, `vite build`, `cargo check`/`cargo test` `16 passed, 0 failed` (`shakedown v1.5.2`).
+  * **`v1.5.3` (`40b71b5` / `dd10a39`):** `bun test` `137 pass, 0 fail` (`1.056` `expect()` Calls, 21 Dateien, inkl. `auxDatasetFetch.test.ts`), `typecheck`, `lint`, `vite build`, `cargo check`/`cargo test` `16 passed, 0 failed` (`shakedown v1.5.3`).
+  * **`v1.5.4` (`37f7678` / `79ffea0`):** `bun test` `143 pass, 0 fail` (`1.094` `expect()` Calls, 22 Dateien, inkl. `skillOrder.test.ts`, Kog'Maw-Mid-Test & `archivedStats`/`localChampionKey`-Tests), `typecheck`, `lint`, `vite build`, `cargo check`/`cargo test` `16 passed, 0 failed` (`shakedown v1.5.4`); GitHub-Actions-Release Run `51409275577` (`9m35s`, Patch Notes via `gh release edit v1.5.4`).
+* **Read-Only Dead-Code-Audit (`v1.5.0`):** `0` ungenutzte Dateien (`AramPlaceholders.tsx` restlos gelöscht), `0` `console.log`/`TODO`/`FIXME`. Nur kosmetische Funde (bewusst nicht vor Release umgebaut, siehe `ADR-049`): ungenutzter externer Context-Export `champSelectBenchEnabled` (`GameModeContext.tsx`), rein intern genutzte Exports (`aramBench.ts`, `srAllRandomBench.ts`) sowie 4 duplizierte UI-Format-Helper (`formatCompactGames`, `resolveAvailableBuildRoles`, `formatSignedDeltaPct`/`getDeltaColorClass`, `formatPct`/`getTierBadgeClasses`/`getDamageLabel`/`getAramWinrateColor`/`getWinrateColor` inkl. explizitem `true`-Branch in `AramManualDraftView.tsx`).
 * **Statische Checks & Build:** `packages/core typecheck`, `@shakedown/dataset typecheck`, `@shakedown/frontend typecheck`, `@shakedown/frontend lint`, `@shakedown/frontend build`, `cargo check`, `tools/validation typecheck` — alle **Exit 0, 0 Warnings**. Stage-13B-Verification (`1bf79ab`): `bun --cwd apps/frontend typecheck`, `build`, `cargo check` (2.01s, 0 Warnings), `Bun.YAML.parse` auf `release.yml`, Binärcheck `cli.win32-x64-msvc.node@2.13.1` (`has STATIC_VCRUNTIME: false`, `has __TAURI_BUNDLE_TYPE: true`).
 * **Live-Smoke-Test (`Jayce`, `Smolder`, `Ahri`, `patch=30`):** Jeweils 5 echte, boot- und anvilfreie Core Builds, 0 Platzhalter in Situational.
 * **Stage-12-Rückbau-Audit (`git grep`, 2026-12-29):** 0 Resttreffer für `cooldowns`, `riot_api` oder `spectator` in `packages/`, `apps/`, `.github/`; einziger `riotApiKey`-Treffer ist `delete cleanedInitialConfig.riotApiKey;` in `UserContext.tsx:87`.
@@ -118,6 +127,8 @@
    * `LaneBoardTable.tsx:296–305` verwendet aktuell wieder Unicode `◀`/`▶` statt des früheren Inline-`<svg>`-Pfeils (`BUG-034`).
    * Schicht-Unterschied SR/ARAM: `item-builds.ts` gibt `[MOST_POPULAR, HIGHEST_WR?, ...tail desc by games]` aus, während die Anzeige in `coreBuildSort.ts` strikt nach Pickrate absteigend sortiert (beabsichtigt, kein Bug).
 10. **ARAM: Mayhem (`queueId = 2400` / `KIWI`) Riot Match-V5 API Block:** Riot schließt ARAM: Mayhem absichtlich aus der offiziellen Match-V5 API aus (bestätigt in `RiotGames/developer-relations#1154` & OP.GG Help Center), sodass Lolalytics keine Mayhem-Daten führen kann. `2400`/`KIWI` bleibt daher bewusst `unsupported`. *(OP.GG sammelt Desktop-App-Telemetrie unter `op.gg/lol/modes/aram-mayhem/<champ>/build` & `/augments` inkl. Patch `16.24` Items, Skill-Orders & Augment-Rankings; siehe Kapitel 10 `#9`.)*
+11. **Größe von `30-days.json` (`57.89 MB` raw / `10.14 MB` gzip):** In `apps/dataset/src/index.ts:313` wird `deleteDatasetMatchupSynergyData` bewusst nur auf `currDataset` angewendet, nicht auf `thirtyDataset`. Damit bleibt `30-days.json` deutlich größer als alle anderen 10 JSONs zusammen und erzeugt beim Erststart Serialisierungsdruck im einzelnen IndexedDB-Key `"query-cache"` (`v1.5.3` mitigiert über `staleTime: 30m`, jsDelivr-Mirror für Aux-JSONs & `.catch(...)`-Persister).
+12. **Legacy-Dataset-Übergang für `skillMaxOrders[i].earlySkillOrder`:** Ältere Snapshots ohne per-Entry `earlySkillOrder` blenden in `ChampionBuildsView` den `Lv 1–11`-Strip sauber aus (`sequenceUnavailableForOrder`), sobald `snapshot.earlySkillOrder` nicht zur gewählten Max-Order passt; der nächste `Update Datasets`-Lauf befüllt alle Einträge.
 
 ---
 
@@ -134,11 +145,12 @@
 5. **`[GEPLANT / OFFEN]` `FALLBACK_APP_VERSION` synchronisieren (`BUG-033`):** `apps/frontend/src/contexts/UpdaterContext.tsx:15` von `"1.5.1"` auf `"1.6.2"` aktualisieren (und künftig in die Release-Checkliste aufnehmen).
 6. **`[GEPLANT / OFFEN]` `apps/frontend/package.json.sig` entfernen (`BUG-032`):** Versehentlich in `1bf79ab` committete Test-Signaturdatei löschen; sicherstellen, dass Minisign-Key-Dateien dauerhaft außerhalb des Repos liegen (z. B. `C:\Users\<user>\.tauri\`).
 7. **`[GEPLANT / OFFEN]` Optionaler `LaneBoardTable`-SVG-Pfeil (`BUG-034`):** Falls Unicode `◀`/`▶` unter Windows/WebView2 clippt, auf das frühere Inline-`<svg>` (`viewBox="0 0 16 16"`, `w-3.5 h-3.5 shrink-0`) zurückstellen.
-8. **`[GEPLANT / OFFEN]` Rust-Testlauf lokal bestätigen & optionaler Portrait-Feinschliff:** Bei nächstem Cargo-Lauf `cargo test --manifest-path apps/frontend/src-tauri/Cargo.toml` ausführen, um alle `25` vorhandenen `#[test]`-Funktionen (`game_mode.rs`: 15, `live_client.rs`: 10) zu protokollieren; falls auf `1080×1920`-Portrait-Monitoren die `Builds`-Steuerleiste zu eng wirkt, `lg:flex-nowrap` auf `min-[1180px]:flex-nowrap` oder `xl:flex-nowrap` anheben.
+8. **`[TEILWEISE / WORKAROUND]` Rust-Testlauf lokal bestätigt; optionaler Portrait-Feinschliff offen:** `cargo test --manifest-path apps/frontend/src-tauri/Cargo.toml` auf `shakedown v1.6.2` (`7f0ceab`) bereits erfolgreich protokolliert (**`25 passed, 0 failed`, `0 Warnings`**). Offen bleibt nur bei Bedarf: falls auf `1080×1920`-Portrait-Monitoren die `Builds`-Steuerleiste zu eng wirkt, `lg:flex-nowrap` auf `min-[1180px]:flex-nowrap` oder `xl:flex-nowrap` anheben.
 9. **`[GEPLANT / OFFEN]` ARAM: Mayhem (`queueId = 2400` / `KIWI`) Option & `v1.5.0` Dead-Code-Audit-Cleanup:**
    * **Option A (risikofreie Basis):** In Mayhem Classic-ARAM-Item-Builds, Spells & Skill-Order mit Hinweis anzeigen (Runen ausblenden, da in Mayhem deaktiviert).
    * **Option B (echtes Mayhem-Upgrade):** Prüfen, ob `op.gg/lol/modes/aram-mayhem/<champ>/build` & `/augments` sauberes SSR-JSON (`__NEXT_DATA__`/RSC) ohne Cloudflare-Block liefern (unter Beachtung der Regel gegen unerwünschte Zweitscraper, `ADR-003`).
    * **Optionales Cleanup (kosmetisch, `v1.5.0`-Audit):** Ungenutzten Export `champSelectBenchEnabled` (`GameModeContext.tsx`), rein interne Exports (`aramBench.ts`, `srAllRandomBench.ts`) und die 4 duplizierten Format-Helper (`formatCompactGames`, `resolveAvailableBuildRoles`, `formatSignedDeltaPct`/`getDeltaColorClass`, `formatPct`/`getTierBadgeClasses`/`getDamageLabel`/`getWinrateColor`) in ein kleines Shared-Modul zusammenführen, sobald die Views ohnehin wieder bearbeitet werden.
+10. **`[GEPLANT / OFFEN]` `30-days.json` verschlanken (`57.89 MB` raw / `10.14 MB` gzip):** Prüfen, welche Felder in `30-days.json` (bzw. getrennter `query-cache`-Key pro Dataset in `index.tsx`) für das Client-Scoring wirklich nötig sind, um Erststart-Bandwidth und IndexedDB-Structured-Clone-Last deutlich zu senken.
 
 ---
 
@@ -146,8 +158,11 @@
 
 ## 11.1 Lolalytics Arena Qwik-JSON (Live-Scan `jayce` & `smolder`)
 * **Top-Level-Keys:** `header`, `analysed`, `avgWr`, `graph`, `sidebar`, `builtItemSet3`, `augment`, `enemy_h`, `enemy`, `team_h`, `team`, `startItem`, `items`, `popularItem`, `winningItem`, `skill6`, `skill12`, `skill15`, `item`, `item1`–`item6`, `prismatic`, `response`.
-* **Nicht vorhanden:** `builtItemSet4`, `builtBootSet3`, `itemSets`.
-* **Slot-Zuordnung:** `item1` = Boots, `item2` = 1. Legendary, `item3` = 2. Legendary, `item4`–`item6` = 3.–5. Legendary.
+* **Nicht vorhanden:** `builtItemSet4`, `builtBootSet3`, `itemSets` (auch im HTML nirgends referenziert).
+* **Live-Messwerte `builtItemSet3` & `prismatic`:**
+  * `jayce` (`506.072` Bytes HTML): `builtItemSet3` = `127/127` Länge `3` (boot-gestrippt: `122×` 2-Item, `5×` 3-Item, davon nur `1×` ohne Anvil: `["226699_4017_226694", 47.06, 0.12, 17]`), `prismatic` = `48` Einträge, `startItem` = `11`, `popularItem`/`winningItem` = `59`.
+  * `smolder` (`532.181` Bytes HTML): `builtItemSet3` = `223/223` Länge `3` (boot-gestrippt: `216×` 2-Item, `7×` 3-Item, davon nur `1×` ohne Anvil: `["223031_223033_223072", 45.45, 0.04, 11]`), `prismatic` = `47` Einträge, `startItem` = `12`, `popularItem`/`winningItem` = `66`.
+* **Slot-Zuordnung:** `item1` = Boots, `item2` = 1. Legendary, `item3` = 2. Legendary, `item4`–`item6` = 3.–5. Legendary (jeweils `[itemId, wr, pr, games, avgMinute]`).
 
 ## 11.2 LCU `/lol-champ-select/v1/session` in Queue `1750` (Realer Live-Befund)
 * `localPlayerCellId: 15`, `myTeam.length: 18`, `theirTeam.length: 0`.
@@ -307,3 +322,45 @@ type AramItemBuildsDataset = {
   "events": []
 }
 ```
+
+## 11.7 `StoredDraftHistoryV2` & `ArchivedHistoryStats` (`DraftHistoryContext.tsx`, `history.ts`, `v1.5.4`)
+```ts
+type ArchivedHistoryGroupCounters = {
+    wins: number;
+    losses: number;
+};
+
+type ArchivedHistoryStats = {
+    overall: ArchivedHistoryGroupCounters;
+    aboveOrEqual50: ArchivedHistoryGroupCounters; // draftScore >= 50 ("Favored ≥50%")
+    below50: ArchivedHistoryGroupCounters;        // draftScore < 50  ("Underdog <50%")
+};
+
+type StoredDraftHistoryV2 = {
+    version: 2;
+    entries: Array<DraftHistoryEntry & {
+        mode?: "sr" | "aram" | "arena";
+        localChampionKey?: string; // SR & ARAM ("You" indicator)
+    }>; // jeweils max. 100 pro Modus (SR & ARAM getrennt)
+    archivedStats: {
+        sr: ArchivedHistoryStats;
+        aram: ArchivedHistoryStats;
+    };
+};
+// Rückwärtskompatible Hydration: Legacy-Array `AppDraftHistoryEntry[]` wird beim Lesen
+// automatisch migriert und via `pruneModeEntriesWithArchive` pro Modus auf 100 gekappt.
+```
+
+## 11.8 CDragon Augment-Quellen-Audit (Live-Stand `v1.6.2`, `2026-12-28`)
+* **Quellen (alle `HTTP 200` auf `latest`):**
+  * `v1/cherry-augments.json`: `600` Einträge (`summaryDescription` bei `600/600` leer).
+  * `cdragon/arena/en_us.json`: `225` Einträge (auch auf PBE fehlen `Titan's Resolve` / `1000+`-Kiwi-Augments: `PBE legacy titan count: 0`).
+  * `game/en_us/data/menu/en_us/lol.stringtable.json`: `139.980` Einträge (enthält u. a. `kiwi_augment_*`, `kiwi_*`, `cherry_*`, `augment_*` mit `_summary` / `_description` / `_tooltip`).
+* **Match-Aufschlüsselung über `600` Augments:**
+  * Vorher (`legacyById` allein): **`225` gefüllt / `375` leer** (`37,5 %`).
+  * Durch `legacyByName` (ID-Offsets wie `1205 ADAPt` $\leftrightarrow$ `205`, `1002 Apex Inventor` $\leftrightarrow$ `2`): **`+115`** Treffer.
+  * Durch `lol.stringtable.json` (`buildStringtableLookup` + `findStringtableAugmentDescription`): **`+236`** Treffer (`260` fehlten in `arena/en_us.json`).
+  * Nachher (`buildArenaStaticData` live): **`576` gefüllt / `24` leer** (**`96,0 %`**, **`+351`** neu aufgelöste Beschreibungen).
+* **Referenzbeispiel `Titan's Resolve` (ID `1001`, `augmentNameId: "ARAM_ImTheJuggernaut"`, `kPrismatic`):**
+  * Aufgelöster Text: *"Gain stacks when taking or dealing damage. As you gain stacks, gain Adaptive Force, Armor, Magic Resist, Size, and Tenacity."*
+* **Beispiele der `24` verbleibenden leeren Einträge:** `90` (`Vengeance`), `397` (`Got That Dog In Em`), `1409` (`Poro Blaster`), `2046` (`Poro Stampede`), `2055` (`Multishot`), `2080` (`Snowblast`), `2140`/`2141`/`2143`/`2157`, `3048`, `3159`/`3170`/`3171`/`3172`.

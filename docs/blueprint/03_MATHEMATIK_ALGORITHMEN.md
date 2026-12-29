@@ -306,7 +306,9 @@ $$
   * `early_split`: Basis-Skill $\neq$ `firstMaxSlot` erreicht Rank `2..4` mit mindestens einem freiwilligen Rank-Up (`ranksBefore[firstMaxSlot] < Math.min(5, Math.ceil(level / 2))`) vor `firstMaxLevel` → Badge `{pausedRank}× {candidate} → {firstMaxSlot} MAX` (UI: `Max`), Pivot-Level markiert.
   * `4/4/1`-Split-Fallback: Wenn bis Lv 10–11 kein Basis-Skill Rank 5 erreicht und `ranks.R < 3`, gilt der letzte Rank-4-Skill als `firstMaxSlot`.
   * `early_double` (sekundär): 2. Punkt in einen Basis-Skill auf Lv 3 vor Freischalten des 3. Basis-Skills auf Lv 4 → Badge `2× {slot} @ LV3`.
-* **`skillMaxOrders` & `resolveActiveSkillOrderView` (`item-builds.ts`, `skillOrder.ts`, `ChampionBuildsView.tsx`):** Bis zu `MAX_SKILL_MAX_ORDERS = 3` distinct Max Orders, jede gepaart mit eigener passender `earlySkillOrder`. Frontend-Anzeige-Gates für Alternativen: `MIN_ALT_SKILL_MAX_PICKRATE = 0.05`, `MIN_ALT_SKILL_MAX_GAMES = 100`, WR-Highlight ab `SIGNIFICANT_ALT_SKILL_WR_GAIN = 0.01` (`+1.0 pp`).
+* **`skillMaxOrders` & `resolveActiveSkillOrderView` (`item-builds.ts`, `skillOrder.ts`, `ChampionBuildsView.tsx`):** Bis zu `MAX_SKILL_MAX_ORDERS = 3` distinct Max Orders, jede gepaart mit eigener passender `earlySkillOrder` (`findBestSkillSequenceInRows`). Matching-Kaskade in `doesSkillSequenceMatchMaxOrder` / `inferSkillOrderFromSequence`: (1) `full`-Match (`firstMax === order[0]` **und** `secondHint === order[1]` falls eindeutig; Udyr `R`-Stance zählt bei `counts.R === 5` bzw. `>= 3` ebenfalls als gültige `firstMax`/`secondHint`), (2) `first`-Match (`firstMax === order[0]`), (3) sonst `undefined` statt widersprüchlicher Sequenz. `resolveActiveSkillOrderView` schützt im Frontend auch Legacy-Datasets (blendet `snapshot.earlySkillOrder` bei Nicht-Übereinstimmung aus und zeigt es erst bei Klick auf die passende `Alt Max`-Order).
+  * *Verifiziertes Live-Audit (`16.24.1`, `v1.5.4`, vor Scraper-Fix):* **12 / 859** SR First-Max-Widersprüche (u. a. **Shaco JGL** `110.053g`: `W>E>Q` `36.5% / 54.2% WR` vs. `Lv 1–11 = E>Q>W` `26.5% / 49.5% WR`; **Kog'Maw MID** `12.486g`: `W>E>Q` `41.8% / 54.0% WR` vs. `Lv 1–11 = E>Q>W` `29.8% / 51.0% WR`; Rammus SUP `1.991g`, Alistar TOP `1.646g`, Nasus SUP `1.290g`, Volibear SUP `582g`, Rek'Sai MID `503g`, Udyr BOT `169g` mit `R_count=1`, Kennen JGL `126g`, Thresh JGL `111g`, Anivia JGL `32g`, Lulu JGL `31g` — *Udyr TOP/MID/SUP/ARAM hatten `R_count=6` und stimmten überein!*), **14** SR Second-Max-Inversionen (u. a. **Urgot** auf allen 5 Rollen: `W>Q>E` `56.0% / 53.8% WR` vs. `E-W-Q-W-W-R-W-E-W-E-R`), **0 / 173** echte ARAM First-Max-Widersprüche.
+  * Frontend-Anzeige-Gates für Alternativen: `MIN_ALT_SKILL_MAX_PICKRATE = 0.05`, `MIN_ALT_SKILL_MAX_GAMES = 100`, WR-Highlight ab `SIGNIFICANT_ALT_SKILL_WR_GAIN = 0.01` (`+1.0 pp`).
 
 ## 4.11 Lokale Match-Phasen-Erkennung, Live-Spell-Mapping, Runen-Matching & Unabhängige Rollen-Anteile
 
@@ -400,6 +402,54 @@ Defensives Parsing via `#[serde(default)]` und `Option<...>` in `RawAllGameData`
 * **`rawGameMode`/`mapId`-Fallbacks:** `queue.gameMode` → `map.gameMode` → `gameData.game.gameMode` (leere `""` ignoriert); `map.id` → `queue.mapId`.
 * **`pickType`-Normalisierung & Ableitung:** `normalize_pick_type` mappt Riot-Strategie-Strings (inkl. `*PickStrategy`, `SimulPickStrategy`, `RandomPickStrategy`) auf `"BLIND_PICK" | "DRAFT_MODE" | "TOURNAMENT_DRAFT" | "ALL_RANDOM"`. Priorität: `/lol-lobby/v2/lobby` (`gameConfig.pickType`) → Gameflow (`gameData.game.pickType` / `gameData.queue.gameTypeConfig.pickMode`) → `derive_pick_type_from_queue_id` (`3100|3200 → BLIND_PICK`, `3110|3210 → DRAFT_MODE`, `3120|3220 → ALL_RANDOM`, `3130|3230 → TOURNAMENT_DRAFT`). `needs_lobby_fallback` feuert in leerer `Lobby`, bei Custom-/bekannten Custom-Queues (`Lobby|ChampSelect|GameStart|InProgress`) und bei `queue_id <= 0` (`Lobby|ChampSelect`) solange `pickType` fehlt.
 * **Idle-Phase & `benchChampions`:** `phase == "None"` (oder leere `Lobby` ohne Queue/Mode/Map) → `resolvedMode: null`. `normalize_champ_select_session` synchronisiert `benchEnabled`, `benchChampions` und `benchChampionIds` defensiv, filtert `<= 0` und behält strikt die Einfüge-Reihenfolge bei.
+
+## 4.13 Persistente `buildSelection`-Zustandsmaschine & Draft-History-Archiv-Mathematik (`v1.5.2` / `v1.5.4`)
+
+### A) `buildSelection`-Identity & Live-Reconciliation (`apps/frontend/src/utils/buildSelection.ts`)
+* **Primitiver Identity-Key:**
+  $$
+  k_{\text{id}} = \text{mode} + \text{":"} + (\text{championKey} \mathbin{??} \text{"none"}) + \text{":"} + (\text{role} \mathbin{??} \text{"none"})
+  $$
+* **State-Felder:** `identityKey`, `selectedRunePage`, `selectedSummoner`, `selectedSkillMaxIndex`, `manualRuneSelected`, `manualSummonerSelected`, `liveRuneAppliedKey`, `liveSpellAppliedKey`.
+* **Invariants beim Polling (`reconcileLiveBuildSelection`):**
+  * Identischer `identityKey` → keine Rücksetzung; `manualRuneSelected` / `manualSummonerSelected` sperren automatische Live-Überschreibungen dauerhaft (auch wenn Live-API-Payloads verzögert nach Champ-Select-Start eintreffen).
+  * `preserveEquippedSelection = true` (Loading / In-Game für `displayedTarget.isSelf`) hält `"equipped"` und `live*AppliedKey` auch über kurze Live-API-Misses stabil; Rückkehr in Champ Select (`false`) setzt unmanuell auf `0`.
+  * Referenz-Stabilität: unveränderter Zustand gibt exakt `state` zurück (`nextState === state`), sodass SolidJS keine Re-Renders triggert.
+  * `selectedSkillMaxIndex` bleibt über sämtliche Live-Polls unverändert und resettet ausschließlich bei Wechsel von `identityKey` (oder `resetBuildState()`).
+
+### B) Entkoppelte Draft-History-Archiv-Zähler (`packages/core/src/draft/history.ts`)
+* **Separates Cap pro Modus:** `MAX_HISTORY_ENTRIES_PER_MODE = 100` (SR & ARAM getrennt gecappt, damit ein Modus den anderen nicht verdrängt; Legacy-Konstante `MAX_DRAFT_HISTORY_ENTRIES = 200` bleibt exportiert).
+* **Archiv-Faltung bei Verdrängung (`pruneModeEntriesWithArchive`):** Wird ein entschiedenes Match (`result ∈ {"win", "loss"}`) hinter Rang `100` seines Modus verdrängt, wird es genau einmal in `ArchivedHistoryStats` (`overall`, `aboveOrEqual50` für `draftScore >= 50`, `below50` für `draftScore < 50`) addiert (`foldEntryIntoArchivedStats`). Unentschiedene `pending`/`null`-Einträge werden verworfen, ohne die Zähler zu verzerren.
+* **Exakte Lifetime-Winrates (`computeDraftHistoryStats(entries, archived)` & `computeSimpleWinLossStats(entries, archived?.overall)`):**
+  $$
+  W_g = W_{g,\text{archived}} + \sum_{e \in \text{decided}_g} \mathbf{1}[e.\text{result} = \text{"win"}], \qquad
+  L_g = L_{g,\text{archived}} + \sum_{e \in \text{decided}_g} \mathbf{1}[e.\text{result} = \text{"loss"}], \qquad
+  \text{WR}_g = \begin{cases} 100 \cdot \dfrac{W_g}{W_g + L_g} & \text{falls } W_g + L_g > 0 \\ 0 & \text{sonst} \end{cases}
+  $$
+  *(Ergebnis: Auch bei `300+` gespielten Matches bleiben `Overall`, `Favored ≥50%` und `Underdog <50%` über alle je entschiedenen Matches exakt, während die gespeicherte Liste schlank bei je max. `100` Einträgen bleibt.)*
+* **Lokaler Champion (`extractGameflowLocalChampionKey` / `extractLocalChampionKeyFromPlayers`):** Matcht `puuid` (primär) bzw. `summonerId > 0` gegen `gameflow.gameData.{teamOne,teamTwo}` oder Post-Game-`participants`.
+
+## 4.14 Einheitliche Scaling Curve (`scalingCurve.ts`) & 50%-Breakpoint-Interpolation (`v1.6.0`+)
+
+Zentrale Utility `apps/frontend/src/utils/scalingCurve.ts` (konsumiert von `ScalingChart.tsx`, `PowerCurveCard.tsx`, `MatchBriefCard.tsx`, `DraftHistoryView.tsx` und `draftCardCanvas.ts` — ersetzt alte `"0-20"`-Rohlabels durch einheitliche menschenlesbare Zeit-Buckets):
+* **Bucket-Mittelpunkte (`SCALING_BUCKET_META`):**
+  $$
+  t = [17.5,\; 22.5,\; 27.5,\; 32.5,\; 37.5]\text{ min}
+  $$
+  mit Kurzlabels **`<20m`**, **`20–25m`**, **`25–30m`**, **`30–35m`**, **`35m+`** (Tooltiptitel: `Early (<20 min)`, `20–25 min`, `25–30 min`, `30–35 min`, `Late (35+ min)`).
+* **Exakte lineare 50%-Nulldurchgangs-Interpolation (`analyzeScalingCurve`):**
+  Für zwei benachbarte Punkte mit Vorzeichenwechsel ($\text{EPS} = 10^{-6}$, Plateaus auf exakt `50%` werden ohne Doppelzählung über den Plateau-Mittelpunkt `(zeroStartIdx + (i - 1)) / 2` aufgelöst):
+  $$
+  \tau = \frac{50 - y_0}{y_1 - y_0}, \qquad
+  \text{indexPos} = i_0 + \tau (i_1 - i_0), \qquad
+  m = t_{i_0} + \tau (t_{i_1} - t_{i_0})
+  $$
+  mit Label `~${Math.round(m)}m` und Richtung `"up"` bzw. `"down"`.
+* **Badge-Ableitung & Farbtöne (`getScalingBadgeClasses`):**
+  * `0` Kreuzungen: `Even all game` (`neutral`), `Ahead all game` (`positive`, blau) oder `Behind all game` (`danger`, rot, `peakLabel: Best <Bucket>`).
+  * `1` Kreuzung: `Outscaled ~XXm` (`down`, `danger`) oder `Outscales ~XXm` (`up`, `positive`).
+  * `2` Kreuzungen: `Strong ~A–Bm · Outscaled ~Bm` (`up → down`, `mixed`, amber) oder `Dip ~A–Bm · Outscales ~Bm` (`down → up`, `positive`).
+  * $\ge 3$ Kreuzungen: `Swings · Outscales/Outscaled ~XXm` (`mixed`).
 
 ---
 
