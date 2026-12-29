@@ -16,13 +16,13 @@ Treat blueprint updates as part of **Definition of Done**. You MUST update the a
 - New or modified features, UI flows, schemas, or Tauri/LCU commands (`04_FEATURES.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
 - Changes to math, statistical analysis, algorithms, or data models in `packages/core` (`03a_MATHEMATIK_SR_DRAFT.md`, `03b_MATHEMATIK_BUILDS_MODES.md`)
 - Non-trivial bug fixes — log symptom, root cause, fix, and regression guard as the next `BUG-xxx` (`06_BUG_GRAVEYARD.md`)
-- Architecture, build/tooling, dependency, or design decisions — log as the next `ADR-xxx` including rejected alternatives (`02_ARCHITEKTUR_BUILD.md`, `05_ADRS_DESIGN.md`)
-- Changes to Sacred Invariants, metadata/changelog, known limitations, or roadmap items (`01_META_OVERVIEW_INVARIANTEN.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
+- Architecture, build/tooling, dependency, or design decisions — log as the next `ADR-xxx` including rejected alternatives (`02_ARCHITECTURE_BUILD.md`, `05_ADRS_DESIGN.md`)
+- Changes to Sacred Invariants, metadata/changelog, known limitations, or roadmap items (`01_META_OVERVIEW_INVARIANTS.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
 
 ### 3. Update & Re-Index Protocol
 - **Token-Efficient Style:** Write all blueprint entries in terse, factual **English** (telegraphic bullet points, no filler prose, exact formulas/constants/file paths). Keep Markdown tables compact with single-space cell padding (`| A | B |`, no alignment padding).
 - Never shorten, summarize, or delete existing blueprint details when editing a module.
-- If any of the Sacred Invariants change, update BOTH `docs/blueprint/01_META_OVERVIEW_INVARIANTEN.md` AND the verbatim copy in `docs/blueprint/00_CORE_INDEX.md`.
+- If any of the Sacred Invariants change, update BOTH `docs/blueprint/01_META_OVERVIEW_INVARIANTS.md` AND the verbatim copy in `docs/blueprint/00_CORE_INDEX.md`.
 - After ANY edit to files inside `docs/blueprint/`, ALWAYS rebuild the index:
   - Run `python scripts/rebuild_blueprint_index.py` (or `py scripts/rebuild_blueprint_index.py`).
   - **Windows environment note:** If `python` in `PATH` hits the blocked WindowsApps Store alias, invoke `$env:LOCALAPPDATA\Programs\Python\Python313\python.exe scripts/rebuild_blueprint_index.py`.
