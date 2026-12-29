@@ -20,12 +20,14 @@ Treat blueprint updates as part of **Definition of Done**. You MUST update the a
 - Changes to Sacred Invariants, metadata/changelog, known limitations, or roadmap items (`01_META_OVERVIEW_INVARIANTEN.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
 
 ### 3. Update & Re-Index Protocol
+- **Token-Efficient Style:** Write all blueprint entries in terse, factual **English** (telegraphic bullet points, no filler prose, exact formulas/constants/file paths). Keep Markdown tables compact with single-space cell padding (`| A | B |`, no alignment padding).
 - Never shorten, summarize, or delete existing blueprint details when editing a module.
 - If any of the Sacred Invariants change, update BOTH `docs/blueprint/01_META_OVERVIEW_INVARIANTEN.md` AND the verbatim copy in `docs/blueprint/00_CORE_INDEX.md`.
 - After ANY edit to files inside `docs/blueprint/`, ALWAYS rebuild the index:
   - Run `python scripts/rebuild_blueprint_index.py` (or `py scripts/rebuild_blueprint_index.py`).
   - **Windows environment note:** If `python` in `PATH` hits the blocked WindowsApps Store alias, invoke `$env:LOCALAPPDATA\Programs\Python\Python313\python.exe scripts/rebuild_blueprint_index.py`.
 - In your final summary to the user, explicitly state which `docs/blueprint/` files were updated and confirm the index was rebuilt (or state why the Fast Path / no blueprint update applied).
+
 
 ## Build, Lint, and Test Commands
 

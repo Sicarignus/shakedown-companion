@@ -8,7 +8,7 @@
 5. **Nach Änderungen an Modul-Dateien** den Auto-Index mit `python scripts/rebuild_blueprint_index.py` neu generieren.
 
 ## Executive Overview & Tech-Stack
-- **Produkt:** Shakedown (`com.shakedown.app`), App-Version `1.6.2` (Monorepo `3.3.1`, Blueprint `1.6.10` vom `2026-12-29`), native Windows-Desktop-Companion-App für League of Legends (ohne Overwolf-Bloat, ohne externen Riot API Key).
+- **Produkt:** Shakedown (`com.shakedown.app`), App-Version `1.6.2` (Monorepo `3.3.1`, Blueprint `1.6.11` vom `2026-12-29`), native Windows-Desktop-Companion-App für League of Legends (ohne Overwolf-Bloat, ohne externen Riot API Key).
 - **Modi:** Summoner's Rift (`400/420/440/700`, Custom `3100–3140` inkl. All Random Hybrid `3120`, `PRACTICETOOL`), Classic ARAM (`450/720`, Custom `3200–3230`), Arena 3v3 (`1700/1710/1750`, 6×3 Spieler).
 - **Workflow:** Offline-Scraper (`apps/dataset`, GitHub Cron `"37 */2 * * *"` → Orphan-Branch `datasets`) → Live-LCU-Champ-Select (`Draft`) → Loading (`Analysis` in SR, `Builds` in Arena/ARAM Manual) → In-Game (`Builds` via `127.0.0.1:2999/liveclientdata/allgamedata`) → Post-Game (`History` / `eog-stats-block`).
 - **Stack:** `bun@1.3.6` + `turbo@^2.8.1` + `typescript@^5.9.3` | Frontend: `solid-js@^1.9.11`, `vite@^7.3.1`, `tailwindcss@^4.1.18`, `@kobalte/core`, `@tanstack/solid-{query,table,virtual}`, `chart.js@^4.5.1` | Desktop: Tauri v2 (`tauri 2.12.7`, CLI `^2.13.1`, Rust 2021, `reqwest 0.13.1`, `plugin-updater 2.14.1`, `plugin-process 2.4.0`, `plugin-window-state 2.5.0`, `plugin-opener 2.5.3`) | Validation: `tools/validation/` (`bun:sqlite`, 0 npm-Deps).
@@ -53,82 +53,86 @@
 
 | Datei | Größe (KB) | Enthaltene Themen & Schlüsselbegriffe | Wann lesen? |
 | :--- | ---: | :--- | :--- |
-| `01_META_OVERVIEW_INVARIANTEN.md` | 46.12 KB | Präambel, KI-Briefing, Metadaten, Changelog (`v1.0.0`–`v1.6.8`), Workflow, alle 21 Sacred Invariants | Historischer Kontext, Versionsstand, Release-/Branch-Herkunft |
-| `02_ARCHITEKTUR_BUILD.md` | 51.50 KB | Tech-Stack, Dateibaum, Datenflüsse, Setup/Build/Tests, `.env`, Queue-1750-Diagnose, Release-/Dataset-/Updater-Pipeline | Neue Dateien, IPC/LCU/Tauri, Build, CI, Signing, Env |
-| `03_MATHEMATIK_ALGORITHMEN.md` | 52.39 KB | Glossar, Bayesian Shrinkage, Arena Boot-/Anvil-Strip & Trio-Synergie, 30D-Blend, Queue-1750, SR-Stage-11 (`N=51.076`), `tools/validation/`, `ep=build-itemset`, Skill-Anomalien, ARAM Benchmaxxing | Formeln, Scoring, Builds, Runen, Matching, Scraping |
-| `04_FEATURES.md` | 21.54 KB | Vollständiger Feature-Katalog (Ist-Zustand `#1–#45`), Status-Tags, Dateien & Edge Cases | Feature-Checks, Scope-Klärung, Duplikate vermeiden |
-| `05_ADRS_DESIGN.md` | 36.38 KB | `ADR-001`–`ADR-050`: Entscheidungen, Begründungen & verworfene Alternativen | Vor Architektur-, Datenquellen-, UI-/Scoring-Entscheidungen |
-| `06_BUG_GRAVEYARD.md` | 29.33 KB | `BUG-001`–`BUG-050`: Symptom, Root Cause, Fix & Regressionsschutz | Debugging (LCU, Live-Client, Reaktivität, Datasets, Tauri) |
-| `07_UI_TEST_ROADMAP_SCHEMAS.md` | 39.66 KB | Obsidian-Tokens, Layouts, UI-Zustandsmatrix, Tests, Grenzen, Roadmap & JSON-/SQLite-Schemata (`11.1–11.6`) | UI/CSS/Canvas, Tests, Limits, offene Tasks, Payloads |
+| `01_META_OVERVIEW_INVARIANTEN.md` | 49.80 KB | Präambel, KI-Briefing, Metadaten, Changelog (`v1.0.0`–`v1.6.11`), Workflow, 21 Sacred Invariants + §1.3 Domain/Policy | Historischer Kontext, Versionsstand, Release-/Branch-Herkunft |
+| `02_ARCHITEKTUR_BUILD.md` | 63.98 KB | Tech-Stack, Dateibaum, Datenflüsse, Setup/Build/Tests, `.env`, Queue-1750-Diagnose, Release-/Dataset-/Updater-Pipeline | Neue Dateien, IPC/LCU/Tauri, Build, CI, Signing, Env |
+| `03_MATHEMATIK_ALGORITHMEN.md` | 96.95 KB | Glossar, Bayesian Shrinkage, Arena Boot-/Anvil-Strip & Trio-Synergie, 30D-Blend, Queue-1750, SR-Stage-11 (`N=51.076`), `tools/validation/`, `ep=build-itemset`, Skill-Anomalien, ARAM Benchmaxxing | Formeln, Scoring, Builds, Runen, Matching, Scraping |
+| `04_FEATURES.md` | 22.75 KB | Vollständiger Feature-Katalog (Ist-Zustand `#1–#49`), Status-Tags, Dateien & Edge Cases | Feature-Checks, Scope-Klärung, Duplikate vermeiden |
+| `05_ADRS_DESIGN.md` | 52.89 KB | `ADR-001`–`ADR-072`: Entscheidungen, Begründungen & verworfene Alternativen | Vor Architektur-, Datenquellen-, UI-/Scoring-Entscheidungen |
+| `06_BUG_GRAVEYARD.md` | 41.92 KB | `BUG-001`–`BUG-077`: Symptom, Root Cause, Fix & Regressionsschutz | Debugging (LCU, Live-Client, Reaktivität, Datasets, Tauri) |
+| `07_UI_TEST_ROADMAP_SCHEMAS.md` | 55.67 KB | Obsidian-Tokens, Layouts, UI-Zustandsmatrix, Tests, Grenzen, Roadmap & JSON-/SQLite-Schemata (`11.1–11.9`) | UI/CSS/Canvas, Tests, Limits, offene Tasks, Payloads |
 
 <!-- AUTO-INDEX:START -->
-## Auto-generierter Detail-Index (7 Module, 276.92 KB gesamt)
+## Auto-generierter Detail-Index (7 Module, 383.96 KB gesamt)
 *(Automatisch via `python scripts/rebuild_blueprint_index.py` — nicht manuell editieren.)*
 
-### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 43)
-**`01_META_OVERVIEW_INVARIANTEN.md`** (46.12 KB):
+### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 46)
+**`01_META_OVERVIEW_INVARIANTEN.md`** (49.80 KB):
 - L14 `##` 0.1 Projekt-Metadaten
 - L29 `##` 0.2 Changelog-Tabelle
-- L68 `##` 1.1 Zweck, Kernproblem & End-to-End-Workflow
-- L86 `##` 1.2 Sacred Invariants (Do-Not-Break-Regeln)
-**`02_ARCHITEKTUR_BUILD.md`** (51.50 KB):
+- L69 `##` 1.1 Zweck, Kernproblem & End-to-End-Workflow
+- L87 `##` 1.2 Sacred Invariants (Do-Not-Break-Regeln)
+- L122 `##` 1.3 Domain, Policy & External API Constraints
+**`02_ARCHITEKTUR_BUILD.md`** (63.98 KB):
 - L3 `##` 2.1 Vollständiger Tech-Stack
 - L61 `##` 2.2 Projektstruktur (Ordner & Schlüsseldateien)
-- L243 `##` 2.3 Systemarchitektur & Datenflüsse
-- L333 `##` 3.1 Voraussetzungen (Leerer Rechner)
-- L344 `##` 3.2 Lokales Setup, Entwicklung & Tests
-- L410 `##` 3.3 Environment-Variablen (`.env`-Schema)
-- L426 `##` 3.4 Live-LCU-Diagnoseskript (Queue-1750-Debugging)
-- L449 `##` 3.5 Zweistufiger Release-, Dataset- & Auto-Updater-Prozess
-**`03_MATHEMATIK_ALGORITHMEN.md`** (52.39 KB):
+- L245 `##` 2.3 Systemarchitektur & Datenflüsse
+- L335 `##` 3.1 Voraussetzungen (Leerer Rechner)
+- L347 `##` 3.2 Lokales Setup, Entwicklung & Tests
+- L413 `##` 3.3 Environment-Variablen (`.env`-Schema)
+- L429 `##` 3.4 Live-LCU-Diagnoseskript (Queue-1750-Debugging)
+- L452 `##` 3.5 Zweistufiger Release-, Dataset- & Auto-Updater-Prozess
+- L498 `##` 3.6 Manifest, IPC, Caching & Tooltip Architecture Contracts
+**`03_MATHEMATIK_ALGORITHMEN.md`** (96.95 KB):
 - L3 `##` 4.1 Variablen- und Einheiten-Glossar
 - L22 `##` 4.2 Bayesian Shrinkage für Arena-Metriken
 - L59 `##` 4.3 Arena Core-Build-Aggregation (Boot- & Anvil-Stripping)
-- L77 `##` 4.4 Arena Trio-Synergie & `Best Pick` (`computeArenaTrioSynergyScore`)
-- L115 `##` 4.5 Automatischer 30-Tage-Build-Blend (`resolveArenaBuild` & `blendArenaBuildSnapshots`)
-- L123 `##` 4.6 Deterministische Queue-1750-Trio-Auflösung (`selectArenaLocalSubteam`)
-- L133 `##` 4.7 Hover-/Lock-/Bravery-Prioritätsautomat & Smart-Situational-Filter
-- L148 `##` 4.8 Kalibrierte 5v5 SR Draft-Engine & Game-Length-Kurve (Stage 11, Validiert auf $N = 51.076$)
-- L184 `##` 4.9 Validierungs-Methodik, 1-Hop Active Seeding & Bonus-Analysen A–D (`tools/validation/`)
-- L273 `##` 4.10 Empirische SR/ARAM Item-Builds, Runen, Summoners & Skill-Anomalien (Stages 4A–12)
-- L313 `##` 4.11 Lokale Match-Phasen-Erkennung, Live-Spell-Mapping, Runen-Matching & Unabhängige Rollen-Anteile
-- L352 `##` 4.12 Classic ARAM Pipeline, Benchmaxxing-Mathematik, SR All Random Hybrid & Custom-Game-Allowlist (`v1.5.0`)
-- L406 `##` 4.13 Persistente `buildSelection`-Zustandsmaschine & Draft-History-Archiv-Mathematik (`v1.5.2` / `v1.5.4`)
-- L432 `##` 4.14 Einheitliche Scaling Curve (`scalingCurve.ts`) & 50%-Breakpoint-Interpolation (`v1.6.0`+)
-**`04_FEATURES.md`** (21.54 KB):
+- L102 `##` 4.4 Arena Trio-Synergie & `Best Pick` (`computeArenaTrioSynergyScore`)
+- L146 `##` 4.5 Automatischer 30-Tage-Build-Blend (`resolveArenaBuild` & `blendArenaBuildSnapshots`)
+- L168 `##` 4.6 Deterministische Queue-1750-Trio-Auflösung (`selectArenaLocalSubteam`)
+- L185 `##` 4.7 Hover-/Lock-/Bravery-Prioritätsautomat & Smart-Situational-Filter
+- L205 `##` 4.8 Kalibrierte 5v5 SR Draft-Engine & Game-Length-Kurve (Stage 11, Validiert auf $N = 51.076$)
+- L315 `##` 4.9 Validierungs-Methodik, 1-Hop Active Seeding & Bonus-Analysen A–D (`tools/validation/`)
+- L404 `##` 4.10 Empirische SR/ARAM Item-Builds, Runen, Summoners & Skill-Anomalien (Stages 4A–12)
+- L471 `##` 4.11 Lokale Match-Phasen-Erkennung, Live-Spell-Mapping, Runen-Matching & Unabhängige Rollen-Anteile
+- L515 `##` 4.12 Classic ARAM Pipeline, Benchmaxxing-Mathematik, SR All Random Hybrid & Custom-Game-Allowlist (`v1.5.0`)
+- L569 `##` 4.13 Persistente `buildSelection`-Zustandsmaschine & Draft-History-Archiv-Mathematik (`v1.5.2` / `v1.5.4`)
+- L602 `##` 4.14 Einheitliche Scaling Curve (`scalingCurve.ts`) & 50%-Breakpoint-Interpolation (`v1.6.0`+)
+**`04_FEATURES.md`** (22.75 KB):
 - L1 `#` 5. Feature-Katalog (Ist-Zustand)
-**`05_ADRS_DESIGN.md`** (36.38 KB):
+**`05_ADRS_DESIGN.md`** (52.89 KB):
 - L1 `#` 6. Design Choices & Architectural Decision Records (ADRs)
-**`06_BUG_GRAVEYARD.md`** (29.33 KB):
+**`06_BUG_GRAVEYARD.md`** (41.92 KB):
 - L1 `#` 7. Bugfix-Chronik & Gotchas („Bug Graveyard“)
-**`07_UI_TEST_ROADMAP_SCHEMAS.md`** (39.66 KB):
+**`07_UI_TEST_ROADMAP_SCHEMAS.md`** (55.67 KB):
 - L3 `##` 8.1 Design-Tokens & Obsidian-Dark-System
-- L20 `##` 8.2 Layout-Spezifikationen
-- L59 `##` 8.3 Vollständige UI-Zustandsmatrix
-- L75 `##` 9.1 Verifizierte Test-Suite (Stand `v1.6.2` + `stage-11` auf `main` + `tools/validation/` in `stash@{0}`)
-- L115 `##` 9.2 Bekannte Grenzen & Limitierungen
-- L135 `#` 10. Roadmap & Next Steps
-- L159 `##` 11.1 Lolalytics Arena Qwik-JSON (Live-Scan `jayce` & `smolder`)
-- L167 `##` 11.2 LCU `/lol-champ-select/v1/session` in Queue `1750` (Realer Live-Befund)
-- L173 `##` 11.3 Validation-Toolkit SQLite-Schema (`tools/validation/src/db.ts`, WAL-Mode)
-- L180 `##` 11.4 `patch-16-24` Snapshot-Manifest (`tools/validation/data/patch-16-24/snapshot/manifest.json`)
-- L198 `##` 11.5 `item-builds.json` & `static-game-data.json` Schema-Referenz (`packages/core/src/builds/types.ts`)
-- L256 `##` 11.6 ARAM-Dataset-, `modeMeta`-, `benchChampions`- & `LiveGameSnapshot`-Verträge (`v1.5.0`+)
-- L326 `##` 11.7 `StoredDraftHistoryV2` & `ArchivedHistoryStats` (`DraftHistoryContext.tsx`, `history.ts`, `v1.5.4`)
-- L354 `##` 11.8 CDragon Augment-Quellen-Audit (Live-Stand `v1.6.2`, `2026-12-28`)
+- L23 `##` 8.2 Layout-Spezifikationen
+- L69 `##` 8.3 Vollständige UI-Zustandsmatrix
+- L87 `##` 9.1 Verifizierte Test-Suite (Stand `v1.6.2` + `stage-11` auf `main` + `tools/validation/` in `stash@{0}`)
+- L127 `##` 9.2 Bekannte Grenzen & Limitierungen
+- L157 `#` 10. Roadmap & Next Steps
+- L193 `##` 11.1 Lolalytics Arena Qwik-JSON (Live-Scan `jayce` & `smolder`)
+- L202 `##` 11.2 LCU `/lol-champ-select/v1/session` in Queue `1750` (Realer Live-Befund)
+- L210 `##` 11.3 Validation-Toolkit SQLite-Schema (`tools/validation/src/db.ts`, WAL-Mode)
+- L217 `##` 11.4 `patch-16-24` Snapshot-Manifest (`tools/validation/data/patch-16-24/snapshot/manifest.json`)
+- L235 `##` 11.5 `item-builds.json` & `static-game-data.json` Schema-Referenz (`packages/core/src/builds/types.ts`)
+- L293 `##` 11.6 ARAM-Dataset-, `modeMeta`-, `benchChampions`- & `LiveGameSnapshot`-Verträge (`v1.5.0`+)
+- L363 `##` 11.7 `StoredDraftHistoryV2`, `DraftHistoryEntry` & `ArchivedHistoryStats` (`DraftHistoryContext.tsx`, `history.ts`, `v1.5.4`)
+- L411 `##` 11.8 CDragon Augment-Quellen-Audit (Live-Stand `v1.6.2`, `2026-12-28`)
+- L425 `##` 11.9 Arena Output Schemas & `ArenaTrioMeta` IPC Contract (`apps/frontend/src/types/Arena.ts`, `apps/dataset/src/arena.ts`)
 
-### ADR-IDs (58)
+### ADR-IDs (72)
 **`05_ADRS_DESIGN.md`:**
-- `ADR-001`:L3 · `ADR-002`:L9 · `ADR-003`:L14 · `ADR-004`:L21 · `ADR-005`:L26 · `ADR-006`:L31 · `ADR-007`:L36 · `ADR-008`:L41
-- `ADR-009`:L44 · `ADR-010`:L48 · `ADR-011`:L51 · `ADR-012`:L54 · `ADR-013`:L57 · `ADR-014`:L62 · `ADR-015`:L67 · `ADR-016`:L71
-- `ADR-017`:L75 · `ADR-018`:L80 · `ADR-019`:L85 · `ADR-020`:L90 · `ADR-021`:L95 · `ADR-022`:L100 · `ADR-023`:L104 · `ADR-024`:L108
-- `ADR-025`:L112 · `ADR-026`:L116 · `ADR-027`:L120 · `ADR-028`:L124 · `ADR-029`:L128 · `ADR-030`:L133 · `ADR-031`:L137 · `ADR-032`:L141
-- `ADR-033`:L145 · `ADR-034`:L149 · `ADR-035`:L153 · `ADR-036`:L157 · `ADR-037`:L161 · `ADR-038`:L165 · `ADR-039`:L169 · `ADR-040`:L173
-- `ADR-041`:L177 · `ADR-042`:L181 · `ADR-043`:L185 · `ADR-044`:L189 · `ADR-045`:L193 · `ADR-046`:L197 · `ADR-047`:L201 · `ADR-048`:L205
-- `ADR-049`:L209 · `ADR-050`:L213 · `ADR-051`:L217 · `ADR-052`:L222 · `ADR-053`:L227 · `ADR-054`:L232 · `ADR-055`:L237 · `ADR-056`:L242
-- `ADR-057`:L247 · `ADR-058`:L255
+- `ADR-001`:L3 · `ADR-002`:L9 · `ADR-003`:L15 · `ADR-004`:L22 · `ADR-005`:L27 · `ADR-006`:L32 · `ADR-007`:L37 · `ADR-008`:L42
+- `ADR-009`:L45 · `ADR-010`:L49 · `ADR-011`:L52 · `ADR-012`:L55 · `ADR-013`:L58 · `ADR-014`:L63 · `ADR-015`:L68 · `ADR-016`:L72
+- `ADR-017`:L76 · `ADR-018`:L81 · `ADR-019`:L86 · `ADR-020`:L91 · `ADR-021`:L96 · `ADR-022`:L101 · `ADR-023`:L105 · `ADR-024`:L109
+- `ADR-025`:L113 · `ADR-026`:L117 · `ADR-027`:L121 · `ADR-028`:L125 · `ADR-029`:L129 · `ADR-030`:L138 · `ADR-031`:L146 · `ADR-032`:L150
+- `ADR-033`:L154 · `ADR-034`:L158 · `ADR-035`:L162 · `ADR-036`:L166 · `ADR-037`:L170 · `ADR-038`:L174 · `ADR-039`:L178 · `ADR-040`:L182
+- `ADR-041`:L186 · `ADR-042`:L190 · `ADR-043`:L194 · `ADR-044`:L198 · `ADR-045`:L202 · `ADR-046`:L206 · `ADR-047`:L210 · `ADR-048`:L214
+- `ADR-049`:L218 · `ADR-050`:L222 · `ADR-051`:L226 · `ADR-052`:L231 · `ADR-053`:L236 · `ADR-054`:L241 · `ADR-055`:L246 · `ADR-056`:L251
+- `ADR-057`:L256 · `ADR-058`:L264 · `ADR-059`:L269 · `ADR-060`:L274 · `ADR-061`:L281 · `ADR-062`:L286 · `ADR-063`:L293 · `ADR-064`:L300
+- `ADR-065`:L305 · `ADR-066`:L311 · `ADR-067`:L316 · `ADR-068`:L321 · `ADR-069`:L328 · `ADR-070`:L335 · `ADR-071`:L344 · `ADR-072`:L351
 
-### BUG-IDs (60)
+### BUG-IDs (77)
 **`06_BUG_GRAVEYARD.md`:**
 - `BUG-001`:L5 · `BUG-002`:L6 · `BUG-003`:L7 · `BUG-004`:L8 · `BUG-005`:L9 · `BUG-006`:L10 · `BUG-007`:L11 · `BUG-008`:L12
 - `BUG-009`:L13 · `BUG-010`:L14 · `BUG-011`:L15 · `BUG-012`:L16 · `BUG-013`:L17 · `BUG-014`:L18 · `BUG-015`:L19 · `BUG-016`:L20
@@ -137,5 +141,7 @@
 - `BUG-033`:L37 · `BUG-034`:L38 · `BUG-035`:L39 · `BUG-036`:L40 · `BUG-037`:L41 · `BUG-038`:L42 · `BUG-039`:L43 · `BUG-040`:L44
 - `BUG-041`:L45 · `BUG-042`:L46 · `BUG-043`:L47 · `BUG-044`:L48 · `BUG-045`:L49 · `BUG-046`:L50 · `BUG-047`:L51 · `BUG-048`:L52
 - `BUG-049`:L53 · `BUG-050`:L54 · `BUG-051`:L55 · `BUG-052`:L56 · `BUG-053`:L57 · `BUG-054`:L58 · `BUG-055`:L59 · `BUG-056`:L60
-- `BUG-057`:L61 · `BUG-058`:L62 · `BUG-059`:L63 · `BUG-060`:L64
+- `BUG-057`:L61 · `BUG-058`:L62 · `BUG-059`:L63 · `BUG-060`:L64 · `BUG-061`:L65 · `BUG-062`:L66 · `BUG-063`:L67 · `BUG-064`:L68
+- `BUG-065`:L69 · `BUG-066`:L70 · `BUG-067`:L71 · `BUG-068`:L72 · `BUG-069`:L73 · `BUG-070`:L74 · `BUG-071`:L75 · `BUG-072`:L76
+- `BUG-073`:L77 · `BUG-074`:L78 · `BUG-075`:L79 · `BUG-076`:L80 · `BUG-077`:L81
 <!-- AUTO-INDEX:END -->
