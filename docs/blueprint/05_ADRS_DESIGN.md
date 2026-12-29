@@ -1,10 +1,10 @@
 # 6. Design Choices & Architectural Decision Records (ADRs)
 
-### ADR-001: `packages/core` bleibt zu 100 % unangetastet
-* **Kontext:** Arena-Features erforderten neue Datenstrukturen, Filter und Sortierlogiken.
-* **Entscheidung:** Alle Arena- und UI-Logik liegt ausschließlich in `apps/frontend` und `apps/dataset`.
-* **Verworfene Alternative:** Erweiterung von `packages/core` — verworfen, um null Risiko für bestehende SR-Core-Verträge zu garantieren.
-> **[KONFLIKT – BITTE PRÜFEN]:** Bestehende Doku sagt: *`packages/core` bleibt zu 100 % unangetastet (Arena-Scope).* | Dieser Chat & realer Code-Stand sagen: *Stage 11 (Commit `25f4215`, bereits auf `main` gemergt in `v1.6.2`) ändert `packages/core` gezielt für die wissenschaftlich validierte SR-5v5-Kalibrierung; Stages 6–12 ergänzten zudem `packages/core/src/builds/*` und `damage-distribution/*`.* – bitte klären, ob ADR-001 explizit auf „Arena-Features, UI-Reworks & `tools/validation/`“ eingegrenzt wird.
+### ADR-001: Frozen SR Core Math & Mode Isolation in `packages/core`
+* **Context:** Non-SR features (Arena 3v3, Classic ARAM), Obsidian UI reworks, and `tools/validation/` required new data structures, filters, and sorting logic without risking regressions in the SR-5v5 draft engine.
+* **Decision (Binding Freeze — Sacred Invariant #1):** The empirically calibrated SR-5v5 draft scoring, calibration, and risk math inside `packages/core` (Stage-11 weights, priors, `scoring.ts`, `calibration.ts`, `analysis.ts`, `risk-level.ts`, `analysis-view.ts`) is **FROZEN / READ-ONLY** — never alter these formulas, weights, or thresholds unless the user explicitly authorizes a recalibration or mathematically proven bugfix. Non-SR modes (Arena, ARAM) remain isolated in `apps/frontend` and `apps/dataset` and must never leak into or modify SR scoring in `packages/core`. Non-math utility/history/schema changes in `packages/core` require explicit task scope and must pass all core unit tests.
+* **Historical Exception:** The Stage-11 calibration (Commit `25f4215`, merged into `main` prior to tag `v1.6.2` `7f0ceab`, validated on $N = 51.076$ matches) was the **only** deliberate, validated exception modifying the SR-5v5 scoring math (alongside shared non-scoring build/damage modules added in Stages 6–12: `packages/core/src/builds/*`, `packages/core/src/damage-distribution/*`). Effective immediately, the freeze applies strictly.
+* **Rejected Alternative:** Allowing ad-hoc Arena/ARAM/UI logic or unvalidated tweaks inside `packages/core` SR scoring — rejected to guarantee zero regression risk to the empirically calibrated SR-5v5 model.
 
 ### ADR-002: Kein Bayesian Shrinkage auf angezeigten SR-Winrates
 * **Kontext:** Arena nutzt Bayesian Shrinkage ($m=80/120$) gegen RNG-Outlier.

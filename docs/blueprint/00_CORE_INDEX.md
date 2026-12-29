@@ -18,8 +18,7 @@
 
 > **ACHTUNG / INVARIANTEN:** Jede der folgenden Regeln ist **nicht verhandelbar**. Zukünftige Refactorings oder Features dürfen keine dieser Invarianten verletzen.
 
-1. **`packages/core` ist schreibgeschützt (`READ-ONLY`):** Sämtliche Arena-Logik, UI-Anpassungen und Scraper-Erweiterungen verbleiben in `apps/frontend` und `apps/dataset`. Keine Änderungen an `packages/core`.
-   > **[KONFLIKT – BITTE PRÜFEN]:** Bestehende Doku sagt: *`packages/core` ist schreibgeschützt (`READ-ONLY`), keine Änderungen an `packages/core` (ursprünglich als Schutzregel während der Arena-3v3-Entwicklung definiert).* | Dieser Chat & realer Code-Stand sagen: *Stage 11 (Commit `25f4215`, bereits auf `main` vor Tag `v1.6.2` `7f0ceab` gemergt) hat `packages/core` gezielt für die 51k-Match-Kalibrierung der 5v5-SR-Draft-Engine geändert (`scoring.ts`, `risk-level.ts`, `Config.ts`, `analysis.ts`, `suggestions.ts`, `analysis-view.ts`). Zudem wurden in Stages 6–12 geteilte Build-/Damage-Module (`packages/core/src/builds/*`, `packages/core/src/damage-distribution/*`) angelegt. Während der Entwicklung von `tools/validation/` und des Obsidian-UI-Reworks galt striktes Read-Only auf `packages/core`.* – bitte klären, ob Invariante 1 künftig präzisiert als „`packages/core` ist für Arena-Features, UI-Reworks und `tools/validation/` read-only; Änderungen an der SR-Scoring-Mathematik erfordern Out-of-Sample-Validierung“ gelten soll.
+1. **Sacred Invariant #1 (Frozen SR Core Math & Mode Isolation):** The empirically calibrated SR-5v5 draft scoring, calibration, and risk math inside `packages/core` (Stage-11 weights, priors, `scoring.ts`, `calibration.ts`, `analysis.ts`, `risk-level.ts`, `analysis-view.ts`) is **FROZEN / READ-ONLY** — agents must NEVER alter these formulas, weights, or thresholds unless the user explicitly authorizes a recalibration or mathematically proven bugfix. Non-SR modes (Arena, ARAM) must remain isolated in `apps/frontend` and `apps/dataset` and never leak into or modify SR scoring in `packages/core`. (Non-math utility/history/schema changes in `packages/core` require explicit task scope and must pass all core unit tests.)
 2. **Niemals `ORDER`/`CHAOS` oder $> 3$ Spieler für das Arena-Trio vertrauen:** In Arena haben Teams im Live Client generische Team-Flags, die Gegner einschließen können. Das Arena-Trio darf **ausschließlich** über verifizierte LCU-`subteamId`, deterministische `cellId`-Blöcke ($\lfloor \text{cellId}/3 \rfloor$ bei 18 Spielern) oder verifizierte Rust-Riot-IDs aufgelöst werden — hart gekappt auf maximal `3` Spieler, mit striktem Fail-Safe auf den lokalen Spieler allein bei jeder Mehrdeutigkeit.
 3. **Keine synthetischen 3-Item-Kombi-Winrates & kein OP.GG-Zweitscraper:** Lolalytics liefert für Arena ausschließlich `builtItemSet3` (`[Boots, Item 1, Item 2]`). Es werden niemals gefälschte 3-Item-Kombi-Winrates aus `item4` generiert und keine zweite Drittanbieter-Quelle (OP.GG, U.GG, MetaSRC) eingebunden.
 4. **Kein Bayesian Shrinkage auf angezeigten SR-Winrates:** Bayesian Shrinkage gilt für Arena-Metriken (Augments, Prismatics, Core Builds, Boots, Situational, Paar-Synergien), **nicht** zur Verfälschung der angezeigten Raw-Winrates in Summoner's Rift. *(Hinweis aus Stage 11: Die interne SR-Draft-Scoring-Engine nutzt weiterhin Empirical-Bayes-Priors `basePriorGames = 180`, `PAIR_RELIABILITY_K_LANE = 500`, `PAIR_RELIABILITY_K_CROSS = 1400` für die 5v5-Logit-Berechnung, während angezeigte Raw-WRs unangetastet bleiben. Ebenso nutzt `apps/dataset/src/item-builds.ts` Bayesian Score $m = 60$ ausschließlich intern zum Ranken des `HIGHEST_WR`-Kandidaten — gespeichert und angezeigt wird stets die echte Raw-Winrate.)*
@@ -52,26 +51,27 @@
 ## Modul-Routing-Tabelle
 
 | Datei | Größe (KB) | Enthaltene Themen & Schlüsselbegriffe | Wann lesen? |
-| :--- | ---: | :--- | :--- |
-| `01_META_OVERVIEW_INVARIANTEN.md` | 49.80 KB | Präambel, KI-Briefing, Metadaten, Changelog (`v1.0.0`–`v1.6.11`), Workflow, 21 Sacred Invariants + §1.3 Domain/Policy | Historischer Kontext, Versionsstand, Release-/Branch-Herkunft |
+|---|---|---|---|
+| `01_META_OVERVIEW_INVARIANTEN.md` | 49.21 KB | Präambel, KI-Briefing, Metadaten, Changelog (`v1.0.0`–`v1.6.11`), Workflow, 21 Sacred Invariants + §1.3 Domain/Policy | Historischer Kontext, Versionsstand, Release-/Branch-Herkunft |
 | `02_ARCHITEKTUR_BUILD.md` | 63.98 KB | Tech-Stack, Dateibaum, Datenflüsse, Setup/Build/Tests, `.env`, Queue-1750-Diagnose, Release-/Dataset-/Updater-Pipeline | Neue Dateien, IPC/LCU/Tauri, Build, CI, Signing, Env |
-| `03_MATHEMATIK_ALGORITHMEN.md` | 96.95 KB | Glossar, Bayesian Shrinkage, Arena Boot-/Anvil-Strip & Trio-Synergie, 30D-Blend, Queue-1750, SR-Stage-11 (`N=51.076`), `tools/validation/`, `ep=build-itemset`, Skill-Anomalien, ARAM Benchmaxxing | Formeln, Scoring, Builds, Runen, Matching, Scraping |
+| `03a_MATHEMATIK_SR_DRAFT.md` | 46.44 KB | Glossar, SR-Stage-11 (`N=51.076`), `tools/validation/`, Match-Phasen/Runen-Matching/Rollen-Anteile, `buildSelection`, Draft-History-Archiv, Scaling Curve (`scalingCurve.ts`) | SR-5v5-Scoring, Kalibrierung, Rollen-Inferenz, History, Scaling |
+| `03b_MATHEMATIK_BUILDS_MODES.md` | 50.51 KB | Bayesian Shrinkage, Arena Boot-/Anvil-Strip & Trio-Synergie, 30D-Blend, Queue-1750, Hover/Lock/Bravery, Smart-Situational, `ep=build-itemset`, Skill-Anomalien, ARAM Benchmaxxing | Arena, Builds, Item-/Runen-/Skill-Extraktion, ARAM |
 | `04_FEATURES.md` | 22.75 KB | Vollständiger Feature-Katalog (Ist-Zustand `#1–#49`), Status-Tags, Dateien & Edge Cases | Feature-Checks, Scope-Klärung, Duplikate vermeiden |
-| `05_ADRS_DESIGN.md` | 52.89 KB | `ADR-001`–`ADR-072`: Entscheidungen, Begründungen & verworfene Alternativen | Vor Architektur-, Datenquellen-, UI-/Scoring-Entscheidungen |
+| `05_ADRS_DESIGN.md` | 53.59 KB | `ADR-001`–`ADR-072`: Entscheidungen, Begründungen & verworfene Alternativen | Vor Architektur-, Datenquellen-, UI-/Scoring-Entscheidungen |
 | `06_BUG_GRAVEYARD.md` | 41.92 KB | `BUG-001`–`BUG-077`: Symptom, Root Cause, Fix & Regressionsschutz | Debugging (LCU, Live-Client, Reaktivität, Datasets, Tauri) |
 | `07_UI_TEST_ROADMAP_SCHEMAS.md` | 55.67 KB | Obsidian-Tokens, Layouts, UI-Zustandsmatrix, Tests, Grenzen, Roadmap & JSON-/SQLite-Schemata (`11.1–11.9`) | UI/CSS/Canvas, Tests, Limits, offene Tasks, Payloads |
 
 <!-- AUTO-INDEX:START -->
-## Auto-generierter Detail-Index (7 Module, 383.96 KB gesamt)
+## Auto-generierter Detail-Index (8 Module, 384.08 KB gesamt)
 *(Automatisch via `python scripts/rebuild_blueprint_index.py` — nicht manuell editieren.)*
 
 ### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 46)
-**`01_META_OVERVIEW_INVARIANTEN.md`** (49.80 KB):
+**`01_META_OVERVIEW_INVARIANTEN.md`** (49.21 KB):
 - L14 `##` 0.1 Projekt-Metadaten
 - L29 `##` 0.2 Changelog-Tabelle
 - L69 `##` 1.1 Zweck, Kernproblem & End-to-End-Workflow
 - L87 `##` 1.2 Sacred Invariants (Do-Not-Break-Regeln)
-- L122 `##` 1.3 Domain, Policy & External API Constraints
+- L121 `##` 1.3 Domain, Policy & External API Constraints
 **`02_ARCHITEKTUR_BUILD.md`** (63.98 KB):
 - L3 `##` 2.1 Vollständiger Tech-Stack
 - L61 `##` 2.2 Projektstruktur (Ordner & Schlüsseldateien)
@@ -82,24 +82,25 @@
 - L429 `##` 3.4 Live-LCU-Diagnoseskript (Queue-1750-Debugging)
 - L452 `##` 3.5 Zweistufiger Release-, Dataset- & Auto-Updater-Prozess
 - L498 `##` 3.6 Manifest, IPC, Caching & Tooltip Architecture Contracts
-**`03_MATHEMATIK_ALGORITHMEN.md`** (96.95 KB):
+**`03a_MATHEMATIK_SR_DRAFT.md`** (46.44 KB):
 - L3 `##` 4.1 Variablen- und Einheiten-Glossar
-- L22 `##` 4.2 Bayesian Shrinkage für Arena-Metriken
-- L59 `##` 4.3 Arena Core-Build-Aggregation (Boot- & Anvil-Stripping)
-- L102 `##` 4.4 Arena Trio-Synergie & `Best Pick` (`computeArenaTrioSynergyScore`)
-- L146 `##` 4.5 Automatischer 30-Tage-Build-Blend (`resolveArenaBuild` & `blendArenaBuildSnapshots`)
-- L168 `##` 4.6 Deterministische Queue-1750-Trio-Auflösung (`selectArenaLocalSubteam`)
-- L185 `##` 4.7 Hover-/Lock-/Bravery-Prioritätsautomat & Smart-Situational-Filter
-- L205 `##` 4.8 Kalibrierte 5v5 SR Draft-Engine & Game-Length-Kurve (Stage 11, Validiert auf $N = 51.076$)
-- L315 `##` 4.9 Validierungs-Methodik, 1-Hop Active Seeding & Bonus-Analysen A–D (`tools/validation/`)
-- L404 `##` 4.10 Empirische SR/ARAM Item-Builds, Runen, Summoners & Skill-Anomalien (Stages 4A–12)
-- L471 `##` 4.11 Lokale Match-Phasen-Erkennung, Live-Spell-Mapping, Runen-Matching & Unabhängige Rollen-Anteile
-- L515 `##` 4.12 Classic ARAM Pipeline, Benchmaxxing-Mathematik, SR All Random Hybrid & Custom-Game-Allowlist (`v1.5.0`)
-- L569 `##` 4.13 Persistente `buildSelection`-Zustandsmaschine & Draft-History-Archiv-Mathematik (`v1.5.2` / `v1.5.4`)
-- L602 `##` 4.14 Einheitliche Scaling Curve (`scalingCurve.ts`) & 50%-Breakpoint-Interpolation (`v1.6.0`+)
+- L22 `##` 4.8 Kalibrierte 5v5 SR Draft-Engine & Game-Length-Kurve (Stage 11, Validiert auf $N = 51.076$)
+- L132 `##` 4.9 Validierungs-Methodik, 1-Hop Active Seeding & Bonus-Analysen A–D (`tools/validation/`)
+- L221 `##` 4.11 Lokale Match-Phasen-Erkennung, Live-Spell-Mapping, Runen-Matching & Unabhängige Rollen-Anteile
+- L265 `##` 4.13 Persistente `buildSelection`-Zustandsmaschine & Draft-History-Archiv-Mathematik (`v1.5.2` / `v1.5.4`)
+- L298 `##` 4.14 Einheitliche Scaling Curve (`scalingCurve.ts`) & 50%-Breakpoint-Interpolation (`v1.6.0`+)
+**`03b_MATHEMATIK_BUILDS_MODES.md`** (50.51 KB):
+- L1 `##` 4.2 Bayesian Shrinkage für Arena-Metriken
+- L38 `##` 4.3 Arena Core-Build-Aggregation (Boot- & Anvil-Stripping)
+- L81 `##` 4.4 Arena Trio-Synergie & `Best Pick` (`computeArenaTrioSynergyScore`)
+- L125 `##` 4.5 Automatischer 30-Tage-Build-Blend (`resolveArenaBuild` & `blendArenaBuildSnapshots`)
+- L147 `##` 4.6 Deterministische Queue-1750-Trio-Auflösung (`selectArenaLocalSubteam`)
+- L164 `##` 4.7 Hover-/Lock-/Bravery-Prioritätsautomat & Smart-Situational-Filter
+- L184 `##` 4.10 Empirische SR/ARAM Item-Builds, Runen, Summoners & Skill-Anomalien (Stages 4A–12)
+- L251 `##` 4.12 Classic ARAM Pipeline, Benchmaxxing-Mathematik, SR All Random Hybrid & Custom-Game-Allowlist (`v1.5.0`)
 **`04_FEATURES.md`** (22.75 KB):
 - L1 `#` 5. Feature-Katalog (Ist-Zustand)
-**`05_ADRS_DESIGN.md`** (52.89 KB):
+**`05_ADRS_DESIGN.md`** (53.59 KB):
 - L1 `#` 6. Design Choices & Architectural Decision Records (ADRs)
 **`06_BUG_GRAVEYARD.md`** (41.92 KB):
 - L1 `#` 7. Bugfix-Chronik & Gotchas („Bug Graveyard“)

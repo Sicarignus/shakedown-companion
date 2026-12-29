@@ -14,7 +14,7 @@ This guide is for agentic coding assistants working in this repository. Shakedow
 ### 2. Before Finishing Any Non-Trivial Task (Auto-Update Rule)
 Treat blueprint updates as part of **Definition of Done**. You MUST update the affected module file(s) in `docs/blueprint/` whenever your changes include any of the following:
 - New or modified features, UI flows, schemas, or Tauri/LCU commands (`04_FEATURES.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)
-- Changes to math, statistical analysis, algorithms, or data models in `packages/core` (`03_MATHEMATIK_ALGORITHMEN.md`)
+- Changes to math, statistical analysis, algorithms, or data models in `packages/core` (`03a_MATHEMATIK_SR_DRAFT.md`, `03b_MATHEMATIK_BUILDS_MODES.md`)
 - Non-trivial bug fixes — log symptom, root cause, fix, and regression guard as the next `BUG-xxx` (`06_BUG_GRAVEYARD.md`)
 - Architecture, build/tooling, dependency, or design decisions — log as the next `ADR-xxx` including rejected alternatives (`02_ARCHITEKTUR_BUILD.md`, `05_ADRS_DESIGN.md`)
 - Changes to Sacred Invariants, metadata/changelog, known limitations, or roadmap items (`01_META_OVERVIEW_INVARIANTEN.md`, `07_UI_TEST_ROADMAP_SCHEMAS.md`)

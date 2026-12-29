@@ -17,6 +17,3 @@ scratch/
 # OS / editor artifacts
 .DS_Store
 Thumbs.db
-
-#Temp
-_tmp_og/

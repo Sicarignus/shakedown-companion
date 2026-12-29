@@ -119,8 +119,89 @@ def format_grouped_ids(entries: list[tuple[str, str, int]], per_line: int = 8) -
     return lines
 
 
+TABLE_SEP_CELL_RE = re.compile(r"^:?-{1,}:?$")
+
+
+def _split_table_row(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|") or len(stripped) < 2:
+        return None
+    cells: list[str] = []
+    buf: list[str] = []
+    i = 1
+    end = len(stripped) - 1
+    while i < end:
+        ch = stripped[i]
+        if ch == "\\" and i + 1 < end and stripped[i + 1] == "|":
+            buf.append("\\|")
+            i += 2
+            continue
+        if ch == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _is_table_separator(cells: list[str]) -> bool:
+    return bool(cells) and all(TABLE_SEP_CELL_RE.match(c) for c in cells)
+
+
+def compact_markdown_tables(text: str) -> str:
+    """Formatiert Markdown-Tabellen kompakt (`| A | B |` und `|---|---|`) ohne Leerzeichen-Padding."""
+    lines = text.split("\n")
+    out: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    i = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i]
+        stripped = line.lstrip()
+        m_fence = FENCE_RE.match(stripped)
+        if m_fence:
+            tok = m_fence.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = tok[0]
+                fence_len = len(tok)
+            elif tok[0] == fence_char and len(tok) >= fence_len and stripped[len(tok) :].strip() == "":
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            out.append(line)
+            i += 1
+            continue
+
+        if not in_fence and i + 1 < n:
+            hdr_cells = _split_table_row(line)
+            sep_cells = _split_table_row(lines[i + 1])
+            if hdr_cells is not None and sep_cells is not None and _is_table_separator(sep_cells):
+                out.append("| " + " | ".join(hdr_cells) + " |")
+                out.append("|" + "|".join("---" for _ in sep_cells) + "|")
+                i += 2
+                while i < n:
+                    row_cells = _split_table_row(lines[i])
+                    if row_cells is None:
+                        break
+                    out.append("| " + " | ".join(row_cells) + " |")
+                    i += 1
+                continue
+
+        out.append(line)
+        i += 1
+
+    return "\n".join(out)
+
+
 def update_routing_table_sizes(prefix_text: str, file_sizes: dict[str, float]) -> str:
-    """Aktualisiert die KB-Spalte in `| `DATEI.md` | 12.34 KB | ... |` automatisch."""
+    """Aktualisiert die KB-Spalte in `| `DATEI.md` | 12.34 KB | ... |` automatisch und kompaktiert Tabellen."""
     def repl(match: re.Match[str]) -> str:
         lead, fname, mid, _, tail = match.groups()
         if fname in file_sizes:
@@ -131,7 +212,7 @@ def update_routing_table_sizes(prefix_text: str, file_sizes: dict[str, float]) -
         r"^(\|\s*`)([^`]+\.md)(`\s*\|\s*)([^|]*?)(\s*\|)",
         re.MULTILINE,
     )
-    return pattern.sub(repl, prefix_text)
+    return compact_markdown_tables(pattern.sub(repl, prefix_text))
 
 
 def build_auto_index(docs_dir: Path) -> tuple[str, dict[str, float], int, int, int]:
@@ -183,7 +264,7 @@ def build_auto_index(docs_dir: Path) -> tuple[str, dict[str, float], int, int, i
     out.append(f"### BUG-IDs ({len(all_bugs)})")
     out.extend(format_grouped_ids(all_bugs, per_line=8))
 
-    return "\n".join(out), file_sizes, len(all_headings), len(all_adrs), len(all_bugs)
+    return compact_markdown_tables("\n".join(out)), file_sizes, len(all_headings), len(all_adrs), len(all_bugs)
 
 
 def main() -> int:
