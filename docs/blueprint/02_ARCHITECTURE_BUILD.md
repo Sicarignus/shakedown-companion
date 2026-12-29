@@ -78,8 +78,8 @@ draftgap-main/
 │       └── src/
 │           ├── index.ts                          # Re-exportiert ./builds sowie Damage-Distribution-Helpers
 │           ├── builds/
-│           │   ├── index.ts                      # Re-exports: LOW_SAMPLE_PATCH_GAMES_THRESHOLD, TEAR_FAMILY_MAP, MUTUAL_EXCLUSION_GROUPS, evaluateItemRecipe, filterSituationalItems, resolveRoleBuild, analyzeSkillOrder, resolveActiveSkillOrderView
-│           │   ├── itemBuilds.ts (+ .test.ts)    # LOW_SAMPLE_PATCH_GAMES_THRESHOLD=1000, TEAR_FAMILY_MAP, 6 MUTUAL_EXCLUSION_GROUPS, evaluateItemRecipe, filterSituationalItems, resolveRoleBuild
+│           │   ├── index.ts                      # Re-exports: LOW_SAMPLE_PATCH_GAMES_THRESHOLD, TEAR_FAMILY_MAP, MUTUAL_EXCLUSION_GROUPS, evaluateItemRecipe, resolveRoleBuild, analyzeSkillOrder, resolveActiveSkillOrderView
+│           │   ├── itemBuilds.ts (+ .test.ts)    # LOW_SAMPLE_PATCH_GAMES_THRESHOLD=1000, TEAR_FAMILY_MAP, 6 MUTUAL_EXCLUSION_GROUPS, evaluateItemRecipe, resolveRoleBuild
 │           │   ├── skillAnomalies.ts (+ .test.ts)# analyzeSkillOrder: early_split (2–4 pts vor firstMax) & early_double (2× @ Lv 3)
 │           │   ├── skillOrder.ts (+ .test.ts)    # inferSkillOrderFromSequence, doesSkillSequenceMatchMaxOrder, resolveActiveSkillOrderView
 │           │   └── types.ts                      # StaticGameData, ItemBuildsDataset, RoleBuildSnapshot, CoreBuildEntry, SkillMaxOrderEntry, RunePageEntry, SummonerPairEntry, StaticItemMeta, StaticRuneMeta, StaticChampionAbilityMeta
@@ -188,7 +188,7 @@ draftgap-main/
 │       │   │   ├── LiveGameContext.tsx           # Live-Client-State, phase, activePlayerRunes, activePlayerSummonerSpellIds, setLiveModeState
 │       │   │   ├── LolClientContext.tsx          # LCU-Polling, Arena-Trio-Sync, ARAM-Bench-Sync, Idle-Poll-/Post-Game-/Dodge-Reset, Pickable-Retry, stopLolClientIntegration, blockiert shouldReconcileHistory/getMatchHistory für ARAM
 │       │   │   ├── TooltipContext.tsx
-│       │   │   ├── UpdaterContext.tsx            # Auto-Updater (Tauri-only, 2500ms Startup-Delay, 10s Timeout, Progress %, relaunch(), Update.close(); FALLBACK_APP_VERSION="1.5.1" stale!)
+│       │   │   ├── UpdaterContext.tsx            # Auto-Updater (Tauri-only, 2500ms Startup-Delay, 10s Timeout, Progress %, relaunch(), Update.close(); FALLBACK_APP_VERSION synced in v1.6.3)
 │       │   │   └── UserContext.tsx               # CURRENT_CONFIG_VERSION=5, DEFAULT_MIN_PICKRATE_PCT=0.5, shakedown-config/shakedown-favourite-picks mit einmaliger Legacy-Read-Migration (draftgap-*), blend30DaysBase: true & analyzeHovers: true gelockt, löscht legacy riotApiKey/metaFocus/customCurve/banPlacement/defaultStatsSite
 │       │   ├── types/
 │       │   │   ├── Aram.ts                       # AppGameMode, ManualGameMode, StoredHistoryMode, LcuModeMeta (inkl. pickType?), LolChampSelectBenchChampion, AramDataset, AramChampionStats, AramChampionBuildData, AramItemBuildsDataset, AppDraftHistoryEntry
@@ -463,7 +463,7 @@ console.log("bans:", s.bans);
 >
 > **Rebranding & Migration (`v1.5.2`, `f0c542b`):** Scopes (`@shakedown/core`, `@shakedown/dataset`, `@shakedown/frontend`), root `bun.lock`, `ShakedownConfig`, S3 fallback bucket `"shakedown"`, `tauri.conf.json` (`identifier: "com.shakedown.app"`, `publisher: "Shakedown"`, `installerIcon: "icons/icon.ico"`), `Cargo.toml`/`Cargo.lock` (`shakedown`), `apps/frontend/.env.example`, `AGENTS.md` migrated to `Shakedown`. `identifier` change `com.draftgap` -> `com.shakedown.app` created a new empty WebView2 profile (cold `IndexedDB` `query-cache`). Retained `draftgap` refs (`git grep -in "draftgap"`, `main` @ `27df708`): `dataset-loader.ts:6` + `dataset-loader.test.ts:69` (active fallback `bucket.draftgap.com`), `auxDatasetFetch.ts:7` (comment), `FAQDialog.tsx:157–158` (upstream `vigovlugt/draftgap`), `README.md:68` (OSS attribution), `UserContext.tsx:40–41` (`LEGACY_CONFIG_KEY`/`LEGACY_FAVOURITE_PICKS_KEY` one-time read migration); `LICENSE` (`Copyright (c) 2026 Vigo Vlugt`) unchanged.
 >
-> **Version Files (`[VERIFIED AGAINST CODE]`):** 4 primary files: `apps/frontend/package.json`, `apps/frontend/src-tauri/Cargo.toml`, `apps/frontend/src-tauri/Cargo.lock` (updated by `cargo check`/Tauri build), `apps/frontend/src-tauri/tauri.conf.json` (all `1.6.2`). `apps/frontend/src/contexts/UpdaterContext.tsx:15` retains `const FALLBACK_APP_VERSION = "1.5.1";` (fallback only if `getVersion()` fails; bump in sync per release, `BUG-033`).
+> **Version Files (`[VERIFIED AGAINST CODE]`):** 4 primary files + updater fallback: `apps/frontend/package.json`, `apps/frontend/src-tauri/Cargo.toml`, `apps/frontend/src-tauri/Cargo.lock` (updated by `cargo check`/Tauri build), `apps/frontend/src-tauri/tauri.conf.json`, `apps/frontend/src/contexts/UpdaterContext.tsx:15` (`FALLBACK_APP_VERSION`) — all `1.6.3` (`BUG-033` fixed in `v1.6.3`).
 
 1. **Step 1 (Code on `main` & dataset update, no release yet):** Commit, merge, push `main`; GitHub **Actions → `Update Datasets` → Run workflow** on `main`.
 2. **Step 2 (Tag release):**

@@ -47,5 +47,5 @@ export const CALIBRATED_DRAFT_PARAMS: CalibratedDraftParams = {
     baseWeight: BASE_COMPONENT_WEIGHT,
     matchupWeight: MATCHUP_COMPONENT_WEIGHT,
     synergyWeight: SYNERGY_COMPONENT_WEIGHT,
-    minPickratePct: 1.0,
+    minPickratePct: 0.5,
 };

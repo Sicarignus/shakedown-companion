@@ -238,6 +238,15 @@ export function RunesAndSummonersSection(props: Props) {
     const isOffMetaSpells = () =>
         hasLiveEquippedSpells() && matchedSummonerIdx() === -1;
 
+    const summonerGridClass = () => {
+        const count =
+            visibleSummoners().length + (isOffMetaSpells() ? 1 : 0);
+        if (count <= 1) return "grid-cols-1";
+        if (count === 2) return "grid-cols-1 sm:grid-cols-2";
+        if (count === 3) return "grid-cols-1 sm:grid-cols-3";
+        return "grid-cols-1 sm:grid-cols-2";
+    };
+
     const selectedPage = () => {
         if (props.selectedPage === "equipped") {
             return syntheticEquippedPage() ?? visiblePages()[0];
@@ -623,7 +632,12 @@ export function RunesAndSummonersSection(props: Props) {
                                 <span class="text-xs font-medium text-zinc-400">
                                     Summoner Spells
                                 </span>
-                                <div class="flex flex-wrap gap-2 min-w-0">
+                                <div
+                                    class={cn(
+                                        "grid gap-2 min-w-0",
+                                        summonerGridClass(),
+                                    )}
+                                >
                                     <Show when={isOffMetaSpells()}>
                                         <button
                                             type="button"
@@ -633,7 +647,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                 )
                                             }
                                             class={cn(
-                                                "flex items-center gap-2 rounded-lg border px-2.5 py-1.5 min-w-0 text-left transition-colors",
+                                                "flex items-center gap-1.5 rounded-lg border px-2 py-1.5 min-w-0 text-left transition-colors",
                                                 props.selectedSummoner ===
                                                     "equipped"
                                                     ? "bg-[#1F2430] border-emerald-400/55 ring-1 ring-emerald-400/25"
@@ -669,7 +683,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                     }}
                                                 </For>
                                             </div>
-                                            <div class="leading-tight">
+                                            <div class="leading-tight min-w-0">
                                                 <div class="text-[11px] font-medium text-emerald-300 leading-none">
                                                     Equipped
                                                 </div>
@@ -697,7 +711,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                         )
                                                     }
                                                     class={cn(
-                                                        "flex items-center gap-2 rounded-lg border px-2.5 py-1.5 min-w-0 text-left transition-colors",
+                                                        "flex items-center gap-1.5 rounded-lg border px-2 py-1.5 min-w-0 text-left transition-colors",
                                                         isSelected()
                                                             ? "bg-[#1F2430] border-blue-500/45 ring-1 ring-blue-500/25"
                                                             : "bg-[#0C0E14] border-white/[0.06] hover:border-white/[0.14]",
@@ -738,7 +752,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                             }}
                                                         </For>
                                                     </div>
-                                                    <div class="leading-tight tabular-nums">
+                                                    <div class="leading-tight tabular-nums min-w-0">
                                                         <div class="flex items-center gap-1.5">
                                                             <span
                                                                 class={cn(
@@ -760,7 +774,7 @@ export function RunesAndSummonersSection(props: Props) {
                                                                 </span>
                                                             </Show>
                                                         </div>
-                                                        <div class="text-[11px] text-zinc-400">
+                                                        <div class="text-[10.5px] text-zinc-400 whitespace-nowrap">
                                                             {formatPct(
                                                                 pair.pickrate,
                                                             )}{" "}

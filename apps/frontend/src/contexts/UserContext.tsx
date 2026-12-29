@@ -52,7 +52,7 @@ function readMigratedStorageItem(key: string, legacyKey: string) {
 
 function normalizeMinPickratePct(rawValue: unknown, savedVersion: number) {
     // Gracefully migrate legacy "auto", -1 sentinel, missing/undefined,
-    // or v1 default 0 to the explicit 1% default.
+    // or v1 default 0 to the explicit 0.5% default.
     if (
         rawValue === "auto" ||
         rawValue === -1 ||

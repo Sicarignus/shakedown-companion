@@ -282,23 +282,27 @@ export function LaneBoardTable(props: Props) {
                                 return {
                                     text: "—",
                                     cls: "text-zinc-600",
+                                    arrow: null as "left" | "right" | null,
                                 };
                             }
                             if (Math.abs(l.allyDelta) < 0.05) {
                                 return {
                                     text: "0.00",
                                     cls: "text-zinc-400",
+                                    arrow: null as "left" | "right" | null,
                                 };
                             }
                             if (l.allyDelta > 0) {
                                 return {
-                                    text: `◀ +${l.allyDelta.toFixed(2)}`,
+                                    text: `+${l.allyDelta.toFixed(2)}`,
                                     cls: "text-blue-400",
+                                    arrow: "left" as const,
                                 };
                             }
                             return {
-                                text: `+${Math.abs(l.allyDelta).toFixed(2)} ▶`,
+                                text: `+${Math.abs(l.allyDelta).toFixed(2)}`,
                                 cls: "text-red-400",
+                                arrow: "right" as const,
                             };
                         };
 
@@ -339,11 +343,47 @@ export function LaneBoardTable(props: Props) {
                                     />
                                     <span
                                         class={cn(
-                                            "text-[11.5px] font-semibold tabular-nums whitespace-nowrap",
+                                            "inline-flex items-center justify-center gap-1 leading-none text-[11.5px] font-semibold tabular-nums whitespace-nowrap",
                                             laneDisplay().cls,
                                         )}
                                     >
-                                        {laneDisplay().text}
+                                        <Show
+                                            when={
+                                                laneDisplay().arrow === "left"
+                                            }
+                                        >
+                                            <svg
+                                                viewBox="0 0 16 16"
+                                                class="w-3.5 h-3.5 shrink-0"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="2"
+                                                stroke-linecap="round"
+                                                stroke-linejoin="round"
+                                                aria-hidden="true"
+                                            >
+                                                <path d="M12.5 8H3.5M7 4.5L3.5 8L7 11.5" />
+                                            </svg>
+                                        </Show>
+                                        <span>{laneDisplay().text}</span>
+                                        <Show
+                                            when={
+                                                laneDisplay().arrow === "right"
+                                            }
+                                        >
+                                            <svg
+                                                viewBox="0 0 16 16"
+                                                class="w-3.5 h-3.5 shrink-0"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="2"
+                                                stroke-linecap="round"
+                                                stroke-linejoin="round"
+                                                aria-hidden="true"
+                                            >
+                                                <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" />
+                                            </svg>
+                                        </Show>
                                     </span>
                                 </div>
 

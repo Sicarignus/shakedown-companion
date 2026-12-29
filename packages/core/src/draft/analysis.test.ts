@@ -990,9 +990,9 @@ describe("Shakedown statistical improvements", () => {
         );
         expect(lowPrBad).toBeLessThan(highPrBad);
 
-        // minPickratePct filtering (defaults to 1.0% when omitted)
+        // minPickratePct filtering (defaults to 0.5% when omitted)
         const dataset = createSyntheticDataset({
-            filler: { [Role.Middle]: { games: 196800, winrate: 0.5 } },
+            filler: { [Role.Middle]: { games: 196200, winrate: 0.5 } },
             ultraNiche: { [Role.Middle]: { games: 100, winrate: 0.54 } }, // 0.1% PR
             pocketPick: { [Role.Middle]: { games: 500, winrate: 0.53 } }, // 0.5% PR
             midPick: { [Role.Middle]: { games: 1200, winrate: 0.52 } }, // 1.2% PR
@@ -1012,7 +1012,12 @@ describe("Shakedown statistical improvements", () => {
         const defaultSet = getKeys();
         expect(defaultSet.has("metaPick")).toBe(true);
         expect(defaultSet.has("midPick")).toBe(true);
-        expect(defaultSet.has("pocketPick")).toBe(false);
+        expect(defaultSet.has("pocketPick")).toBe(true);
+        expect(defaultSet.has("ultraNiche")).toBe(false);
+
+        const onePctSet = getKeys(1.0);
+        expect(onePctSet.has("midPick")).toBe(true);
+        expect(onePctSet.has("pocketPick")).toBe(false);
 
         const pointFourSet = getKeys(0.4);
         expect(pointFourSet.has("pocketPick")).toBe(true);

@@ -23,7 +23,6 @@ import {
     reconcileDraftHistoryResult,
     resolvePostGameEntryRolesAndRecalculate,
     resolveTeamRolesWithSmite,
-    shouldClearBansOnPhaseTransition,
     toggleDraftHistoryResult,
     updateHistorySlotRoleWithSwap,
 } from "./history";
@@ -107,17 +106,7 @@ function makeHistoryEntry(
 }
 
 describe("Draft History & Ban Persistence", () => {
-    test("bans persist when leaving ChampSelect and clear only on new ChampSelect or manual reset", () => {
-        // Leaving ChampSelect (InProgress / EndOfGame / None / MainMenu): keep bans visible
-        expect(shouldClearBansOnPhaseTransition(true, false)).toBe(false);
-        expect(shouldClearBansOnPhaseTransition(false, false)).toBe(false);
-
-        // Entering a new ChampSelect session: clear previous bans
-        expect(shouldClearBansOnPhaseTransition(false, true)).toBe(true);
-
-        // Manual reset always clears bans regardless of phase
-        expect(shouldClearBansOnPhaseTransition(true, false, true)).toBe(true);
-        expect(shouldClearBansOnPhaseTransition(false, false, true)).toBe(true);
+    test("normalizeBanSlots pads ban lists to 5 nullable slots", () => {
         expect(normalizeBanSlots(["103", undefined, "163"])).toEqual([
             "103",
             null,

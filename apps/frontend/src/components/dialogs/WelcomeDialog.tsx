@@ -33,66 +33,8 @@ type WelcomeDialogProps = {
 export function WelcomeDialog(props: WelcomeDialogProps) {
     const items = [
         {
-            title: "Zero Setup, Auto-Sync",
-            body: "Just launch League of Legends — Shakedown connects locally to your client automatically (no login, no Riot API key).",
-            icon: () => (
-                <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.75"
-                    class="w-4 h-4 text-emerald-400"
-                    aria-hidden="true"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M9.348 14.652a3.75 3.75 0 0 1 0-5.304m5.304 0a3.75 3.75 0 0 1 0 5.304m-7.425 2.121a6.75 6.75 0 0 1 0-9.546m9.546 0a6.75 6.75 0 0 1 0 9.546M5.106 18.894c-3.808-3.807-3.808-9.98 0-13.788m13.788 0c3.808 3.807 3.808 9.98 0 13.788M12 12h.008v.008H12V12Z"
-                    />
-                </svg>
-            ),
-        },
-        {
-            title: "Automatic Match Flow",
-            body: (
-                <>
-                    Pick in <strong class="font-medium text-zinc-100">Draft</strong>{" "}
-                    &rarr; auto-switches to{" "}
-                    <strong class="font-medium text-zinc-100">Builds</strong> when
-                    you lock in (runes &amp; spells) &rarr;{" "}
-                    <strong class="font-medium text-zinc-100">Analysis</strong>{" "}
-                    during loading &rarr; back to{" "}
-                    <strong class="font-medium text-zinc-100">Builds</strong>{" "}
-                    in-game with live item &amp; equipped-rune tracking.
-                </>
-            ),
-            icon: () => (
-                <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.75"
-                    class="w-4 h-4 text-blue-400"
-                    aria-hidden="true"
-                >
-                    <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5"
-                    />
-                </svg>
-            ),
-        },
-        {
-            title: "Real Win Probabilities",
-            body: (
-                <>
-                    Draft Scores are calibrated probabilities validated on 51,000+
-                    Emerald+ matches (<code class="text-zinc-200">50%</code> =
-                    even). Expand any champion row in Draft to see the exact
-                    matchup &amp; synergy reasons.
-                </>
-            ),
+            title: "Calibrated 5v5 Math",
+            body: "Calculates real team winrates across 51k+ matches, factoring cross-role matchups and synergies — not naive winrate stacking.",
             icon: () => (
                 <svg
                     viewBox="0 0 24 24"
@@ -111,16 +53,15 @@ export function WelcomeDialog(props: WelcomeDialogProps) {
             ),
         },
         {
-            title: "Automatic 30D Safety Net",
+            title: "Real Data, No Fake Stats",
             body: (
                 <>
-                    A subtle amber{" "}
+                    Actual patch builds, runes, and skill paths for SR, ARAM
+                    &amp; Arena — automatically stabilized with 30-day data (
                     <span class="inline-block px-1 py-0.5 rounded text-[10px] font-medium bg-amber-400/10 border border-amber-400/20 text-amber-300/85 leading-none">
                         30D
-                    </span>{" "}
-                    badge simply means a champion has &lt; 1,000 games on the
-                    current patch, so Shakedown stabilized it automatically with
-                    30-day data.
+                    </span>
+                    ) under 1,000 games.
                 </>
             ),
             icon: () => (
@@ -136,6 +77,26 @@ export function WelcomeDialog(props: WelcomeDialogProps) {
                         stroke-linecap="round"
                         stroke-linejoin="round"
                         d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"
+                    />
+                </svg>
+            ),
+        },
+        {
+            title: "No Setup, Zero Bloat",
+            body: "Automatically connects and syncs to your local League client — no Overwolf, no overlays, no login.",
+            icon: () => (
+                <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    class="w-4 h-4 text-emerald-400"
+                    aria-hidden="true"
+                >
+                    <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M9.348 14.652a3.75 3.75 0 0 1 0-5.304m5.304 0a3.75 3.75 0 0 1 0 5.304m-7.425 2.121a6.75 6.75 0 0 1 0-9.546m9.546 0a6.75 6.75 0 0 1 0 9.546M5.106 18.894c-3.808-3.807-3.808-9.98 0-13.788m13.788 0c3.808 3.807 3.808 9.98 0 13.788M12 12h.008v.008H12V12Z"
                     />
                 </svg>
             ),
@@ -156,7 +117,7 @@ export function WelcomeDialog(props: WelcomeDialogProps) {
                             Welcome to Shakedown
                         </DialogTitle>
                         <DialogPrimitives.Description class="text-xs text-zinc-400">
-                            Quick guide — automatic draft &amp; build workflow
+                            Mathematically proven draft edge. Real math. Zero bloat.
                         </DialogPrimitives.Description>
                     </div>
                 </div>

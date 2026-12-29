@@ -200,15 +200,6 @@ export function getDraftTeamSignature(
     return `${allyKeys}|${enemyKeys}`;
 }
 
-export function shouldClearBansOnPhaseTransition(
-    wasInChampSelect: boolean,
-    nextInChampSelect: boolean,
-    manualReset = false,
-) {
-    if (manualReset) return true;
-    return !wasInChampSelect && nextInChampSelect;
-}
-
 export function addDraftHistoryEntry(
     entries: readonly DraftHistoryEntry[],
     incoming: DraftHistoryEntry,

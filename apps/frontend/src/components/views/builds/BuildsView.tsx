@@ -5,7 +5,6 @@ import {
     createEffect,
     createMemo,
     createSignal,
-    onCleanup,
     onMount,
 } from "solid-js";
 import { Icon } from "solid-heroicons";
@@ -108,7 +107,6 @@ export function BuildsView(props: BuildsViewProps) {
         setAutoSelfChampionKey,
         buildRoleOverrides,
         setBuildRoleOverride,
-        setInspectedBuildTarget,
         buildSelection,
         selectBuildRunePage,
         selectBuildSummoner,
@@ -556,22 +554,6 @@ export function BuildsView(props: BuildsViewProps) {
             summoners: res?.snapshot.summoners ?? [],
             staticGameData: staticGameData(),
         });
-    });
-
-    createEffect(() => {
-        const champId = activeChampId();
-        if (!champId) {
-            setInspectedBuildTarget(undefined);
-            return;
-        }
-        setInspectedBuildTarget({
-            championKey: champId,
-            role: displayedRole(),
-        });
-    });
-
-    onCleanup(() => {
-        setInspectedBuildTarget(undefined);
     });
 
     const setTargetRoleOverride = (role: Role) => {

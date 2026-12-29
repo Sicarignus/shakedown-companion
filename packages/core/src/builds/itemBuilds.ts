@@ -3,7 +3,6 @@ import type {
     EvaluatedItemRecipe,
     EvaluatedRecipeComponent,
     ItemBuildsDataset,
-    ItemStatEntry,
     ResolvedRoleBuild,
     RoleItemBuildData,
     StaticItemMeta,
@@ -45,50 +44,6 @@ export function getItemExclusionGroups(
     }
 
     return groups;
-}
-
-export function filterSituationalItems(
-    situational: readonly ItemStatEntry[],
-    ownedItemIds: readonly number[],
-    itemMeta?: Record<string, StaticItemMeta>,
-    limit = 6,
-) {
-    if (limit <= 0 || situational.length === 0) return [] as ItemStatEntry[];
-
-    const ownedGroups = new Set<string>();
-    for (const rawId of ownedItemIds) {
-        if (!Number.isFinite(rawId) || rawId <= 0) continue;
-        for (const group of getItemExclusionGroups(String(Math.trunc(rawId)), itemMeta)) {
-            ownedGroups.add(group);
-        }
-    }
-
-    const filtered: ItemStatEntry[] = [];
-    const seenFamilies = new Set<string>();
-
-    for (const entry of situational) {
-        if (filtered.length >= limit) break;
-        if (isItemOwned(entry.itemId, ownedItemIds, itemMeta)) continue;
-
-        const baseId = normalizeOwnedItemId(entry.itemId, itemMeta);
-        const famId = normalizeFamilyId(baseId);
-        if (seenFamilies.has(famId)) continue;
-
-        const candidateGroups = getItemExclusionGroups(entry.itemId, itemMeta);
-        let conflicts = false;
-        for (const group of candidateGroups) {
-            if (ownedGroups.has(group)) {
-                conflicts = true;
-                break;
-            }
-        }
-        if (conflicts) continue;
-
-        seenFamilies.add(famId);
-        filtered.push(entry);
-    }
-
-    return filtered;
 }
 
 export function normalizeOwnedItemId(

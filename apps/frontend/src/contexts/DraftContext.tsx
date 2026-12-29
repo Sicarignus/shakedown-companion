@@ -188,9 +188,6 @@ export function createDraftContext() {
     const [buildRoleOverrides, setBuildRoleOverrides] = createSignal<
         Record<string, Role>
     >({});
-    const [inspectedBuildTarget, setInspectedBuildTarget] = createSignal<
-        { championKey: string; role: Role | null } | undefined
-    >(undefined);
     const [buildSelection, setBuildSelection] =
         createSignal<BuildSelectionState>(createInitialBuildSelectionState());
     const [runesExpandedInGame, setRunesExpandedInGame] = createSignal(false);
@@ -227,7 +224,6 @@ export function createDraftContext() {
         });
         setAutoSelfChampionKey(undefined);
         setBuildRoleOverrides({});
-        setInspectedBuildTarget(undefined);
         setBuildSelection(createInitialBuildSelectionState());
         setRunesExpandedInGame(false);
     };
@@ -958,8 +954,6 @@ export function createDraftContext() {
         setAutoSelfChampionKey,
         buildRoleOverrides,
         setBuildRoleOverride,
-        inspectedBuildTarget,
-        setInspectedBuildTarget,
         buildSelection,
         syncBuildSelectionIdentity,
         selectBuildRunePage,

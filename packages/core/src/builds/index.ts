@@ -5,7 +5,6 @@ export {
     MUTUAL_EXCLUSION_GROUPS,
     normalizeFamilyId,
     getItemExclusionGroups,
-    filterSituationalItems,
     normalizeOwnedItemId,
     isItemOwned,
     evaluateItemRecipe,

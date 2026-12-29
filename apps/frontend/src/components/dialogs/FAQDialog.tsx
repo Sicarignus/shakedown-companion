@@ -80,12 +80,15 @@ export function FAQDialog(props: { onOpenQuickGuide?: () => void }) {
             answer: () => (
                 <p>
                     Build paths come empirically from ranked Emerald+ matches
-                    (preserving exact purchase order and excluding Mejai&apos;s):{" "}
-                    <strong class="text-zinc-100">Popular</strong> is #1
-                    pickrate, <strong class="text-zinc-100">Best WR</strong> uses
-                    a Bayesian-weighted score (&ge; 1% pickrate or &ge; 300
-                    games, strictly higher raw WR than Popular), and rows #3–#5
-                    sort by games descending. Skill strips track{" "}
+                    (preserving exact purchase order and excluding Mejai&apos;s).
+                    All 5 rows sort strictly by pickrate descending (tie-broken
+                    by games descending), and{" "}
+                    <strong class="text-zinc-100">Best WR</strong> highlights
+                    the highest raw winrate among qualified builds (&ge; 1%
+                    pickrate or &ge; 300 games) at its natural pickrate slot
+                    (or combined as{" "}
+                    <strong class="text-zinc-100">Popular · Best WR</strong> on
+                    row 1). Skill strips track{" "}
                     <strong class="text-zinc-100">Lv 1–11</strong> with
                     automatic split-max callouts (such as{" "}
                     <code class="text-amber-300">3× Q → W Max</code>) and exact
@@ -115,8 +118,9 @@ export function FAQDialog(props: { onOpenQuickGuide?: () => void }) {
                             Hovered ally picks are included automatically, and
                             the app switches to{" "}
                             <strong class="text-zinc-100">Builds</strong> once
-                            your champion locks in (and again once all allies
-                            lock).
+                            your champion locks in; other allies locking in
+                            will not pull you off the{" "}
+                            <strong class="text-zinc-100">Builds</strong> tab.
                         </li>
                         <li>
                             <strong class="text-zinc-100">
@@ -151,7 +155,7 @@ export function FAQDialog(props: { onOpenQuickGuide?: () => void }) {
                         isDesktop={isDesktop}
                     />{" "}
                     (Ranked Emerald+), enriched with Riot Data Dragon &amp;
-                    CommunityDragon metadata, and updated every 6 hours via
+                    CommunityDragon metadata, and updated every 2 hours via
                     automated workflows. Shakedown builds on the open-source{" "}
                     <ExternalLink
                         href="https://github.com/vigovlugt/draftgap"

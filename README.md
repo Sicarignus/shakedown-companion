@@ -13,7 +13,7 @@ Shakedown connects automatically to your local League Client—no account, no Ri
 * **Scientifically Calibrated Predictions (< 0.3% Average Calibration Error):** Validated out-of-sample against **51,000+ Emerald+ ranked matches**. When Shakedown predicts a 62% win chance for a draft, teams in that bracket actually win ~62% of the time (within ~1% even at extreme draft gaps). No arbitrary "S+ tier" guesses—just real win probability.
 * **Zero Setup, Zero API Keys:** Uses only your local League Client (LCU) and Riot's local Live Client Data endpoint (`127.0.0.1:2999`). Install, launch League, play.
 * **Built for 20-Second Champ Select Decisions:** Designed for dark rooms, second monitors, and vertical screens—instant signal without visual clutter.
-* **Always Fresh & Self-Updating:** Patch stats refresh automatically every 6 hours, and the desktop app updates itself in 1 click via signed GitHub Releases.
+* **Always Fresh & Self-Updating:** Patch stats refresh automatically every 2 hours, and the desktop app updates itself in 1 click via signed GitHub Releases.
 
 ---
 
@@ -29,13 +29,13 @@ See your best picks in seconds. Every champion is scored against the live lobby 
 ### 2. Full 5v5 Draft Breakdown (`Analysis`)
 Understand the game before minions spawn.
 * **Draft Verdict & Lane Board:** Exact win probability, Base / Matchup / Synergy split, and a lane-by-lane 1v1 impact breakdown.
-* **Calibrated Power Curve:** Empirically calibrated Early → Mid → Late win-chance curve (`0–20m` to `35+m`) so you know whether to force early fights or play to scale.
+* **Calibrated Power Curve:** Empirically calibrated Early → Mid → Late win-chance curve (`<20m` to `35m+`) so you know whether to force early fights or play to scale.
 * **Draft History:** Automatically tracks your drafts and reconciles post-game Win/Loss results.
 
 ### 3. Real Builds, Runes & Lv 1–11 Skill Paths (`Builds`)
 No mashed-together "highest winrate slot-by-slot" nonsense—only **real 3-item builds** actually played in Emerald+, ordered by purchase sequence.
 * **Smart Build Paths:** Clearly separated **Popular**, **Highest WR**, and distinct alternate core archetypes, plus Starters, Boots, and Support upgrades.
-* **Lv 1–11 Skill Order & Anomaly Highlights:** Shows your full early leveling path through Rank 2 Ult and automatically flags split-max anomalies (like `3× Q → W MAX`) plus high-winrate **Alternative Max Orders**.
+* **Lv 1–11 Skill Order & Anomaly Highlights:** Shows your full early leveling path through Rank 2 Ult and automatically flags split-max anomalies (like `3× Q → W Max`) plus high-winrate **Alternative Max Orders**.
 * **In-Game Auto-Pilot:** Switches straight to `Builds` when the match starts, collapses runes out of the way, checks off items as you buy them, and surfaces a compact **Match Brief** (enemy damage split & tactical alerts like *Anti-Heal* or *Heavy AP*).
 
 <img width="1422" height="1017" alt="image" src="https://github.com/user-attachments/assets/e8b979bd-7750-457e-a203-9696f078529b" />
