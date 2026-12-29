@@ -23,6 +23,7 @@ import type {
 import { extractRoleBuildSnapshot } from "../item-builds";
 import {
     type BasicSkillOrder,
+    extractRoleSkillcapDelta,
     extractRoleSkillOrder,
 } from "../static-game-data";
 
@@ -80,6 +81,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     roleData = [[mainRole, [championData, champion2Data]], ...roleData];
 
     const skillOrders: Partial<Record<Role, BasicSkillOrder>> = {};
+    const skillcapDeltas: Partial<Record<string, number>> = {};
     const roleSnapshots: Partial<Record<string, RoleBuildSnapshot>> = {};
 
     const buildItemSetByRole = new Map<
@@ -130,6 +132,14 @@ export async function getChampionWithSkillOrdersFromLolalytics(
                 const extractedSkillOrder = extractRoleSkillOrder(championData);
                 if (extractedSkillOrder) {
                     skillOrders[roleKey] = extractedSkillOrder;
+                }
+                const extractedSkillcapDelta = extractRoleSkillcapDelta(
+                    championData.header.n,
+                    championData.header.topWin,
+                    championData.header.wr,
+                );
+                if (extractedSkillcapDelta !== undefined) {
+                    skillcapDeltas[String(roleKey)] = extractedSkillcapDelta;
                 }
                 if (options?.items) {
                     const extractedSnapshot = extractRoleBuildSnapshot(
@@ -260,6 +270,7 @@ export async function getChampionWithSkillOrdersFromLolalytics(
     return {
         championData: model,
         skillOrders,
+        skillcapDeltas,
         roleSnapshots,
     };
 }

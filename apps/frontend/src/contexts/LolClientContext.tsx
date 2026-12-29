@@ -58,6 +58,8 @@ import { useDraftFilters } from "./DraftFiltersContext";
 import { useDraftHistory } from "./DraftHistoryContext";
 import { useDraftView } from "./DraftViewContext";
 import { useGameMode } from "./GameModeContext";
+import { useMastery } from "./MasteryContext";
+import { useUser } from "./UserContext";
 import { useMedia } from "../hooks/useMedia";
 
 const createChampSelectSession = (): LolChampSelectChampSelectSession => ({
@@ -117,6 +119,8 @@ export type ClientState = (typeof ClientState)[keyof typeof ClientState];
 
 export const createLolClientContext = () => {
     const { isDesktop } = useMedia();
+    const { config } = useUser();
+    const { refreshAllEnabledAccounts } = useMastery();
     const { dataset, aramDataset, arenaDataset } = useDataset();
     const { currentDraftView } = useDraftView();
     const {
@@ -824,6 +828,23 @@ export const createLolClientContext = () => {
                         phase === "Lobby" ||
                         phase === "Matchmaking" ||
                         phase === "ReadyCheck";
+                    const justConnectedOutsideChampSelect =
+                        (prevClientState === ClientState.NotFound ||
+                            prevClientState === ClientState.Disabled) &&
+                        phase !== "ChampSelect";
+                    const exitedMatchToLobby =
+                        (lastGameflowPhase === "EndOfGame" ||
+                            lastGameflowPhase === "PreEndOfGame" ||
+                            lastGameflowPhase === "WaitingForStats") &&
+                        isDodgeOrLobbyPhase;
+                    if (
+                        !untrack(() => config.disableLeagueClientIntegration) &&
+                        (justConnectedOutsideChampSelect || exitedMatchToLobby)
+                    ) {
+                        void refreshAllEnabledAccounts({
+                            minAgeMs: 10 * 60 * 1000,
+                        });
+                    }
                     const isActiveOrEndedMatchPhase =
                         phase === "InProgress" ||
                         phase === "Reconnect" ||

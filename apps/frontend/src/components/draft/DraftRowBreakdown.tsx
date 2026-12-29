@@ -5,6 +5,11 @@ import { Role } from "@shakedown/core/src/models/Role";
 import { useDataset } from "../../contexts/DatasetContext";
 import { tooltip } from "../../directives/tooltip";
 import { formatPercentage, getRatingClass } from "../../utils/rating";
+import {
+    formatMasteryPoints,
+    formatRecencyDays,
+    type MasteryComfortResult,
+} from "../../utils/masteryComfort";
 import { cn } from "../../utils/style";
 import { getSlotScoreBreakdown } from "../common/ScoreBreakdownTooltip";
 import { ChampionIcon } from "../icons/ChampionIcon";
@@ -17,6 +22,10 @@ const LOW_SAMPLE_GAMES = 1000;
 type Props = {
     suggestion: Suggestion;
     isOpponentView: boolean;
+    masteryComfort?: {
+        result: MasteryComfortResult;
+        nowMs: number;
+    };
 };
 
 function deltaTextClass(delta: number, neutralThreshold = 0.05) {
@@ -262,6 +271,39 @@ export function DraftRowBreakdown(props: Props) {
                     )}
                 </For>
             </div>
+
+            {/* Optional single-line Mastery Comfort note */}
+            <Show
+                when={
+                    props.masteryComfort &&
+                    props.masteryComfort.result.bonusPct >= 0.05
+                }
+            >
+                <div class="text-xs text-zinc-400 tabular-nums -mt-1.5">
+                    Mastery Comfort:{" "}
+                    <span
+                        class={cn(
+                            "font-medium",
+                            props.masteryComfort!.result.recencyFactor >= 0.5
+                                ? "text-emerald-400"
+                                : "text-amber-400/90",
+                        )}
+                    >
+                        +{props.masteryComfort!.result.bonusPct.toFixed(1)}%
+                    </span>{" "}
+                    (
+                    {formatMasteryPoints(
+                        props.masteryComfort!.result.totalPoints,
+                    )}{" "}
+                    Mastery · Last played{" "}
+                    {formatRecencyDays(
+                        props.masteryComfort!.result.lastPlayTime,
+                        props.masteryComfort!.nowMs,
+                    )}{" "}
+                    · {Math.round(props.masteryComfort!.result.recencyFactor * 100)}
+                    %)
+                </div>
+            </Show>
 
             {/* 2-Column Matchups & Synergies Grid */}
             <div class="grid grid-cols-1 md:grid-cols-2 gap-5 min-w-0">

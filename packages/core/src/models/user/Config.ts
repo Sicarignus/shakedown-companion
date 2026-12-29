@@ -6,6 +6,8 @@ export const DraftTablePlacement = {
 type DraftTablePlacement =
     (typeof DraftTablePlacement)[keyof typeof DraftTablePlacement];
 
+export type MasteryComfortPreset = "off" | "subtle" | "balanced" | "strong";
+
 export type ShakedownConfig = {
     // DRAFT ANALYSIS
     configVersion?: number;
@@ -17,6 +19,7 @@ export type ShakedownConfig = {
     showFavouritesAtTop: boolean;
     unownedPlacement: DraftTablePlacement;
     showAdvancedWinrates: boolean;
+    masteryComfortPreset: MasteryComfortPreset;
     language: string;
 
     // MISC

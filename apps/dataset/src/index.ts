@@ -281,6 +281,9 @@ async function main() {
     let dataset30days: Dataset | undefined;
     let itemBuilds: ReturnType<typeof buildItemBuildsDataset> | undefined;
     let mergedSkillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>> = {};
+    let thirtyDaySkillcapDeltas:
+        | Record<string, Partial<Record<string, number>>>
+        | undefined;
 
     if (runSr) {
         const {
@@ -298,6 +301,7 @@ async function main() {
             dataset: thirtyDataset,
             skillOrders: thirtyDaySkillOrders,
             roleSnapshots: thirtyDayRoleSnapshots,
+            skillcapDeltas: extractedThirtyDaySkillcapDeltas,
         } = await getDataset(
             "30",
             targetChampions,
@@ -325,6 +329,10 @@ async function main() {
             currentSkillOrders,
             thirtyDaySkillOrders,
         );
+        thirtyDaySkillcapDeltas =
+            Object.keys(extractedThirtyDaySkillcapDeltas).length > 0
+                ? extractedThirtyDaySkillcapDeltas
+                : undefined;
         datasetCurrentPatch = currDataset;
         dataset30days = thirtyDataset;
     }
@@ -356,6 +364,7 @@ async function main() {
             championsFull,
             items,
             skillOrders: mergedSkillOrders,
+            skillcapDeltas: thirtyDaySkillcapDeltas,
             itemBuilds,
             aramItemBuilds,
             runes,
@@ -564,6 +573,7 @@ async function getDataset(
         string,
         Partial<Record<string, BasicSkillOrder>>
     > = {};
+    const skillcapDeltas: Record<string, Partial<Record<string, number>>> = {};
     const roleSnapshots: Record<
         string,
         Partial<Record<string, RoleBuildSnapshot>>
@@ -609,6 +619,9 @@ async function getDataset(
             if (Object.keys(result.skillOrders).length > 0) {
                 skillOrders[result.championData.key] = result.skillOrders;
             }
+            if (Object.keys(result.skillcapDeltas).length > 0) {
+                skillcapDeltas[result.championData.key] = result.skillcapDeltas;
+            }
             if (Object.keys(result.roleSnapshots).length > 0) {
                 roleSnapshots[result.championData.key] = result.roleSnapshots;
             }
@@ -620,6 +633,7 @@ async function getDataset(
     return {
         dataset,
         skillOrders,
+        skillcapDeltas,
         roleSnapshots,
     };
 }

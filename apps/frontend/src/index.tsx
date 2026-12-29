@@ -1,5 +1,5 @@
 /* @refresh reload */
-import { ErrorBoundary } from "solid-js";
+import { ErrorBoundary, type JSXElement } from "solid-js";
 import { render } from "solid-js/web";
 
 import "./index.css";
@@ -25,10 +25,52 @@ import { DraftHistoryProvider } from "./contexts/DraftHistoryContext";
 import { DraftAnalysisProvider } from "./contexts/DraftAnalysisContext";
 import { DatasetProvider } from "./contexts/DatasetContext";
 import { DraftFiltersProvider } from "./contexts/DraftFiltersContext";
+import { MasteryProvider } from "./contexts/MasteryContext";
 
 setupMobileVH();
 
 const queryClient = new QueryClient();
+const TOAST_OPTIONS = { duration: Infinity };
+
+function AppProviders(props: { children: JSXElement }) {
+    return (
+        <UserProvider>
+            <DatasetProvider>
+                <TooltipProvider>
+                    <DraftViewProvider>
+                        <GameModeProvider>
+                            <DraftFiltersProvider>
+                                <DraftProviders>{props.children}</DraftProviders>
+                            </DraftFiltersProvider>
+                        </GameModeProvider>
+                    </DraftViewProvider>
+                </TooltipProvider>
+            </DatasetProvider>
+        </UserProvider>
+    );
+}
+
+function DraftProviders(props: { children: JSXElement }) {
+    return (
+        <DraftProvider>
+            <DraftAnalysisProvider>
+                <DraftSuggestionsProvider>
+                    <DraftHistoryProvider>
+                        <MasteryProvider>
+                            <LolClientProvider>
+                                <LiveGameProvider>
+                                    <UpdaterProvider>
+                                        {props.children}
+                                    </UpdaterProvider>
+                                </LiveGameProvider>
+                            </LolClientProvider>
+                        </MasteryProvider>
+                    </DraftHistoryProvider>
+                </DraftSuggestionsProvider>
+            </DraftAnalysisProvider>
+        </DraftProvider>
+    );
+}
 
 // IndexedDB instead of localStorage, the datasets are too large for it.
 const persister = {
@@ -81,40 +123,13 @@ render(
                     </div>
                 )}
             >
-                <UserProvider>
-                    <DatasetProvider>
-                        <TooltipProvider>
-                            <DraftViewProvider>
-                                <GameModeProvider>
-                                    <DraftFiltersProvider>
-                                        <DraftProvider>
-                                            <DraftAnalysisProvider>
-                                                <DraftSuggestionsProvider>
-                                                    <DraftHistoryProvider>
-                                                        <LolClientProvider>
-                                                                    <LiveGameProvider>
-                                                                        <UpdaterProvider>
-                                                                            <App />
-                                                                            <Toaster
-                                                                                position="bottom-right"
-                                                                                toastOptions={{
-                                                                                    duration:
-                                                                                        Infinity,
-                                                                                }}
-                                                                            />
-                                                                        </UpdaterProvider>
-                                                                    </LiveGameProvider>
-                                                        </LolClientProvider>
-                                                    </DraftHistoryProvider>
-                                                </DraftSuggestionsProvider>
-                                            </DraftAnalysisProvider>
-                                        </DraftProvider>
-                                    </DraftFiltersProvider>
-                                </GameModeProvider>
-                            </DraftViewProvider>
-                        </TooltipProvider>
-                    </DatasetProvider>
-                </UserProvider>
+                <AppProviders>
+                    <App />
+                    <Toaster
+                        position="bottom-right"
+                        toastOptions={TOAST_OPTIONS}
+                    />
+                </AppProviders>
             </ErrorBoundary>
         </PersistQueryClientProvider>
     ),

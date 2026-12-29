@@ -13,6 +13,7 @@ import {
     buildStatShardsMap,
     buildSummonerSpellsMap,
     extractCDragonSpellRecharge,
+    extractRoleSkillcapDelta,
     extractRoleSkillOrder,
     mergeSkillOrders,
     parseBasicSkillOrder,
@@ -774,5 +775,56 @@ describe("static-game-data generation", () => {
         expect(staticData.itemMeta["126697"]?.from).toEqual(["1052"]);
         expect(staticData.itemMeta["1052"]?.name).toBe("Amplifying Tome");
         expect(staticData.skillOrders["99"]).toEqual({ "2": ["Q", "E", "W"] });
+    });
+
+    it("extracts 30D per-role skillcap deltas with LOW_SAMPLE guard, rounding, clamping, and invalid omission", () => {
+        // Lee Sin example: 56.82% topWin - 50.00% wr = 0.0682
+        expect(extractRoleSkillcapDelta(1000, 56.82, 50.0)).toBe(0.0682);
+        // Rounding to 4 decimals without floor, cap, or shrinkage
+        expect(extractRoleSkillcapDelta(5000, 62.3456, 48.1234)).toBe(0.1422);
+        // Games below LOW_SAMPLE_PATCH_GAMES_THRESHOLD (1000) excluded
+        expect(extractRoleSkillcapDelta(999, 58.0, 50.0)).toBeUndefined();
+        // topWin <= wr clamps to 0 and is omitted
+        expect(extractRoleSkillcapDelta(2500, 50.0, 50.0)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2500, 49.5, 50.0)).toBeUndefined();
+        // Sub-0.00005 delta rounds to 0 and is omitted
+        expect(extractRoleSkillcapDelta(2500, 50.004, 50.0)).toBeUndefined();
+        // NaN, Infinity, non-positive, and >100 values omitted
+        expect(extractRoleSkillcapDelta(NaN, 55, 50)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2000, NaN, 50)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2000, 55, Infinity)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2000, 0, 50)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2000, 55, 0)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2000, 100.1, 50)).toBeUndefined();
+        expect(extractRoleSkillcapDelta(2000, 60, -5)).toBeUndefined();
+
+        const withDeltas = buildStaticGameData({
+            ddragonVersion: "16.24.1",
+            championsFull: [],
+            items: {},
+            cdragonById: {},
+            skillOrders: {},
+            skillcapDeltas: { "64": { "1": 0.0682 } },
+        });
+        expect(withDeltas.skillcapDeltas).toEqual({ "64": { "1": 0.0682 } });
+
+        const withoutDeltas = buildStaticGameData({
+            ddragonVersion: "16.24.1",
+            championsFull: [],
+            items: {},
+            cdragonById: {},
+            skillOrders: {},
+        });
+        expect(withoutDeltas.skillcapDeltas).toBeUndefined();
+
+        const emptyDeltas = buildStaticGameData({
+            ddragonVersion: "16.24.1",
+            championsFull: [],
+            items: {},
+            cdragonById: {},
+            skillOrders: {},
+            skillcapDeltas: {},
+        });
+        expect(emptyDeltas.skillcapDeltas).toBeUndefined();
     });
 });

@@ -5,6 +5,7 @@
 
 mod game_mode;
 mod live_client;
+mod mastery;
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -119,6 +120,14 @@ pub(crate) async fn fetch_lcu_response(
     state: &AppState,
     path: &str,
 ) -> Result<serde_json::Value, String> {
+    fetch_lcu_response_with_query(state, path, &[]).await
+}
+
+pub(crate) async fn fetch_lcu_response_with_query(
+    state: &AppState,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<serde_json::Value, String> {
     let mut lcu_data_mutex = state.lcu_data.lock().await;
 
     if lcu_data_mutex.is_none() {
@@ -130,9 +139,15 @@ pub(crate) async fn fetch_lcu_response(
     }
     let lcu_data = lcu_data_mutex.as_ref().unwrap();
 
+    let base_url = format!("https://127.0.0.1:{}/{}", lcu_data.port, path);
+    let request_url = if query.is_empty() {
+        base_url
+    } else {
+        mastery::build_lcu_url_with_query(&base_url, query)?
+    };
     let res = state
         .client
-        .get(format!("https://127.0.0.1:{}/{}", lcu_data.port, path))
+        .get(request_url)
         .basic_auth(&lcu_data.username, Some(&lcu_data.password))
         .send()
         .await;
@@ -157,7 +172,9 @@ pub(crate) async fn fetch_lcu_response(
         || path.starts_with("lol-gameflow/")
         || path.starts_with("lol-lobby/")
         || path.starts_with("lol-end-of-game/")
-        || path.starts_with("lol-match-history/");
+        || path.starts_with("lol-match-history/")
+        || path.starts_with("lol-summoner/")
+        || path.starts_with("lol-champion-mastery/");
 
     if status == reqwest::StatusCode::NOT_FOUND
         || status == reqwest::StatusCode::NO_CONTENT
@@ -854,6 +871,9 @@ fn main() {
             copy_png_to_clipboard,
             save_png_file,
             open_external_url,
+            mastery::lookup_mastery_account,
+            mastery::fetch_current_summoner_mastery,
+            mastery::fetch_mastery_by_puuid,
             live_client::get_live_game_snapshot
         ])
         .run(tauri::generate_context!())

@@ -52,26 +52,26 @@
 | File | Size | Contents & Keywords | Read When |
 |---|---|---|---|
 | `01_META_OVERVIEW_INVARIANTS.md` | 43.98 KB | Preamble, AI briefing, metadata, changelog (`v1.0.0`–`v1.6.11`), workflow, 21 Sacred Invariants, §1.3 domain/policy | History, versions, release/branch origin |
-| `02_ARCHITECTURE_BUILD.md` | 61.26 KB | Tech stack, file tree, data flows, setup/build/tests, `.env`, Queue-1750 diagnostics, release/dataset/updater pipeline | New files, IPC/LCU/Tauri, build, CI, signing, env |
+| `02_ARCHITECTURE_BUILD.md` | 63.00 KB | Tech stack, file tree, data flows, setup/build/tests, `.env`, Queue-1750 diagnostics, release/dataset/updater pipeline | New files, IPC/LCU/Tauri, build, CI, signing, env |
 | `03a_MATH_SR_DRAFT.md` | 42.93 KB | Glossary, SR Stage-11 (`N=51,076`), `tools/validation/`, match phases, rune match, role shares, `buildSelection`, history archive, `scalingCurve.ts` | SR 5v5 scoring, calibration, role inference, history, scaling |
 | `03b_MATH_BUILDS_MODES.md` | 44.61 KB | Bayesian shrinkage, Arena boot/anvil strip & trio synergy, 30D blend, Queue-1750, hover/lock/Bravery, smart-situational, `ep=build-itemset`, skill anomalies, ARAM benchmaxxing | Arena, builds, item/rune/skill extraction, ARAM |
-| `04_FEATURES.md` | 20.84 KB | Feature catalog (current state `#1–#49`), status tags, files & edge cases | Feature checks, scope, avoid duplicates |
-| `05_ADRS_DESIGN.md` | 43.15 KB | `ADR-001`–`ADR-072`: decisions, rationale & rejected alternatives | Before architecture, data-source, UI/scoring choices |
+| `04_FEATURES.md` | 22.08 KB | Feature catalog (current state `#1–#49`), status tags, files & edge cases | Feature checks, scope, avoid duplicates |
+| `05_ADRS_DESIGN.md` | 44.57 KB | `ADR-001`–`ADR-072`: decisions, rationale & rejected alternatives | Before architecture, data-source, UI/scoring choices |
 | `06_BUG_GRAVEYARD.md` | 37.95 KB | `BUG-001`–`BUG-077`: symptom, root cause, fix & regression guard | Debugging (LCU, live client, reactivity, datasets, Tauri) |
-| `07_UI_TEST_ROADMAP_SCHEMAS.md` | 51.12 KB | Obsidian tokens, layouts, UI state matrix, tests, limits, roadmap & JSON/SQLite schemas (`11.1–11.9`) | UI/CSS/Canvas, tests, limits, open tasks, payloads |
+| `07_UI_TEST_ROADMAP_SCHEMAS.md` | 52.39 KB | Obsidian tokens, layouts, UI state matrix, tests, limits, roadmap & JSON/SQLite schemas (`11.1–11.9`) | UI/CSS/Canvas, tests, limits, open tasks, payloads |
 
 <!-- AUTO-INDEX:START -->
-## Auto-generierter Detail-Index (8 Module, 345.84 KB gesamt)
+## Auto-generierter Detail-Index (8 Module, 351.51 KB gesamt)
 *(Automatisch via `python scripts/rebuild_blueprint_index.py` — nicht manuell editieren.)*
 
-### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 46)
+### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 47)
 **`01_META_OVERVIEW_INVARIANTS.md`** (43.98 KB):
 - L13 `##` 0.1 Project Metadata
 - L28 `##` 0.2 Changelog Table
 - L69 `##` 1.1 Purpose, Core Problems & End-to-End Workflow
 - L87 `##` 1.2 Sacred Invariants (Do-Not-Break Rules)
 - L121 `##` 1.3 Domain, Policy & External API Constraints
-**`02_ARCHITECTURE_BUILD.md`** (61.26 KB):
+**`02_ARCHITECTURE_BUILD.md`** (63.00 KB):
 - L3 `##` 2.1 Full Tech Stack
 - L61 `##` 2.2 Project Structure (Directories & Key Files)
 - L245 `##` 2.3 System Architecture & Data Flows
@@ -97,13 +97,13 @@
 - L160 `##` 4.7 Hover/Lock/Bravery Priority Machine & Smart-Situational Filter
 - L180 `##` 4.10 Empirical SR/ARAM Item Builds, Runes, Summoners & Skill Anomalies (Stages 4A–12)
 - L245 `##` 4.12 Classic ARAM Pipeline, Benchmaxxing Math, SR All Random Hybrid & Custom-Game Allowlist (`v1.5.0`)
-**`04_FEATURES.md`** (20.84 KB):
+**`04_FEATURES.md`** (22.08 KB):
 - L1 `#` 5. Feature Catalog (Current State)
-**`05_ADRS_DESIGN.md`** (43.15 KB):
+**`05_ADRS_DESIGN.md`** (44.57 KB):
 - L1 `#` 6. Design Choices & Architectural Decision Records (ADRs)
 **`06_BUG_GRAVEYARD.md`** (37.95 KB):
 - L1 `#` 7. Bugfix Chronicle & Gotchas (Bug Graveyard)
-**`07_UI_TEST_ROADMAP_SCHEMAS.md`** (51.12 KB):
+**`07_UI_TEST_ROADMAP_SCHEMAS.md`** (52.39 KB):
 - L3 `##` 8.1 Design Tokens & Obsidian Dark System
 - L18 `##` 8.2 Layout Specifications
 - L62 `##` 8.3 Complete UI State Matrix
@@ -115,12 +115,13 @@
 - L201 `##` 11.3 Validation Toolkit SQLite Schema (`tools/validation/src/db.ts`, WAL Mode)
 - L208 `##` 11.4 `patch-16-24` Snapshot Manifest (`tools/validation/data/patch-16-24/snapshot/manifest.json`)
 - L226 `##` 11.5 `item-builds.json` & `static-game-data.json` Schema Reference (`packages/core/src/builds/types.ts`)
-- L284 `##` 11.6 ARAM Dataset, `modeMeta`, `benchChampions` & `LiveGameSnapshot` Contracts (`v1.5.0`+)
-- L354 `##` 11.7 `StoredDraftHistoryV2`, `DraftHistoryEntry` & `ArchivedHistoryStats` (`DraftHistoryContext.tsx`, `history.ts`, `v1.5.4`)
-- L402 `##` 11.8 CDragon Augment Source Audit (Live `v1.6.2`, `2026-12-28`)
-- L415 `##` 11.9 Arena Output Schemas & `ArenaTrioMeta` IPC Contract (`apps/frontend/src/types/Arena.ts`, `apps/dataset/src/arena.ts`)
+- L285 `##` 11.6 ARAM Dataset, `modeMeta`, `benchChampions` & `LiveGameSnapshot` Contracts (`v1.5.0`+)
+- L355 `##` 11.7 `StoredDraftHistoryV2`, `DraftHistoryEntry` & `ArchivedHistoryStats` (`DraftHistoryContext.tsx`, `history.ts`, `v1.5.4`)
+- L403 `##` 11.8 CDragon Augment Source Audit (Live `v1.6.2`, `2026-12-28`)
+- L416 `##` 11.9 Arena Output Schemas & `ArenaTrioMeta` IPC Contract (`apps/frontend/src/types/Arena.ts`, `apps/dataset/src/arena.ts`)
+- L483 `##` 11.10 Mastery Comfort Schemas (`Config.ts`, `MasteryContext.tsx`, `mastery.rs`)
 
-### ADR-IDs (72)
+### ADR-IDs (73)
 **`05_ADRS_DESIGN.md`:**
 - `ADR-001`:L3 · `ADR-002`:L9 · `ADR-003`:L13 · `ADR-004`:L17 · `ADR-005`:L20 · `ADR-006`:L23 · `ADR-007`:L26 · `ADR-008`:L29
 - `ADR-009`:L32 · `ADR-010`:L35 · `ADR-011`:L38 · `ADR-012`:L41 · `ADR-013`:L44 · `ADR-014`:L47 · `ADR-015`:L50 · `ADR-016`:L53
@@ -131,6 +132,7 @@
 - `ADR-049`:L160 · `ADR-050`:L163 · `ADR-051`:L166 · `ADR-052`:L169 · `ADR-053`:L172 · `ADR-054`:L175 · `ADR-055`:L178 · `ADR-056`:L181
 - `ADR-057`:L184 · `ADR-058`:L188 · `ADR-059`:L191 · `ADR-060`:L194 · `ADR-061`:L198 · `ADR-062`:L201 · `ADR-063`:L207 · `ADR-064`:L213
 - `ADR-065`:L216 · `ADR-066`:L219 · `ADR-067`:L222 · `ADR-068`:L225 · `ADR-069`:L232 · `ADR-070`:L239 · `ADR-071`:L244 · `ADR-072`:L251
+- `ADR-073`:L260
 
 ### BUG-IDs (77)
 **`06_BUG_GRAVEYARD.md`:**

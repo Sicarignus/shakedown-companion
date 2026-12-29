@@ -65,3 +65,42 @@ export async function savePngFile(
         defaultFilename,
     })) as string | null;
 }
+
+export type ChampionMasteryEntry = {
+    championId: number;
+    championPoints: number;
+    championLevel: number;
+    lastPlayTime: number;
+};
+
+export type MasteryAccountSnapshot = {
+    puuid: string;
+    gameName: string;
+    tagLine: string;
+    syncedAtMs: number;
+    champions: ChampionMasteryEntry[];
+};
+
+export async function lookupMasteryAccount(
+    gameName: string,
+    tagLine: string,
+): Promise<MasteryAccountSnapshot> {
+    return (await invoke("lookup_mastery_account", {
+        gameName,
+        tagLine,
+    })) as MasteryAccountSnapshot;
+}
+
+export async function fetchCurrentSummonerMastery(): Promise<MasteryAccountSnapshot> {
+    return (await invoke(
+        "fetch_current_summoner_mastery",
+    )) as MasteryAccountSnapshot;
+}
+
+export async function fetchMasteryByPuuid(
+    puuid: string,
+): Promise<MasteryAccountSnapshot> {
+    return (await invoke("fetch_mastery_by_puuid", {
+        puuid,
+    })) as MasteryAccountSnapshot;
+}

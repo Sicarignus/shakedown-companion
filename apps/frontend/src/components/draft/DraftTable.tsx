@@ -22,9 +22,14 @@ import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useDraftFilters } from "../../contexts/DraftFiltersContext";
 import { useDraftSuggestions } from "../../contexts/DraftSuggestionsContext";
+import { useMastery } from "../../contexts/MasteryContext";
 import { useUser } from "../../contexts/UserContext";
 import { tooltip } from "../../directives/tooltip";
 import { createTableKeyboardNavigation } from "../../hooks/createTableKeyboardNavigation";
+import {
+    computeMasteryComfort,
+    type MasteryComfortResult,
+} from "../../utils/masteryComfort";
 import {
     formatPercentage,
     formatRating,
@@ -51,8 +56,18 @@ function suggestionKey(championKey: string, role: Role) {
     return `${championKey}:${role}`;
 }
 
+function getEffectiveScoreClass(scorePct: number) {
+    if (scorePct < 45) return "text-winrate-shiggo";
+    if (scorePct < 48.5) return "text-winrate-meh";
+    if (scorePct < 51.5) return "text-winrate-okay";
+    if (scorePct < 53) return "text-winrate-good";
+    if (scorePct < 55) return "text-winrate-great";
+    if (Number.isNaN(scorePct)) return "text-winrate-okay";
+    return "text-winrate-volxd";
+}
+
 export default function DraftTable() {
-    const { dataset, dataset30Days } = useDataset();
+    const { dataset, dataset30Days, staticGameData } = useDataset();
     const {
         selection,
         selectedChampionKey,
@@ -84,6 +99,7 @@ export default function DraftTable() {
         effectiveMinPickratePct,
     } = useDraftSuggestions();
     const { isFavourite, setFavourite, config } = useUser();
+    const { aggregatedMasteryByChampion, lastMasteryUpdateAt } = useMastery();
 
     const [expandedKey, setExpandedKey] = createSignal<string | undefined>();
 
@@ -153,7 +169,47 @@ export default function DraftTable() {
             suggestion.role,
         );
 
+    const comfortEvaluation = createMemo(() => {
+        const list = suggestions();
+        const aggregated = aggregatedMasteryByChampion();
+        const preset = config.masteryComfortPreset;
+        const skillcapDeltas = staticGameData()?.skillcapDeltas;
+        // Capture nowMs stably per draft/mastery/config update rather than per render tick.
+        void lastMasteryUpdateAt();
+        const nowMs = Date.now();
+        const byKey = new Map<string, MasteryComfortResult>();
+
+        for (const s of list) {
+            byKey.set(
+                suggestionKey(s.championKey, s.role),
+                computeMasteryComfort({
+                    championKey: s.championKey,
+                    role: s.role,
+                    preset,
+                    skillcapDeltas,
+                    aggregatedMastery: aggregated,
+                    nowMs,
+                }),
+            );
+        }
+
+        return { nowMs, byKey };
+    });
+
+    const getComfortResult = (suggestion: Suggestion) =>
+        comfortEvaluation().byKey.get(
+            suggestionKey(suggestion.championKey, suggestion.role),
+        );
+
+    const getEffectiveDraftScore = (suggestion: Suggestion) =>
+        suggestion.draftScore + (getComfortResult(suggestion)?.bonusPct ?? 0);
+
     const filteredSuggestions = createMemo(() => {
+        const { byKey } = comfortEvaluation();
+        const scoreOf = (s: Suggestion) =>
+            s.draftScore +
+            (byKey.get(suggestionKey(s.championKey, s.role))?.bonusPct ?? 0);
+
         let filtered = filterSuggestionsByPickrate(
             baseFilteredSuggestions(),
             effectiveMinPickratePct(),
@@ -165,6 +221,12 @@ export default function DraftTable() {
                 searchActive: hasActiveSearch(),
             },
         );
+
+        filtered = [...filtered].sort((a, b) => {
+            const diff = scoreOf(b) - scoreOf(a);
+            if (diff !== 0) return diff;
+            return b.draftScore - a.draftScore;
+        });
 
         if (config.showFavouritesAtTop) {
             filtered = [...filtered].sort((a, b) => {
@@ -191,8 +253,12 @@ export default function DraftTable() {
 
     const topRankMap = createMemo(() => {
         const map = new Map<string, number>();
+        const { byKey } = comfortEvaluation();
+        const scoreOf = (s: Suggestion) =>
+            s.draftScore +
+            (byKey.get(suggestionKey(s.championKey, s.role))?.bonusPct ?? 0);
         const top = [...filteredSuggestions()]
-            .sort((a, b) => b.draftResult.totalRating - a.draftResult.totalRating)
+            .sort((a, b) => scoreOf(b) - scoreOf(a))
             .slice(0, 3);
         top.forEach((s, idx) => {
             map.set(suggestionKey(s.championKey, s.role), idx + 1);
@@ -274,7 +340,7 @@ export default function DraftTable() {
         {
             id: "draftScore",
             header: "Draft Score",
-            accessorFn: (suggestion) => suggestion.draftResult.totalRating,
+            accessorFn: (suggestion) => getEffectiveDraftScore(suggestion),
         },
     ]);
 
@@ -333,8 +399,8 @@ export default function DraftTable() {
 
     const gridTemplateColumns = () =>
         config.showAdvancedWinrates
-            ? "48px minmax(190px, 1.4fr) 92px 84px 68px 68px 68px 68px 168px 36px"
-            : "48px minmax(190px, 1.4fr) 92px 84px 168px 36px";
+            ? "48px minmax(190px, 1.4fr) 92px 84px 68px 68px 68px 68px 176px 36px"
+            : "48px minmax(190px, 1.4fr) 92px 84px 176px 36px";
 
     function pick(row: Row<Suggestion>, e: MouseEvent | KeyboardEvent) {
         if (!selection.team) {
@@ -406,8 +472,8 @@ export default function DraftTable() {
                 <div
                     class={
                         config.showAdvancedWinrates
-                            ? "min-w-[890px]"
-                            : "min-w-[618px]"
+                            ? "min-w-[898px]"
+                            : "min-w-[626px]"
                     }
                 >
                     {/* Sticky Grid Header */}
@@ -558,7 +624,7 @@ export default function DraftTable() {
                                 )}
                             </Show>
                             <span>Draft Score</span>
-                            <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average). Hover a score for breakdown or click › to expand full matchups & synergies." />
+                            <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average) plus active SR Mastery Comfort bonus. Hover a score for breakdown or click › to expand full matchups & synergies." />
                         </button>
 
                         <div />
@@ -608,6 +674,10 @@ export default function DraftTable() {
                                         isHoveredSuggestion(s);
                                     const selected = () =>
                                         isSelectedChampion(s);
+                                    const comfort = () => getComfortResult(s);
+                                    const effectiveDraftScore = () =>
+                                        s.draftScore +
+                                        (comfort()?.bonusPct ?? 0);
 
                                     let wrapperEl: HTMLDivElement | undefined;
                                     createEffect(() => {
@@ -825,37 +895,78 @@ export default function DraftTable() {
                                                         </For>
                                                     </Show>
 
-                                                    {/* 5. Draft Score (168px) */}
+                                                    {/* 5. Draft Score (176px) */}
                                                     <div
-                                                        class="px-2 flex items-baseline justify-end tabular-nums"
+                                                        class="px-2 flex items-baseline justify-end gap-1.5 tabular-nums"
                                                         // @ts-ignore
                                                         use:tooltip={{
-                                                            content: () => (
-                                                                <ScoreBreakdownTooltip
-                                                                    draftScore={
-                                                                        s.draftScore
-                                                                    }
-                                                                    observedWinrate={
-                                                                        s.observedWinrate
-                                                                    }
-                                                                    breakdown={
-                                                                        s.breakdown
-                                                                    }
-                                                                />
-                                                            ),
+                                                            variant: "rich",
+                                                            content: () => {
+                                                                const c =
+                                                                    comfort();
+                                                                return (
+                                                                    <ScoreBreakdownTooltip
+                                                                        draftScore={
+                                                                            s.draftScore
+                                                                        }
+                                                                        observedWinrate={
+                                                                            s.observedWinrate
+                                                                        }
+                                                                        breakdown={
+                                                                            s.breakdown
+                                                                        }
+                                                                        masteryComfort={
+                                                                            c
+                                                                                ? {
+                                                                                      baseDraftScore:
+                                                                                          s.draftScore,
+                                                                                      effectiveDraftScore:
+                                                                                          effectiveDraftScore(),
+                                                                                      result: c,
+                                                                                      nowMs: comfortEvaluation()
+                                                                                          .nowMs,
+                                                                                  }
+                                                                                : undefined
+                                                                        }
+                                                                    />
+                                                                );
+                                                            },
                                                         }}
                                                     >
+                                                        <Show
+                                                            when={
+                                                                comfort() &&
+                                                                comfort()!
+                                                                    .bonusPct >=
+                                                                    0.05
+                                                            }
+                                                        >
+                                                            <span
+                                                                class={cn(
+                                                                    "text-[11px] font-medium tabular-nums shrink-0",
+                                                                    comfort()!
+                                                                        .recencyFactor >=
+                                                                        0.5
+                                                                        ? "text-emerald-400"
+                                                                        : "text-amber-400/90",
+                                                                )}
+                                                            >
+                                                                +
+                                                                {comfort()!.bonusPct.toFixed(
+                                                                    1,
+                                                                )}
+                                                                %
+                                                            </span>
+                                                        </Show>
                                                         <span
                                                             class={cn(
                                                                 "text-[15px] font-semibold tabular-nums",
-                                                                getRatingClass(
-                                                                    s
-                                                                        .draftResult
-                                                                        .totalRating,
+                                                                getEffectiveScoreClass(
+                                                                    effectiveDraftScore(),
                                                                 ),
                                                             )}
                                                         >
-                                                            {s.draftScore.toFixed(
+                                                            {effectiveDraftScore().toFixed(
                                                                 2,
                                                             )}
                                                             %
@@ -917,6 +1028,15 @@ export default function DraftTable() {
                                                     isOpponentView={
                                                         selection.team ===
                                                         "opponent"
+                                                    }
+                                                    masteryComfort={
+                                                        comfort()
+                                                            ? {
+                                                                  result: comfort()!,
+                                                                  nowMs: comfortEvaluation()
+                                                                      .nowMs,
+                                                              }
+                                                            : undefined
                                                     }
                                                 />
                                             </Show>

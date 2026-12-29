@@ -77,14 +77,14 @@
 # 9. Testing, Quality Assurance & Known Limits
 
 ## 9.1 Verified Test Suite (as of `v1.6.2` + `stage-11` on `main` + `tools/validation/` in `stash@{0}`)
-- **Core unit (`bun --cwd packages/core test`, Stage 11):** **69 passed, 0 failed** (619 `expect()` calls, 8 files): Stage-11 constants, Option-A (`0.6%` PR / `53%` WR stays `> 50.0`, `< 0.2%` PR softly damped), zero-sum symmetry, breakdown additivity, calibrated $\gamma_t$ swings.
+- **Core unit (`bun --cwd packages/core test`, post-Mastery Comfort):** **70 passed, 0 failed** (587 `expect()` calls, 9 files): Stage-11 constants, Option-A (`0.6%` PR / `53%` WR stays `> 50.0`, `< 0.2%` PR softly damped), zero-sum symmetry, breakdown additivity, calibrated $\gamma_t$ swings.
 - **Validation (`cd tools/validation && bun test`, `exp/draft-validation` + `stash@{0}`):** **32 passed, 0 failed** (1,908 `expect()` calls, 5 files):
   - `tests/parity.test.ts`: `ShadowEvaluator` vs real `analyzeDraft` (`< 1e-12` for `meta`/`balanced`/`pocket` × `blend30DaysBase={false,true}` + partial-draft `blindPick` + 50,000 matches in `~40–53 ms` `< 150 ms`).
   - `tests/filters.test.ts`: patch/timestamp guards, `queueId === 420`, remake/short-duration, role bijection, `PerHostRateLimiter` (`429` + `250 ms`, `503` backoff, `401` fast-fail).
   - `tests/metrics.test.ts`: Log-Loss, Brier, BSS, ROC-AUC (incl. ties), ECE, Wilson CI, 60/20/20 split disjointness, `HoldoutGuardError`, paired-bootstrap reproducibility.
   - `tests/pipeline-e2e.test.ts`: 1,000-match E2E (`snapshot → tamper check → SQLite → audit → evaluate → calibrate --unlock-holdout`), League-V4 + Summoner-V4 fallback, non-destructive migration, 1-hop `depth=1` no recursion, Platinum-drift guard (`EMERALD IV = 0`), `maxPerHopSeed`.
   - `tests/bonus-analysis.test.ts`: hard holdout guard (default blocked + `HoldoutGuardError` when `unlockHoldout: true` on sealed split), `k=50` EB scaling formula, modules A–D incl. `SIGNAL` detection & Shapley sum `< 1e-12`, DDragon disk cache reuse, bit-identical train fits under `--unlock-holdout`.
-- **Bun unit (`bun test apps/dataset/src apps/frontend/src`):** **121 passed, 0 failed** (861 assertions, 20 files), incl.:
+- **Bun unit (`bun test apps/dataset/src apps/frontend/src`):** **128 passed, 0 failed** (918 assertions, 21 files), incl. new `masteryComfort.test.ts` (6 tests) & `skillcapDeltas` extraction test in `static-game-data.test.ts`:
   - `apps/dataset/src/item-builds.test.ts`: `ep=build-itemset` aggregation, Mejai's `3041` exclusion, Bayesian prior `60`, `(≥1% PR || ≥300g)` (Kai'Sa-555g), `ALT_STYLE` floor & cap `3` same-1st-item, `LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 1000`.
   - `apps/dataset/src/static-game-data.test.ts`: spell cooldowns, charge recharges, item haste, `itemMeta`/`runeMeta`/`abilityMeta`.
   - `apps/dataset/src/arena.test.ts`: boot/anvil filter, 4-tier augment cascade (`desc` $\to$ `tooltip`, name fallback `1205→205`, stringtable `Titan's Resolve`).
@@ -97,7 +97,7 @@
   - `apps/frontend/src/utils/matchPhase.test.ts` (4 tests): `ChampSelect → InProgress` w/ offline live API = `loading`; `gameTime <= 0.1` w/o `GameStart` = `loading`; `gameTime > 0.1` / `GameStart` = `in_game`; post-game = `not_in_game`.
   - `apps/frontend/src/utils/liveBuildMatch.test.ts` (3 tests): order-independent secondary perk match, off-meta `-1` + `buildSyntheticEquippedRunePage`, D/F swap invariance for summoner spells.
   - `apps/frontend/src/utils/liveBuildReactivity.test.ts` (2 tests): delayed rune hydration (`null → partial → full`), `gameTime`/`CS` tick stability, spell & item-upgrade detection on unchanged champ.
-- **Rust unit (`cargo test`):** **25 `#[test]` fns** (`game_mode.rs`: 15, `live_client.rs`: 10) — **verified locally on `shakedown v1.6.2` (`7f0ceab`): `25 passed, 0 failed, 0 ignored, 0 warnings`** *(hist: `23 passed` before last 2 tests; `v1.5.0` pre-Arena `14 → 15 → 16 passed`)*. Covers `rawDisplayName`→spell-ID mapping incl. DE fallback, Unleashed Teleport & jungle-pet Smite, defensive `allgamedata` deserialization, `preserves_bravery_teammates_through_champ_select_and_gameflow_reveal`, `preserves_ascending_cell_id_order_for_local_player_positions_0_1_and_2`, `bridges_champ_select_puuids_into_gameflow_without_subteam_id_in_queue_1750` & 18-player Queue-1750 extraction.
+- **Rust unit (`cargo test`):** **30 `#[test]` fns** (`game_mode.rs`: 15, `live_client.rs`: 10, `mastery.rs`: 5) — **verified locally on `shakedown v1.6.3`: `30 passed, 0 failed, 0 ignored, 0 warnings`** *(hist: `25 passed` pre-`mastery.rs`; `23 passed` before Arena reveal/order tests; `v1.5.0` pre-Arena `14 → 15 → 16 passed`)*. Covers `rawDisplayName`→spell-ID mapping incl. DE fallback, Unleashed Teleport & jungle-pet Smite, defensive `allgamedata` deserialization, `preserves_bravery_teammates_through_champ_select_and_gameflow_reveal`, `preserves_ascending_cell_id_order_for_local_player_positions_0_1_and_2`, `bridges_champ_select_puuids_into_gameflow_without_subteam_id_in_queue_1750`, 18-player Queue-1750 extraction, and defensive mastery JSON/PUUID/query-encoding tests.
 - **Historical `v1.5.0` live smoke test & dead-code audit (Classic ARAM, DDragon `16.24.1`):**
   - **Dataset tests (`bun --cwd apps/dataset test`):** `29 pass, 0 fail` (`218` assertions: `aram.test.ts`, `item-builds.test.ts`, `static-game-data.test.ts`); `typecheck` exit 0.
   - **Live smoke (`--aram-only --champions=Aatrox,Lux,Aphelios`, plus `Braum`):**
@@ -272,6 +272,7 @@ type StaticGameData = {
     champions: Record<string, { id: string; alias: string; name: string; spells: Array<{ slot: "Q" | "W" | "E" | "R"; id: string; name: string; icon: string; maxrank: number; cooldown: number[]; rechargeTime?: number[]; isChargeSpell?: boolean }> }>;
     items: Record<string, { name: string; abilityHaste: number; basicAbilityHaste: number; ultimateHaste: number }>;
     skillOrders: Record<string, Partial<Record<string, ["Q" | "W" | "E", "Q" | "W" | "E", "Q" | "W" | "E"]>>>;
+    skillcapDeltas?: Record<string, Partial<Record<string, number>>>; // [champKey][role "0".."4"] = 30D (topWin - wr)/100, games>=1000, rounded 4 dec, omitted <= 0
     itemMeta?: Record<string, { name: string; icon: string; goldTotal: number; goldBase?: number; from?: string[]; baseItemId?: string; plaintext?: string; description?: string }>;
     runeTrees?: Record<string, { id: number; name: string; icon: string; slots: Array<Array<{ id: number; name: string; icon: string }>> }>;
     statShards?: Record<string, { id: number; name: string; icon: string; description?: string }>;
@@ -478,3 +479,24 @@ type ArenaTrioMeta = {
 };
 ```
 *Initial live smoke test (`OG_Teil_07`, `--arena-only --champions=Garen,Ahri,Sett`):* `arena-static-data.json` = `600` augments, `236` Map-30/Arena items (`245.25 kB` raw); `Garen` `16,093g` (`172` synergies, `209` augments, `48` prismatics), `Ahri` `17,963g` (`228` augments, `46` prismatics), `Sett` `24,014g` (`224` augments, `47` prismatics).
+
+## 11.10 Mastery Comfort Schemas (`Config.ts`, `MasteryContext.tsx`, `mastery.rs`)
+```ts
+type MasteryComfortPreset = "off" | "subtle" | "balanced" | "strong"; // v6 default "balanced"; alpha: 0/0.35/0.50/0.70
+
+// localStorage["shakedown-mastery-accounts-v1"]
+type StoredMasteryPayloadV1 = {
+    version: 1;
+    accounts: Array<{
+        puuid: string; gameName: string; tagLine: string; enabled: boolean;
+        lastSyncedAt: number; lastSyncError?: string | null;
+        champions: Record<string, { points: number; level: number; lastPlayTime: number }>;
+    }>;
+};
+
+// Tauri IPC payload (camelCase) from lookup_mastery_account / fetch_current_summoner_mastery / fetch_mastery_by_puuid
+type MasteryAccountSnapshot = {
+    puuid: string; gameName: string; tagLine: string; syncedAtMs: number;
+    champions: Array<{ championId: number; championPoints: number; championLevel: number; lastPlayTime: number }>;
+};
+```
