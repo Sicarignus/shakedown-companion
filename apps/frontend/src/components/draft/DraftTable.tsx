@@ -10,7 +10,14 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon } from "solid-heroicons";
 import { chevronRight, star } from "solid-heroicons/solid";
 import { star as starOutline } from "solid-heroicons/outline";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    Index,
+    onCleanup,
+    Show,
+} from "solid-js";
 import { Role } from "@shakedown/core/src/models/Role";
 import {
     filterSuggestionsByPickrate,
@@ -120,6 +127,16 @@ export default function DraftTable(props: DraftTableProps) {
     } = useMastery();
 
     const [expandedKey, setExpandedKey] = createSignal<string | undefined>();
+    const [comfortNowMs, setComfortNowMs] = createSignal(Date.now());
+    const comfortClockTimer = setInterval(
+        () => setComfortNowMs(Date.now()),
+        5 * 60 * 1000,
+    );
+    onCleanup(() => clearInterval(comfortClockTimer));
+    createEffect(() => {
+        lastMasteryUpdateAt();
+        setComfortNowMs(Date.now());
+    });
 
     const suggestions = () => {
         const rf = roleFilter();
@@ -240,9 +257,7 @@ export default function DraftTable(props: DraftTableProps) {
         const source = activeMasterySource();
         const enabled = config.masteryComfortEnabled;
         const staticChampions = staticGameData()?.champions;
-        // Track lastMasteryUpdateAt stably per update rather than ticking per render.
-        void lastMasteryUpdateAt();
-        const nowMs = Date.now();
+        const nowMs = comfortNowMs();
         const byKey = new Map<string, MasteryComfortResult>();
 
         for (const s of list) {
@@ -490,8 +505,6 @@ export default function DraftTable(props: DraftTableProps) {
                     Boolean(entry.row),
             ),
     );
-    const visibleRows = createMemo(() => visibleRowItems().map((i) => i.row));
-    const startVirtualIndex = () => visibleRowItems()[0]?.vIndex ?? 0;
 
     const paddingTop = () =>
         virtualRows().length > 0 ? (virtualRows()[0]?.start ?? 0) : 0;
@@ -616,7 +629,7 @@ export default function DraftTable(props: DraftTableProps) {
 
             <div
                 ref={scrollEl}
-                class="flex-1 min-h-0 rounded-xl border border-white/[0.06] bg-[#101218] overflow-auto"
+                class="flex-1 min-h-0 rounded-xl border border-white/[0.06] bg-[#101218] overflow-auto [overflow-anchor:none]"
             >
                 <div
                     class={
@@ -721,7 +734,7 @@ export default function DraftTable(props: DraftTableProps) {
                         </button>
 
                         <Show when={config.showAdvancedWinrates}>
-                            <For
+                            <Index
                                 each={[
                                     { id: "advChampions", label: "Base" },
                                     { id: "advMatchups", label: "MU" },
@@ -733,26 +746,28 @@ export default function DraftTable(props: DraftTableProps) {
                                     <button
                                         type="button"
                                         onClick={() =>
-                                            toggleColumnSort(advCol.id)
+                                            toggleColumnSort(advCol().id)
                                         }
                                         class={cn(
                                             "flex items-center justify-end gap-1 px-1.5 h-full text-right transition-colors",
-                                            getSortIndicator(advCol.id)
+                                            getSortIndicator(advCol().id)
                                                 ? "text-gray-100"
                                                 : "text-zinc-400 hover:text-zinc-200",
                                         )}
                                     >
-                                        <Show when={getSortIndicator(advCol.id)}>
+                                        <Show
+                                            when={getSortIndicator(advCol().id)}
+                                        >
                                             {(arrow) => (
                                                 <span class="text-[10px] leading-none">
                                                     {arrow()}
                                                 </span>
                                             )}
                                         </Show>
-                                        <span>{advCol.label}</span>
+                                        <span>{advCol().label}</span>
                                     </button>
                                 )}
-                            </For>
+                            </Index>
                         </Show>
 
                         <button
@@ -793,44 +808,52 @@ export default function DraftTable(props: DraftTableProps) {
                                 <div style={{ height: `${paddingTop()}px` }} />
                             </Show>
 
-                            <For each={visibleRows()}>
-                                {(row, i) => {
-                                    const s = row.original;
-                                    const key = suggestionKey(
-                                        s.championKey,
-                                        s.role,
-                                    );
+                            <Index each={visibleRowItems()}>
+                                {(item) => {
+                                    const s = () => item().row.original;
+                                    const key = () =>
+                                        suggestionKey(
+                                            s().championKey,
+                                            s().role,
+                                        );
                                     const champion = () =>
-                                        dataset()!.championData[s.championKey];
+                                        dataset()!.championData[
+                                            s().championKey
+                                        ];
                                     const baseWr = () =>
-                                        s.observedWinrate ?? s.winrate ?? 0.5;
+                                        s().observedWinrate ??
+                                        s().winrate ??
+                                        0.5;
                                     const isFav = () =>
-                                        isFavourite(s.championKey, s.role);
+                                        isFavourite(s().championKey, s().role);
                                     const isExpanded = () =>
-                                        expandedKey() === key;
-                                    const rankNum = () => topRankMap().get(key);
+                                        expandedKey() === key();
+                                    const rankNum = () =>
+                                        topRankMap().get(key());
                                     const stabilizeInfo = () =>
                                         getLowPatchSampleStabilizeInfo(
                                             dataset(),
                                             dataset30Days(),
-                                            s.championKey,
-                                            s.role,
+                                            s().championKey,
+                                            s().role,
                                             config.blend30DaysBase,
                                         );
                                     const unowned = () =>
-                                        !ownsChampion(s.championKey);
+                                        !ownsChampion(s().championKey);
                                     const hovered = () =>
-                                        isHoveredSuggestion(s);
+                                        isHoveredSuggestion(s());
                                     const selected = () =>
-                                        isSelectedChampion(s);
-                                    const comfort = () => getComfortResult(s);
+                                        isSelectedChampion(s());
+                                    const comfort = () => getComfortResult(s());
                                     const effectiveDraftScore = () =>
-                                        s.draftScore +
+                                        s().draftScore +
                                         (comfort()?.bonusPct ?? 0);
+                                    const dataIndex = () => item().vIndex;
 
                                     let wrapperEl: HTMLDivElement | undefined;
                                     createEffect(() => {
-                                        // Re-measure virtual row height whenever accordion expands/collapses
+                                        // Re-measure only when this recycled slot moves index or toggles accordion.
+                                        dataIndex();
                                         isExpanded();
                                         if (wrapperEl) {
                                             queueMicrotask(() => {
@@ -847,17 +870,8 @@ export default function DraftTable(props: DraftTableProps) {
                                         <div
                                             ref={(el) => {
                                                 wrapperEl = el;
-                                                queueMicrotask(() => {
-                                                    if (el.isConnected) {
-                                                        rowVirtualizer.measureElement(
-                                                            el,
-                                                        );
-                                                    }
-                                                });
                                             }}
-                                            data-index={
-                                                startVirtualIndex() + i()
-                                            }
+                                            data-index={dataIndex()}
                                             class="border-b border-white/[0.05] last:border-b-0"
                                         >
                                             <ContextMenu>
@@ -881,13 +895,13 @@ export default function DraftTable(props: DraftTableProps) {
                                                             gridTemplateColumns(),
                                                     }}
                                                     onClick={(e: MouseEvent) =>
-                                                        pick(row, e)
+                                                        pick(item().row, e)
                                                     }
                                                     onKeyDown={(
                                                         e: KeyboardEvent,
                                                     ) => {
                                                         if (e.key === "Enter") {
-                                                            pick(row, e);
+                                                            pick(item().row, e);
                                                         }
                                                     }}
                                                 >
@@ -910,8 +924,9 @@ export default function DraftTable(props: DraftTableProps) {
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 setFavourite(
-                                                                    s.championKey,
-                                                                    s.role,
+                                                                    s()
+                                                                        .championKey,
+                                                                    s().role,
                                                                     !isFav(),
                                                                 );
                                                             }}
@@ -940,7 +955,7 @@ export default function DraftTable(props: DraftTableProps) {
                                                     <div class="flex items-center gap-2.5 px-2 min-w-0">
                                                         <ChampionIcon
                                                             championKey={
-                                                                s.championKey
+                                                                s().championKey
                                                             }
                                                             size={34}
                                                             class="rounded-md shrink-0"
@@ -949,7 +964,7 @@ export default function DraftTable(props: DraftTableProps) {
                                                             {champion().name}
                                                         </span>
                                                         <RoleIcon
-                                                            role={s.role}
+                                                            role={s().role}
                                                             class="w-3.5 h-3.5 text-zinc-400 shrink-0"
                                                         />
                                                         <Show when={hovered()}>
@@ -967,7 +982,7 @@ export default function DraftTable(props: DraftTableProps) {
                                                         </Show>
                                                         <Show
                                                             when={isLowPickrate(
-                                                                s,
+                                                                s(),
                                                             )}
                                                         >
                                                             <span
@@ -995,7 +1010,7 @@ export default function DraftTable(props: DraftTableProps) {
                                                     {/* 4. Pickrate (84px) */}
                                                     <div class="px-2 text-right text-[13px] text-zinc-400 tabular-nums">
                                                         {formatPercentage(
-                                                            (s.pickratePct ??
+                                                            (s().pickratePct ??
                                                                 0) / 100,
                                                             1,
                                                         )}
@@ -1008,20 +1023,20 @@ export default function DraftTable(props: DraftTableProps) {
                                                             config.showAdvancedWinrates
                                                         }
                                                     >
-                                                        <For
+                                                        <Index
                                                             each={[
-                                                                s.draftResult
+                                                                s().draftResult
                                                                     .allyChampionRating
                                                                     .totalRating,
-                                                                s.draftResult
+                                                                s().draftResult
                                                                     .matchupRating
                                                                     .totalRating,
-                                                                s.draftResult
+                                                                s().draftResult
                                                                     .allyDuoRating
                                                                     .totalRating,
-                                                                s.draftResult
+                                                                s().draftResult
                                                                     .allyBlindPickRating -
-                                                                    s
+                                                                    s()
                                                                         .draftResult
                                                                         .enemyBlindPickRating,
                                                             ]}
@@ -1031,17 +1046,17 @@ export default function DraftTable(props: DraftTableProps) {
                                                                     class={cn(
                                                                         "px-1.5 text-right text-xs tabular-nums",
                                                                         getRatingClass(
-                                                                            ratingVal,
+                                                                            ratingVal(),
                                                                         ),
                                                                     )}
                                                                 >
                                                                     {formatRating(
-                                                                        ratingVal,
+                                                                        ratingVal(),
                                                                     )}
                                                                     %
                                                                 </div>
                                                             )}
-                                                        </For>
+                                                        </Index>
                                                     </Show>
 
                                                     {/* 5. Draft Score (176px) */}
@@ -1099,8 +1114,9 @@ export default function DraftTable(props: DraftTableProps) {
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 toggleExpanded(
-                                                                    s.championKey,
-                                                                    s.role,
+                                                                    s()
+                                                                        .championKey,
+                                                                    s().role,
                                                                 );
                                                             }}
                                                             class={cn(
@@ -1124,16 +1140,18 @@ export default function DraftTable(props: DraftTableProps) {
                                                 </ContextMenuTrigger>
 
                                                 <ChampionContextMenuContent
-                                                    championKey={s.championKey}
-                                                    role={s.role}
+                                                    championKey={
+                                                        s().championKey
+                                                    }
+                                                    role={s().role}
                                                     showMasteryComfortToggle={
                                                         activeMasterySource()
                                                             .kind === "self"
                                                     }
                                                     onToggleBreakdown={() =>
                                                         toggleExpanded(
-                                                            s.championKey,
-                                                            s.role,
+                                                            s().championKey,
+                                                            s().role,
                                                         )
                                                     }
                                                 />
@@ -1141,7 +1159,7 @@ export default function DraftTable(props: DraftTableProps) {
 
                                             <Show when={isExpanded()}>
                                                 <DraftRowBreakdown
-                                                    suggestion={s}
+                                                    suggestion={s()}
                                                     isOpponentView={
                                                         selection.team ===
                                                         "opponent"
@@ -1181,7 +1199,7 @@ export default function DraftTable(props: DraftTableProps) {
                                         </div>
                                     );
                                 }}
-                            </For>
+                            </Index>
 
                             <Show when={paddingBottom() > 0}>
                                 <div

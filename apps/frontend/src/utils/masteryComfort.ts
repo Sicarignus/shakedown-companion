@@ -58,6 +58,7 @@ export type LiveAllySlotIdentity = {
     cellId: number;
     puuid: string | null;
     riotId: string | null;
+    playerName?: string | null;
     isLocalPlayer: boolean;
 };
 
@@ -113,6 +114,7 @@ export function areLiveAllySlotIdentitiesEqual(
             left.cellId !== right.cellId ||
             left.puuid !== right.puuid ||
             left.riotId !== right.riotId ||
+            (left.playerName ?? null) !== (right.playerName ?? null) ||
             left.isLocalPlayer !== right.isLocalPlayer
         ) {
             return false;

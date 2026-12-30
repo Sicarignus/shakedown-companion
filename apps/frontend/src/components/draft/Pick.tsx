@@ -28,6 +28,8 @@ import {
 import { useUser } from "../../contexts/UserContext";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
+import { useGameMode } from "../../contexts/GameModeContext";
+import { useMastery } from "../../contexts/MasteryContext";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -311,6 +313,8 @@ export function PickSlotMenuItems(props: MenuProps) {
 export function Pick(props: Props) {
     const { config } = useUser();
     const { dataset, dataset30Days } = useDataset();
+    const { effectiveMode, isSrAllRandomMode } = useGameMode();
+    const { liveSrAllySlots } = useMastery();
     const { allyTeam, opponentTeam, selection, select, clearSlot, setSlotRole } =
         useDraft();
 
@@ -346,6 +350,17 @@ export function Pick(props: Props) {
         selection.type === "pick" &&
         selection.team === props.team &&
         selection.index === props.index;
+
+    const liveAllySlot = () =>
+        props.team === "ally" &&
+        effectiveMode() === "sr" &&
+        !isSrAllRandomMode() &&
+        liveSrAllySlots().length > 0
+            ? liveSrAllySlots()[props.index] ?? null
+            : null;
+    const livePlayerName = () => liveAllySlot()?.playerName?.trim() || null;
+    const liveFullRiotId = () => liveAllySlot()?.riotId?.trim() || null;
+    const isLiveLocalPlayer = () => Boolean(liveAllySlot()?.isLocalPlayer);
 
     const champion = () => {
         const currentPick = pick();
@@ -537,9 +552,36 @@ export function Pick(props: Props) {
                             <div class="w-10 h-10 rounded-md bg-[#171A23] border border-white/[0.06] flex items-center justify-center text-xs font-medium text-zinc-500 tabular-nums shrink-0">
                                 {props.index + 1}
                             </div>
-                            <span class="text-[13.5px] font-medium text-zinc-500 truncate">
-                                Pick {props.index + 1}
-                            </span>
+                            <Show
+                                when={livePlayerName()}
+                                fallback={
+                                    <span class="text-[13.5px] font-medium text-zinc-500 truncate">
+                                        Pick {props.index + 1}
+                                    </span>
+                                }
+                            >
+                                {(name) => (
+                                    <span
+                                        class={cn(
+                                            "text-[13px] font-medium truncate min-w-0",
+                                            isLiveLocalPlayer()
+                                                ? "text-zinc-200"
+                                                : "text-zinc-400",
+                                        )}
+                                        // @ts-ignore
+                                        use:tooltip={{
+                                            content: () => (
+                                                <>
+                                                    {liveFullRiotId() ?? name()}{" "}
+                                                    · Pick {props.index + 1}
+                                                </>
+                                            ),
+                                        }}
+                                    >
+                                        {name()}
+                                    </span>
+                                )}
+                            </Show>
                         </div>
                     }
                 >
@@ -582,6 +624,38 @@ export function Pick(props: Props) {
                         >
                             <Icon path={trash} class="w-3.5 h-3.5" />
                         </button>
+
+                        {/* Optional Live SR Ally Header */}
+                        <Show when={livePlayerName()}>
+                            {(name) => (
+                                <div
+                                    class="relative z-10 flex items-center gap-1.5 min-w-0 -mb-0.5 text-[10.5px] leading-none group-hover:pr-5"
+                                    // @ts-ignore
+                                    use:tooltip={{
+                                        content: () => (
+                                            <>
+                                                {liveFullRiotId() ?? name()} ·
+                                                Pick {props.index + 1}
+                                            </>
+                                        ),
+                                    }}
+                                >
+                                    <span class="shrink-0 font-medium text-zinc-500 tabular-nums">
+                                        P{props.index + 1}
+                                    </span>
+                                    <span
+                                        class={cn(
+                                            "truncate min-w-0",
+                                            isLiveLocalPlayer()
+                                                ? "font-medium text-zinc-200"
+                                                : "text-zinc-400/90",
+                                        )}
+                                    >
+                                        {name()}
+                                    </span>
+                                </div>
+                            )}
+                        </Show>
 
                         {/* Top Row: Portrait + Name + Base WR */}
                         <div class="relative z-10 flex items-center gap-2.5 min-w-0">

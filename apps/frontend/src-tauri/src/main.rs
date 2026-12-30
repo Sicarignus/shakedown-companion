@@ -275,13 +275,129 @@ async fn resolve_summoner_identity_cached(
     resolved
 }
 
+fn non_empty_member_str(obj: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn is_valid_non_zero_puuid(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Reject "0" and all-zero anonymized UUIDs (e.g. "00000000-0000-0000-0000-000000000000")
+    if trimmed
+        .split('-')
+        .all(|seg| !seg.is_empty() && seg.chars().all(|c| c == '0'))
+    {
+        return false;
+    }
+    mastery::validate_puuid(trimmed).is_ok()
+}
+
+async fn enrich_sr_my_team_names(
+    state: &AppState,
+    normalized: &mut Value,
+    local_id: Option<&game_mode::LocalSummonerIdentity>,
+) {
+    let local_cell_id = normalized.get("localPlayerCellId").and_then(Value::as_i64);
+    let Some(my_team) = normalized.get_mut("myTeam").and_then(Value::as_array_mut) else {
+        return;
+    };
+
+    for member in my_team.iter_mut() {
+        let Some(obj) = member.as_object_mut() else {
+            continue;
+        };
+
+        let existing_game_name = non_empty_member_str(obj, "gameName")
+            .or_else(|| non_empty_member_str(obj, "riotIdGameName"));
+        let existing_tag_line = non_empty_member_str(obj, "tagLine")
+            .or_else(|| non_empty_member_str(obj, "riotIdTagLine"));
+
+        if existing_game_name.is_some() {
+            continue;
+        }
+
+        let cell_id = obj.get("cellId").and_then(Value::as_i64);
+        let is_local = local_cell_id.is_some() && cell_id == local_cell_id;
+
+        if is_local {
+            if let Some(lid) = local_id {
+                let gn = lid
+                    .game_name
+                    .as_deref()
+                    .or(lid.display_name.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if let Some(name) = gn {
+                    obj.insert("gameName".to_owned(), Value::String(name));
+                    if existing_tag_line.is_none() {
+                        if let Some(tl) = lid
+                            .tag_line
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            obj.insert("tagLine".to_owned(), Value::String(tl.to_owned()));
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+
+        // Respect Riot Solo/Duo anonymity strictly: never look up HIDDEN teammates.
+        let visibility = non_empty_member_str(obj, "nameVisibilityType")
+            .map(|s| s.to_ascii_uppercase())
+            .unwrap_or_default();
+        if !is_local && visibility == "HIDDEN" {
+            continue;
+        }
+
+        let valid_puuid = non_empty_member_str(obj, "puuid").filter(|p| is_valid_non_zero_puuid(p));
+        let valid_summoner_id = obj.get("summonerId").and_then(Value::as_u64).filter(|&id| id > 0);
+        if valid_puuid.is_none() && valid_summoner_id.is_none() {
+            continue;
+        }
+
+        let (riot_id, summoner_name) =
+            resolve_summoner_identity_cached(state, valid_puuid.as_deref(), valid_summoner_id)
+                .await;
+        if let Some(rid) = riot_id {
+            if let Some((gn, tl)) = rid.rsplit_once('#') {
+                let gn_trim = gn.trim();
+                let tl_trim = tl.trim();
+                if !gn_trim.is_empty() {
+                    obj.insert("gameName".to_owned(), Value::String(gn_trim.to_owned()));
+                }
+                if existing_tag_line.is_none() && !tl_trim.is_empty() {
+                    obj.insert("tagLine".to_owned(), Value::String(tl_trim.to_owned()));
+                }
+                continue;
+            }
+            if !rid.trim().is_empty() {
+                obj.insert("gameName".to_owned(), Value::String(rid.trim().to_owned()));
+                continue;
+            }
+        }
+        if let Some(name) = summoner_name.filter(|s| !s.trim().is_empty()) {
+            obj.insert("gameName".to_owned(), Value::String(name.trim().to_owned()));
+        }
+    }
+}
+
 #[tauri::command]
 async fn get_champ_select_session(
     state: tauri::State<'_, AppState>,
     live_state: tauri::State<'_, live_client::LiveGameState>,
 ) -> Result<serde_json::Value, String> {
     let session = get_lcu_response(&state, "lol-champ-select/v1/session").await?;
-    let normalized = game_mode::normalize_champ_select_session(session);
+    let mut normalized = game_mode::normalize_champ_select_session(session);
     if !normalized.is_null() {
         let local_id = {
             let guard = state.local_summoner.lock().await;
@@ -290,9 +406,12 @@ async fn get_champ_select_session(
         let mut trio =
             game_mode::extract_arena_trio_from_champ_select(&normalized, local_id.as_ref());
 
-        // In Arena, champ-select myTeam entries often omit riotId; resolve the max 2 teammates
-        // via cached LCU summoner lookups so Live Client matching works reliably.
-        if live_state.get_last_lcu_mode().await == Some(game_mode::AppGameMode::Arena) {
+        let last_mode = live_state.get_last_lcu_mode().await;
+        if last_mode == Some(game_mode::AppGameMode::Sr) {
+            enrich_sr_my_team_names(state.inner(), &mut normalized, local_id.as_ref()).await;
+        } else if last_mode == Some(game_mode::AppGameMode::Arena) {
+            // In Arena, champ-select myTeam entries often omit riotId; resolve the max 2 teammates
+            // via cached LCU summoner lookups so Live Client matching works reliably.
             if let Some(ref mut t) = trio {
                 if t.verified && t.players.len() <= 3 {
                     for member in &mut t.players {

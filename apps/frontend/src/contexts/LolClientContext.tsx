@@ -56,9 +56,12 @@ import {
 } from "../utils/gameMode";
 import { getHistoryEntryMode } from "../utils/historyMode";
 import {
-    normalizeValidLcuPuuid,
-    type LiveAllySlotIdentity,
-} from "../utils/masteryComfort";
+    computeNextSelectionAfterPickOrderSwap,
+    resolveAllyPickOrder,
+    type ResolvedAllyPickSlot,
+} from "../utils/lcuPickOrder";
+import { areChampSelectSessionsEqual } from "../utils/lcuSyncGuards";
+import type { LiveAllySlotIdentity } from "../utils/masteryComfort";
 import { buildGameflowRoleSignature } from "../utils/matchPhase";
 import { useDataset } from "./DatasetContext";
 import { isSlotLocked, useDraft } from "./DraftContext";
@@ -137,6 +140,7 @@ export const createLolClientContext = () => {
     const { currentDraftView } = useDraftView();
     const {
         effectiveMode,
+        isSrAllRandomMode,
         setLcuModeMeta,
         setChampSelectBenchEnabled,
         setChampSelectCustomGame,
@@ -218,6 +222,7 @@ export const createLolClientContext = () => {
 
     let lastSelectedBanActionKey: string | undefined;
     let lastAutoFocusedPickActionId: number | undefined;
+    let prevSrAllyCellIds: (number | undefined)[] = [];
     let lastGameflowPhase: string | undefined;
     let activeChampSelectGameId = 0;
     let awaitingMatchStartCapture = false;
@@ -235,6 +240,16 @@ export const createLolClientContext = () => {
             ? (champSelectSession.benchChampions ?? [])
             : [],
     );
+
+    const getLocalSummonerFallback = () =>
+        hasCurrentSummoner()
+            ? {
+                  puuid: currentSummoner.puuid,
+                  gameName: currentSummoner.gameName,
+                  tagLine: currentSummoner.tagLine,
+                  displayName: currentSummoner.displayName,
+              }
+            : undefined;
 
     const localPlayerSlotIndex = createMemo(() => {
         if (clientState() !== ClientState.InChampSelect) return -1;
@@ -262,6 +277,13 @@ export const createLolClientContext = () => {
                             identity.puuid.toLowerCase()),
             );
         }
+        if (effectiveMode() === "sr" && !isSrAllRandomMode()) {
+            const ordered = resolveAllyPickOrder(
+                champSelectSession,
+                getLocalSummonerFallback(),
+            );
+            return ordered.findIndex((slot) => slot.isLocalPlayer);
+        }
         return champSelectSession.myTeam.findIndex(
             (playerSel) =>
                 playerSel.cellId === champSelectSession.localPlayerCellId ||
@@ -276,8 +298,39 @@ export const createLolClientContext = () => {
         firstTime = false,
         isAramMode = false,
         isArenaMode = false,
-    ) => {
+        isSrAllRandom = false,
+    ): ResolvedAllyPickSlot[] => {
         const isRolelessMode = isAramMode || isArenaMode;
+        const isSrPickOrderMode = !isRolelessMode && !isSrAllRandom;
+        const orderedAllySlots = isSrPickOrderMode
+            ? resolveAllyPickOrder(session, getLocalSummonerFallback())
+            : [];
+        const allySelections = isSrPickOrderMode
+            ? orderedAllySlots.map((slot) => slot.member)
+            : session.myTeam;
+        const nextLocalSlotIndex = isSrPickOrderMode
+            ? orderedAllySlots.findIndex((slot) => slot.isLocalPlayer)
+            : -1;
+        const localCellIdForSwapLookup =
+            nextLocalSlotIndex !== -1
+                ? orderedAllySlots[nextLocalSlotIndex]!.cellId
+                : session.localPlayerCellId;
+        const prevLocalSlotIndex =
+            isSrPickOrderMode && prevSrAllyCellIds.length > 0
+                ? prevSrAllyCellIds.indexOf(localCellIdForSwapLookup)
+                : -1;
+        const anySrSlotSwapped =
+            isSrPickOrderMode &&
+            orderedAllySlots.some(
+                (slot, idx) =>
+                    prevSrAllyCellIds[idx] !== undefined &&
+                    prevSrAllyCellIds[idx] !== slot.cellId,
+            );
+        const selectionBeforeUpdate = {
+            type: selection.type,
+            team: selection.team,
+            index: selection.index,
+        };
         const actionGroups = session.actions;
         const flatActions = actionGroups.flat();
         const inProgressGroupIndices = actionGroups
@@ -371,6 +424,7 @@ export const createLolClientContext = () => {
             playerSel: LolChampSelectChampSelectPlayerSelection,
             team: Team,
             index: number,
+            { resetManualRole = false }: { resetManualRole?: boolean } = {},
         ) => {
             const teamPicks = team === "ally" ? allyTeam : opponentTeam;
             const prevPick = teamPicks[index];
@@ -454,23 +508,28 @@ export const createLolClientContext = () => {
                 : clientKey
                   ? `${clientKey}:${isHovered ? "h" : "l"}`
                   : undefined;
-            const dismissedKey = dismissedClientKeys[team][index];
-            if (dismissedKey !== undefined) {
-                if (dismissedKey === dismissToken) {
-                    if (prevPick?.lcuRole !== lcuRole) {
-                        syncLcuSlot(team, index, {
-                            championKey: undefined,
-                            hovered: false,
-                            isBravery: false,
-                            lcuRole,
-                        });
-                    }
-                    return false;
-                }
+            if (resetManualRole) {
                 setDismissedClientKeys(team, index, undefined);
+            } else {
+                const dismissedKey = dismissedClientKeys[team][index];
+                if (dismissedKey !== undefined) {
+                    if (dismissedKey === dismissToken) {
+                        if (prevPick?.lcuRole !== lcuRole) {
+                            syncLcuSlot(team, index, {
+                                championKey: undefined,
+                                hovered: false,
+                                isBravery: false,
+                                lcuRole,
+                            });
+                        }
+                        return false;
+                    }
+                    setDismissedClientKeys(team, index, undefined);
+                }
             }
 
             const changed =
+                resetManualRole ||
                 prevPick?.championKey !== clientKey ||
                 Boolean(prevPick?.hovered) !== isHovered ||
                 Boolean(prevPick?.isBravery) !== isBravery ||
@@ -482,6 +541,7 @@ export const createLolClientContext = () => {
                     hovered: isHovered,
                     isBravery,
                     lcuRole,
+                    resetManualRole,
                 });
             }
 
@@ -501,7 +561,7 @@ export const createLolClientContext = () => {
                         ? Boolean(completedPickAction)
                         : completedChampId > 0);
             }
-            if (team === "ally" && !wasLocked && nowLocked) {
+            if (team === "ally" && !resetManualRole && !wasLocked && nowLocked) {
                 const lockedRole = prevPick?.roleOverridden
                     ? prevPick.role
                     : (lcuRole ?? prevPick?.role);
@@ -573,10 +633,15 @@ export const createLolClientContext = () => {
                     }
                 }
             } else {
-                for (let i = 0; i < session.myTeam.length; i++) {
+                for (let i = 0; i < allySelections.length; i++) {
+                    const slotSwapped =
+                        isSrPickOrderMode &&
+                        prevSrAllyCellIds[i] !== undefined &&
+                        prevSrAllyCellIds[i] !== allySelections[i]!.cellId;
                     draftChanged =
-                        processSelection(session.myTeam[i], "ally", i) ||
-                        draftChanged;
+                        processSelection(allySelections[i]!, "ally", i, {
+                            resetManualRole: slotSwapped,
+                        }) || draftChanged;
                 }
                 for (let i = 0; i < session.theirTeam.length; i++) {
                     draftChanged =
@@ -585,11 +650,15 @@ export const createLolClientContext = () => {
                 }
             }
 
+            prevSrAllyCellIds = isSrPickOrderMode
+                ? orderedAllySlots.map((slot) => slot.cellId)
+                : [];
+
             // Handle bans
             // Place each ban in the slot of the player who banned it, like the client does
             const getBannedChampions = (isAllyAction: boolean) => {
                 const teamSelections = isAllyAction
-                    ? session.myTeam
+                    ? allySelections
                     : session.theirTeam;
                 const banActions = flatActions.filter(
                     (a) =>
@@ -646,7 +715,7 @@ export const createLolClientContext = () => {
                     activeAllyPick.id !== lastAutoFocusedPickActionId
                 ) {
                     lastAutoFocusedPickActionId = activeAllyPick.id;
-                    const localIndex = session.myTeam.findIndex(
+                    const localIndex = allySelections.findIndex(
                         (s) => s.cellId === session.localPlayerCellId,
                     );
                     const localSlot =
@@ -675,6 +744,14 @@ export const createLolClientContext = () => {
                 const shouldUpdateView =
                     untrack(() => currentDraftView().type) === "draft";
 
+                const swapFollowSlotIndex = isSrPickOrderMode
+                    ? computeNextSelectionAfterPickOrderSwap({
+                          selection: selectionBeforeUpdate,
+                          prevLocalSlotIndex,
+                          nextLocalSlotIndex,
+                      })
+                    : null;
+
                 if (
                     currentBan &&
                     activeBanKey !== undefined &&
@@ -696,8 +773,18 @@ export const createLolClientContext = () => {
                         resetFilters: false,
                         updateView: shouldUpdateView,
                     });
-                } else if (activeAllyPick && draftChanged) {
-                    const index = session.myTeam.findIndex(
+                } else if (swapFollowSlotIndex !== null) {
+                    // Local player swapped pick order while viewing their own slot -> follow them
+                    select("ally", swapFollowSlotIndex, {
+                        resetFilters: false,
+                        updateView: shouldUpdateView,
+                    });
+                } else if (
+                    activeAllyPick &&
+                    draftChanged &&
+                    (!anySrSlotSwapped || firstTime)
+                ) {
+                    const index = allySelections.findIndex(
                         (s) => s.cellId === activeAllyPick.actorCellId,
                     );
                     if (index !== -1) {
@@ -726,7 +813,7 @@ export const createLolClientContext = () => {
             setLocalPlayerLocked(nextLocalPlayerLocked);
             const checkedAllyTeam = isArenaMode
                 ? arenaLocalSubteam
-                : session.myTeam;
+                : allySelections;
             const checkedAllyCells = new Set(
                 checkedAllyTeam.map((p) => p.cellId),
             );
@@ -765,8 +852,11 @@ export const createLolClientContext = () => {
                 });
             setAllAlliesLocked(nextAllAlliesLocked);
             setAutoSelfChampionKey(nextAutoSelfChampionKey);
-            setChampSelectSession(reconcile(session));
+            if (!areChampSelectSessionsEqual(champSelectSession, session)) {
+                setChampSelectSession(reconcile(session));
+            }
         });
+        return orderedAllySlots;
     };
 
     const updateUnownedChampions = async () => {
@@ -838,6 +928,7 @@ export const createLolClientContext = () => {
                     : undefined;
 
                 if (pollMode === "unsupported") {
+                    prevSrAllyCellIds = [];
                     clearLiveSrChampSelectTeammates();
                     setChampSelectBenchEnabled(false);
                     setChampSelectCustomGame(false);
@@ -860,6 +951,7 @@ export const createLolClientContext = () => {
                     setAllAlliesLocked(false);
                     setClientState(ClientState.MainMenu);
                 } else if (session == null) {
+                    prevSrAllyCellIds = [];
                     clearLiveSrChampSelectTeammates();
                     setChampSelectBenchEnabled(false);
                     setChampSelectCustomGame(false);
@@ -1314,6 +1406,18 @@ export const createLolClientContext = () => {
                             activeChampSelectGameId > 0 &&
                             session.gameId !== activeChampSelectGameId);
 
+                    const isPollSrAllRandom = isSrAllRandomModeResolved({
+                        effectiveMode: pollMode,
+                        pickType: nextLcuModeMeta?.pickType ?? null,
+                        isCustomGame: Boolean(
+                            nextLcuModeMeta?.isCustomGame ||
+                                session.isCustomGame,
+                        ),
+                        champSelectBenchEnabled: Boolean(session.benchEnabled),
+                    });
+
+                    let syncedSrAllySlots: ResolvedAllyPickSlot[] = [];
+
                     batch(() => {
                         if (isNewChampSelect) {
                             lastPickableRetryAt = Date.now();
@@ -1322,6 +1426,7 @@ export const createLolClientContext = () => {
                             clearLoadedEntry();
                             lastSelectedBanActionKey = undefined;
                             lastAutoFocusedPickActionId = undefined;
+                            prevSrAllyCellIds = [];
                             activeChampSelectGameId = 0;
                             awaitingGameIdAttach = false;
                             lastEogResolvedKey = undefined;
@@ -1346,23 +1451,14 @@ export const createLolClientContext = () => {
                         setChampSelectCustomGame(
                             Boolean(session.isCustomGame),
                         );
-                        updateChampSelectSession(
+                        syncedSrAllySlots = updateChampSelectSession(
                             session,
                             isNewChampSelect,
                             pollMode === "aram",
                             pollMode === "arena",
+                            isPollSrAllRandom,
                         );
                         setClientState(ClientState.InChampSelect);
-                    });
-
-                    const isPollSrAllRandom = isSrAllRandomModeResolved({
-                        effectiveMode: pollMode,
-                        pickType: nextLcuModeMeta?.pickType ?? null,
-                        isCustomGame: Boolean(
-                            nextLcuModeMeta?.isCustomGame ||
-                                session.isCustomGame,
-                        ),
-                        champSelectBenchEnabled: Boolean(session.benchEnabled),
                     });
 
                     if (
@@ -1370,47 +1466,14 @@ export const createLolClientContext = () => {
                         !isPollSrAllRandom &&
                         phase === "ChampSelect"
                     ) {
-                        const localSummonerPuuid = normalizeValidLcuPuuid(
-                            hasCurrentSummoner()
-                                ? currentSummoner.puuid
-                                : null,
-                        );
                         const allySlots: (LiveAllySlotIdentity | null)[] =
-                            session.myTeam.map((member) => {
-                                const puuid = normalizeValidLcuPuuid(
-                                    member.puuid,
-                                );
-                                const gameName = (
-                                    member.gameName ??
-                                    member.riotIdGameName ??
-                                    ""
-                                ).trim();
-                                const tagLine = (
-                                    member.tagLine ??
-                                    member.riotIdTagLine ??
-                                    ""
-                                ).trim();
-                                const riotId = gameName
-                                    ? tagLine
-                                        ? `${gameName}#${tagLine}`
-                                        : gameName
-                                    : null;
-                                const isLocalPlayer =
-                                    member.cellId ===
-                                        session.localPlayerCellId ||
-                                    Boolean(
-                                        puuid &&
-                                            localSummonerPuuid &&
-                                            puuid.toLowerCase() ===
-                                                localSummonerPuuid.toLowerCase(),
-                                    );
-                                return {
-                                    cellId: member.cellId,
-                                    puuid,
-                                    riotId,
-                                    isLocalPlayer,
-                                };
-                            });
+                            syncedSrAllySlots.map((slot) => ({
+                                cellId: slot.cellId,
+                                puuid: slot.puuid,
+                                riotId: slot.fullRiotId,
+                                playerName: slot.playerName,
+                                isLocalPlayer: slot.isLocalPlayer,
+                            }));
                         const sessionKey =
                             session.gameId > 0
                                 ? String(session.gameId)
@@ -1487,6 +1550,7 @@ export const createLolClientContext = () => {
                 ) {
                     clearDraftState({ preserveView: true });
                 }
+                prevSrAllyCellIds = [];
                 clearLiveSrChampSelectTeammates();
                 setChampSelectBenchEnabled(false);
                 setChampSelectCustomGame(false);
@@ -1529,6 +1593,7 @@ export const createLolClientContext = () => {
         activeChampSelectGameId = 0;
         awaitingMatchStartCapture = false;
         awaitingGameIdAttach = false;
+        prevSrAllyCellIds = [];
         clearLiveSrChampSelectTeammates();
         setChampSelectBenchEnabled(false);
         setChampSelectCustomGame(false);
