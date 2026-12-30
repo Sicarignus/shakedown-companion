@@ -1,21 +1,29 @@
 import type { Role } from "@shakedown/core/src/models/Role";
-import type { MasteryComfortPreset } from "@shakedown/core/src/models/user/Config";
 
-export type { MasteryComfortPreset };
+export type ChampionDifficultyTier = 1 | 2 | 3;
 
+export const DEFAULT_CHAMPION_DIFFICULTY: ChampionDifficultyTier = 2;
 export const MASTERY_MIN_POINTS = 10_000;
-export const MASTERY_HALF_SATURATION_POINTS = 50_000;
-export const MASTERY_GRACE_DAYS = 14;
-export const MASTERY_INACTIVE_DAYS = 365;
-export const MASTERY_RECENCY_EXPONENT = 2.5;
+export const MASTERY_HILL_EXPONENT = 1.5;
+export const RECENCY_GRACE_DAYS = 7;
+export const RECENCY_ZERO_DAYS = 180;
+export const RECENCY_DECAY_EXPONENT = 2.0;
 export const MS_PER_DAY = 86_400_000;
 
-export const MASTERY_COMFORT_ALPHA: Record<MasteryComfortPreset, number> = {
-    off: 0,
-    subtle: 0.35,
-    balanced: 0.5,
-    strong: 0.7,
+export const DIFFICULTY_CURVE_PARAMS: Record<
+    ChampionDifficultyTier,
+    { halfSaturationK: number; maxBonusPct: number }
+> = {
+    1: { halfSaturationK: 45_000, maxBonusPct: 1.5 }, // Low (e.g. Malzahar, Sion, Garen, Amumu)
+    2: { halfSaturationK: 75_000, maxBonusPct: 2.0 }, // Moderate (e.g. Taric, Nami, Darius, Gwen)
+    3: { halfSaturationK: 120_000, maxBonusPct: 2.6 }, // High (e.g. Azir, Lee Sin, Zed, Riven, Hwei, K'Sante)
 };
+
+export function normalizeChampionDifficulty(raw: unknown): ChampionDifficultyTier {
+    return raw === 1 || raw === 2 || raw === 3
+        ? raw
+        : DEFAULT_CHAMPION_DIFFICULTY;
+}
 
 export type StoredMasteryChampionEntry = {
     points: number;
@@ -46,17 +54,174 @@ export type AggregatedChampionMastery = {
     contributingAccounts: MasteryAccountContribution[];
 };
 
+export type LiveAllySlotIdentity = {
+    cellId: number;
+    puuid: string | null;
+    riotId: string | null;
+    isLocalPlayer: boolean;
+};
+
+export type EphemeralTeammateMastery = {
+    puuid: string;
+    riotId: string;
+    champions: Record<string, StoredMasteryChampionEntry>;
+};
+
+export type ActiveDraftMasterySource =
+    | {
+          kind: "self";
+          masteryByChampion: Record<string, AggregatedChampionMastery>;
+          mutedChampionKeys: ReadonlySet<string>;
+      }
+    | {
+          kind: "teammate";
+          puuid: string;
+          riotId: string;
+          champions: Record<string, StoredMasteryChampionEntry>;
+      }
+    | {
+          kind: "none";
+          reason:
+              | "opponent"
+              | "anonymous_teammate"
+              | "teammate_paused"
+              | "teammate_loading";
+          teammateRiotId?: string;
+      };
+
+const ALL_ZERO_UUID_REGEX = /^0+(-0+)*$/;
+
+export function normalizeValidLcuPuuid(puuid: unknown): string | null {
+    if (typeof puuid !== "string") return null;
+    const trimmed = puuid.trim();
+    if (!trimmed || ALL_ZERO_UUID_REGEX.test(trimmed)) return null;
+    return trimmed;
+}
+
+export function areLiveAllySlotIdentitiesEqual(
+    a: readonly (LiveAllySlotIdentity | null)[],
+    b: readonly (LiveAllySlotIdentity | null)[],
+): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        const left = a[i];
+        const right = b[i];
+        if (left === right) continue;
+        if (!left || !right) return false;
+        if (
+            left.cellId !== right.cellId ||
+            left.puuid !== right.puuid ||
+            left.riotId !== right.riotId ||
+            left.isLocalPlayer !== right.isLocalPlayer
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+export function toSingleAccountAggregatedMastery(
+    mate: EphemeralTeammateMastery,
+    championKey: string,
+): Record<string, AggregatedChampionMastery> {
+    const entry = mate.champions?.[championKey];
+    const points = Number.isFinite(entry?.points)
+        ? Math.max(0, entry!.points)
+        : 0;
+    if (points <= 0) return {};
+
+    const lastPlayTime = Number.isFinite(entry?.lastPlayTime)
+        ? Math.max(0, entry!.lastPlayTime)
+        : 0;
+
+    return {
+        [championKey]: {
+            totalPoints: points,
+            lastPlayTime,
+            contributingAccounts: [
+                {
+                    puuid: mate.puuid,
+                    riotId: mate.riotId,
+                    points,
+                    lastPlayTime,
+                },
+            ],
+        },
+    };
+}
+
+export function resolveActiveDraftMasterySource(params: {
+    selection: { team: "ally" | "opponent"; index: number } | undefined;
+    isLiveSrChampSelect: boolean;
+    allySlotIdentities: readonly (LiveAllySlotIdentity | null)[];
+    teammateMasteryByPuuid: Readonly<Record<string, EphemeralTeammateMastery>>;
+    useTeammateMastery: boolean;
+    userAggregatedMastery: Record<string, AggregatedChampionMastery>;
+    userMutedChampionKeys: ReadonlySet<string>;
+}): ActiveDraftMasterySource {
+    if (params.selection?.team === "opponent") {
+        return { kind: "none", reason: "opponent" };
+    }
+
+    if (!params.isLiveSrChampSelect || !params.selection) {
+        return {
+            kind: "self",
+            masteryByChampion: params.userAggregatedMastery,
+            mutedChampionKeys: params.userMutedChampionKeys,
+        };
+    }
+
+    const slotIdentity = params.allySlotIdentities[params.selection.index];
+    if (!slotIdentity || slotIdentity.isLocalPlayer) {
+        return {
+            kind: "self",
+            masteryByChampion: params.userAggregatedMastery,
+            mutedChampionKeys: params.userMutedChampionKeys,
+        };
+    }
+
+    if (!slotIdentity.puuid) {
+        return { kind: "none", reason: "anonymous_teammate" };
+    }
+
+    const teammateRiotId = slotIdentity.riotId ?? "Teammate";
+    if (!params.useTeammateMastery) {
+        return {
+            kind: "none",
+            reason: "teammate_paused",
+            teammateRiotId,
+        };
+    }
+
+    const mate = params.teammateMasteryByPuuid[slotIdentity.puuid];
+    if (!mate) {
+        return {
+            kind: "none",
+            reason: "teammate_loading",
+            teammateRiotId,
+        };
+    }
+
+    return {
+        kind: "teammate",
+        puuid: mate.puuid,
+        riotId: mate.riotId,
+        champions: mate.champions,
+    };
+}
+
 export type MasteryComfortResult = {
     bonusPct: number;
-    skillcapDelta: number;
-    alpha: number;
+    difficulty: ChampionDifficultyTier;
     totalPoints: number;
     lastPlayTime: number;
     daysSincePlayed: number | null;
     saturation: number;
     recencyFactor: number;
     contributingAccounts: MasteryAccountContribution[];
-    isInactiveOverYear: boolean;
+    isInactiveOverSixMonths: boolean;
+    isMuted: boolean;
 };
 
 export function formatAccountRiotId(account: {
@@ -120,12 +285,20 @@ export function aggregateChampionMastery(
     return aggregated;
 }
 
-export function computeMasterySaturation(totalPoints: number) {
+export function computeMasterySaturation(
+    totalPoints: number,
+    difficulty: ChampionDifficultyTier = DEFAULT_CHAMPION_DIFFICULTY,
+) {
     if (!Number.isFinite(totalPoints) || totalPoints <= MASTERY_MIN_POINTS) {
         return 0;
     }
     const effectivePoints = totalPoints - MASTERY_MIN_POINTS;
-    return effectivePoints / (effectivePoints + MASTERY_HALF_SATURATION_POINTS);
+    const effectivePow = Math.pow(effectivePoints, MASTERY_HILL_EXPONENT);
+    const halfSatPow = Math.pow(
+        DIFFICULTY_CURVE_PARAMS[difficulty].halfSaturationK,
+        MASTERY_HILL_EXPONENT,
+    );
+    return effectivePow / (effectivePow + halfSatPow);
 }
 
 export function computeRecencyFactor(lastPlayTimeMs: number, nowMs: number) {
@@ -138,67 +311,65 @@ export function computeRecencyFactor(lastPlayTimeMs: number, nowMs: number) {
     }
 
     const days = Math.max(0, (nowMs - lastPlayTimeMs) / MS_PER_DAY);
-    if (days <= MASTERY_GRACE_DAYS) {
+    if (days <= RECENCY_GRACE_DAYS) {
         return 1;
     }
-    if (days >= MASTERY_INACTIVE_DAYS) {
+    if (days >= RECENCY_ZERO_DAYS) {
         return 0;
     }
 
     const u =
-        (days - MASTERY_GRACE_DAYS) /
-        (MASTERY_INACTIVE_DAYS - MASTERY_GRACE_DAYS);
-    return Math.pow(1 - u, MASTERY_RECENCY_EXPONENT);
+        (days - RECENCY_GRACE_DAYS) / (RECENCY_ZERO_DAYS - RECENCY_GRACE_DAYS);
+    return Math.pow(1 - u, RECENCY_DECAY_EXPONENT);
 }
 
 export function computeMasteryComfort(params: {
     championKey: string;
     role: Role;
-    preset: MasteryComfortPreset;
-    skillcapDeltas?: Record<string, Partial<Record<string, number>>>;
+    enabled: boolean;
+    difficulty?: number | null;
     aggregatedMastery: Record<string, AggregatedChampionMastery>;
     nowMs: number;
+    isMuted?: boolean;
 }): MasteryComfortResult {
-    const alpha = MASTERY_COMFORT_ALPHA[params.preset] ?? 0;
+    const isMuted = Boolean(params.isMuted);
+    const difficulty = normalizeChampionDifficulty(params.difficulty);
     const mastery = params.aggregatedMastery[params.championKey];
     const totalPoints = mastery?.totalPoints ?? 0;
     const lastPlayTime = mastery?.lastPlayTime ?? 0;
     const contributingAccounts = mastery?.contributingAccounts ?? [];
 
-    const rawDelta =
-        params.skillcapDeltas?.[params.championKey]?.[String(params.role)];
-    const skillcapDelta =
-        typeof rawDelta === "number" &&
-        Number.isFinite(rawDelta) &&
-        rawDelta > 0
-            ? rawDelta
-            : 0;
-
-    const saturation = computeMasterySaturation(totalPoints);
+    const saturation = computeMasterySaturation(totalPoints, difficulty);
     const recencyFactor = computeRecencyFactor(lastPlayTime, params.nowMs);
     const daysSincePlayed =
         totalPoints > 0 && lastPlayTime > 0 && Number.isFinite(params.nowMs)
             ? Math.max(0, (params.nowMs - lastPlayTime) / MS_PER_DAY)
             : null;
-    const isInactiveOverYear =
+    const isInactiveOverSixMonths =
         totalPoints > MASTERY_MIN_POINTS && recencyFactor === 0;
 
     const bonusPct =
-        alpha > 0 && skillcapDelta > 0 && saturation > 0 && recencyFactor > 0
-            ? 100 * alpha * skillcapDelta * saturation * recencyFactor
+        params.enabled &&
+        !isMuted &&
+        totalPoints > MASTERY_MIN_POINTS &&
+        saturation > 0 &&
+        recencyFactor > 0
+            ? DIFFICULTY_CURVE_PARAMS[difficulty].maxBonusPct *
+              saturation *
+              recencyFactor
             : 0;
 
     return {
         bonusPct,
-        skillcapDelta,
-        alpha,
+        difficulty,
         totalPoints,
         lastPlayTime,
         daysSincePlayed,
         saturation,
         recencyFactor,
         contributingAccounts,
-        isInactiveOverYear,
+        isInactiveOverSixMonths,
+        isMuted,
     };
 }
 
@@ -248,8 +419,8 @@ export function formatRecencyDays(lastPlayTimeMs: number, nowMs: number) {
     const days = Math.max(0, (nowMs - lastPlayTimeMs) / MS_PER_DAY);
     if (days < 1) return "today";
     const wholeDays = Math.floor(days);
-    if (wholeDays >= MASTERY_INACTIVE_DAYS) {
-        const years = Math.floor(wholeDays / MASTERY_INACTIVE_DAYS);
+    if (wholeDays >= 365) {
+        const years = Math.floor(wholeDays / 365);
         return `${years}y+ ago`;
     }
     return `${wholeDays}d ago`;

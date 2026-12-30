@@ -84,7 +84,7 @@
   - `tests/metrics.test.ts`: Log-Loss, Brier, BSS, ROC-AUC (incl. ties), ECE, Wilson CI, 60/20/20 split disjointness, `HoldoutGuardError`, paired-bootstrap reproducibility.
   - `tests/pipeline-e2e.test.ts`: 1,000-match E2E (`snapshot → tamper check → SQLite → audit → evaluate → calibrate --unlock-holdout`), League-V4 + Summoner-V4 fallback, non-destructive migration, 1-hop `depth=1` no recursion, Platinum-drift guard (`EMERALD IV = 0`), `maxPerHopSeed`.
   - `tests/bonus-analysis.test.ts`: hard holdout guard (default blocked + `HoldoutGuardError` when `unlockHoldout: true` on sealed split), `k=50` EB scaling formula, modules A–D incl. `SIGNAL` detection & Shapley sum `< 1e-12`, DDragon disk cache reuse, bit-identical train fits under `--unlock-holdout`.
-- **Bun unit (`bun test apps/dataset/src apps/frontend/src`):** **128 passed, 0 failed** (918 assertions, 21 files), incl. new `masteryComfort.test.ts` (6 tests) & `skillcapDeltas` extraction test in `static-game-data.test.ts`:
+- **Bun unit (`bun test apps/dataset/src apps/frontend/src`):** **131 passed, 0 failed** (978 assertions, 21 files), incl. `masteryComfort.test.ts` (9 tests: 3 difficulty Hill S-curve midpoints/crossover, `7d->180d` rust decay, Malzahar/Sion/Taric/Darius/Nami/Zed/Azir references across all SR roles, `enabled: false`, mute, `normalizeValidLcuPuuid`, `resolveActiveDraftMasterySource`, `areLiveAllySlotIdentitiesEqual`) & `static-game-data.test.ts` (CDragon `tacticalInfo.difficulty` extraction):
   - `apps/dataset/src/item-builds.test.ts`: `ep=build-itemset` aggregation, Mejai's `3041` exclusion, Bayesian prior `60`, `(≥1% PR || ≥300g)` (Kai'Sa-555g), `ALT_STYLE` floor & cap `3` same-1st-item, `LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 1000`.
   - `apps/dataset/src/static-game-data.test.ts`: spell cooldowns, charge recharges, item haste, `itemMeta`/`runeMeta`/`abilityMeta`.
   - `apps/dataset/src/arena.test.ts`: boot/anvil filter, 4-tier augment cascade (`desc` $\to$ `tooltip`, name fallback `1205→205`, stringtable `Titan's Resolve`).
@@ -269,10 +269,9 @@ type ItemBuildsDataset = {
 type StaticGameData = {
     ddragonVersion: string;
     updatedAt: string;
-    champions: Record<string, { id: string; alias: string; name: string; spells: Array<{ slot: "Q" | "W" | "E" | "R"; id: string; name: string; icon: string; maxrank: number; cooldown: number[]; rechargeTime?: number[]; isChargeSpell?: boolean }> }>;
+    champions: Record<string, { id: string; alias: string; name: string; difficulty?: 1 | 2 | 3; spells: Array<{ slot: "Q" | "W" | "E" | "R"; id: string; name: string; icon: string; maxrank: number; cooldown: number[]; rechargeTime?: number[]; isChargeSpell?: boolean }> }>;
     items: Record<string, { name: string; abilityHaste: number; basicAbilityHaste: number; ultimateHaste: number }>;
     skillOrders: Record<string, Partial<Record<string, ["Q" | "W" | "E", "Q" | "W" | "E", "Q" | "W" | "E"]>>>;
-    skillcapDeltas?: Record<string, Partial<Record<string, number>>>; // [champKey][role "0".."4"] = 30D (topWin - wr)/100, games>=1000, rounded 4 dec, omitted <= 0
     itemMeta?: Record<string, { name: string; icon: string; goldTotal: number; goldBase?: number; from?: string[]; baseItemId?: string; plaintext?: string; description?: string }>;
     runeTrees?: Record<string, { id: number; name: string; icon: string; slots: Array<Array<{ id: number; name: string; icon: string }>> }>;
     statShards?: Record<string, { id: number; name: string; icon: string; description?: string }>;
@@ -482,7 +481,8 @@ type ArenaTrioMeta = {
 
 ## 11.10 Mastery Comfort Schemas (`Config.ts`, `MasteryContext.tsx`, `mastery.rs`)
 ```ts
-type MasteryComfortPreset = "off" | "subtle" | "balanced" | "strong"; // v6 default "balanced"; alpha: 0/0.35/0.50/0.70
+// ShakedownConfig (v6): masteryComfortEnabled: boolean (default true; migrates legacy masteryComfortPreset)
+// CDragon difficulty 1/2/3 -> Hill S-curve (p0=10k, n=1.5, K=45k/75k/120k, maxBonusPct=1.5/2.0/2.6 pp)
 
 // localStorage["shakedown-mastery-accounts-v1"]
 type StoredMasteryPayloadV1 = {
@@ -492,7 +492,9 @@ type StoredMasteryPayloadV1 = {
         lastSyncedAt: number; lastSyncError?: string | null;
         champions: Record<string, { points: number; level: number; lastPlayTime: number }>;
     }>;
+    mutedChampionKeys?: string[];
 };
+// localStorage["shakedown-mastery-nudge-dismissed-v1"] = "true" when onboarding banner dismissed
 
 // Tauri IPC payload (camelCase) from lookup_mastery_account / fetch_current_summoner_mastery / fetch_mastery_by_puuid
 type MasteryAccountSnapshot = {

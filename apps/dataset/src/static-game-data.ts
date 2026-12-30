@@ -12,7 +12,6 @@ import type {
     StaticChampionAbilityMeta,
 } from "@shakedown/core/src/builds/types";
 import { PutObjectCommand, type PutObjectCommandInput } from "@aws-sdk/client-s3";
-import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@shakedown/core/src/builds/itemBuilds";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATASET_VERSION } from "@shakedown/core/src/models/dataset/Dataset";
@@ -46,6 +45,7 @@ export type StaticChampionData = {
     id: string;
     alias: string;
     name: string;
+    difficulty?: 1 | 2 | 3;
     spells: StaticSpellData[];
 };
 
@@ -62,7 +62,6 @@ export type StaticGameData = {
     champions: Record<string, StaticChampionData>;
     items: Record<string, StaticItemHasteData>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
-    skillcapDeltas?: Record<string, Partial<Record<string, number>>>;
     itemMeta: Record<string, StaticItemMeta>;
     runeTrees: Record<string, StaticRuneTree>;
     statShards: Record<string, StaticStatShard>;
@@ -82,7 +81,17 @@ export type CDragonSpell = {
 export type CDragonChampion = {
     id?: number;
     spells?: CDragonSpell[];
+    tacticalInfo?: {
+        difficulty?: number;
+    };
 };
+
+export function extractCDragonDifficulty(
+    cdragon: CDragonChampion | undefined,
+): (1 | 2 | 3) | undefined {
+    const raw = cdragon?.tacticalInfo?.difficulty;
+    return raw === 1 || raw === 2 || raw === 3 ? raw : undefined;
+}
 
 const SPELL_SLOTS: readonly SpellSlot[] = ["Q", "W", "E", "R"];
 const BASIC_SKILLS: readonly BasicSpellSlot[] = ["Q", "W", "E"];
@@ -255,30 +264,6 @@ export function parseBasicSkillOrder(rawOrder: string) {
     }
 
     return seen as BasicSkillOrder;
-}
-
-export function extractRoleSkillcapDelta(
-    games: number,
-    topWin: number,
-    wr: number,
-): number | undefined {
-    if (!Number.isFinite(games) || games < LOW_SAMPLE_PATCH_GAMES_THRESHOLD) {
-        return undefined;
-    }
-    if (
-        !Number.isFinite(topWin) ||
-        !Number.isFinite(wr) ||
-        topWin <= 0 ||
-        topWin > 100 ||
-        wr <= 0 ||
-        wr > 100
-    ) {
-        return undefined;
-    }
-
-    const rawDelta = Math.max(0, (topWin - wr) / 100);
-    const rounded = Math.round(rawDelta * 10_000) / 10_000;
-    return rounded > 0 ? rounded : undefined;
 }
 
 export function extractRoleSkillOrder(qwikData: QwikLolalyticsData) {
@@ -813,7 +798,6 @@ export function buildStaticGameData({
     items,
     cdragonById,
     skillOrders,
-    skillcapDeltas,
     itemBuilds,
     aramItemBuilds,
     runes = [],
@@ -826,7 +810,6 @@ export function buildStaticGameData({
     items: Record<string, RiotItem>;
     cdragonById: Record<string, CDragonChampion | undefined>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
-    skillcapDeltas?: Record<string, Partial<Record<string, number>>>;
     itemBuilds?: ItemBuildsDataset;
     aramItemBuilds?: AramItemBuildsDataset;
     runes?: readonly RiotRunePath[];
@@ -877,10 +860,12 @@ export function buildStaticGameData({
             spells.push(entry);
         }
 
+        const difficulty = extractCDragonDifficulty(cdragon);
         champions[champ.key] = {
             id: champ.key,
             alias: champ.id,
             name: champ.name,
+            ...(difficulty !== undefined ? { difficulty } : {}),
             spells,
         };
     }
@@ -898,16 +883,12 @@ export function buildStaticGameData({
     const mappedSummonerSpells = buildSummonerSpellsMap(summonerSpells);
     const abilityMeta = buildAbilityMetaMap(championsFull, cdragonById);
 
-    const hasSkillcapDeltas =
-        skillcapDeltas !== undefined && Object.keys(skillcapDeltas).length > 0;
-
     return {
         ddragonVersion,
         updatedAt,
         champions,
         items: itemHasteMap,
         skillOrders,
-        ...(hasSkillcapDeltas ? { skillcapDeltas } : {}),
         itemMeta,
         runeTrees,
         statShards,
@@ -922,7 +903,6 @@ export async function generateStaticGameData({
     championsFull,
     items,
     skillOrders,
-    skillcapDeltas,
     itemBuilds,
     aramItemBuilds,
     runes = [],
@@ -932,7 +912,6 @@ export async function generateStaticGameData({
     championsFull: readonly RiotChampionFull[];
     items: Record<string, RiotItem>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
-    skillcapDeltas?: Record<string, Partial<Record<string, number>>>;
     itemBuilds?: ItemBuildsDataset;
     aramItemBuilds?: AramItemBuildsDataset;
     runes?: readonly RiotRunePath[];
@@ -959,7 +938,6 @@ export async function generateStaticGameData({
         items,
         cdragonById,
         skillOrders,
-        skillcapDeltas,
         itemBuilds,
         aramItemBuilds,
         runes,

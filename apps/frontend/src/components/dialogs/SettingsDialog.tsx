@@ -1,10 +1,8 @@
 import { Icon } from "solid-heroicons";
-import { arrowPath, check, trash } from "solid-heroicons/solid";
+import { arrowPath, check, trash, xMark } from "solid-heroicons/solid";
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import {
-    DraftTablePlacement,
-    type MasteryComfortPreset,
-} from "@shakedown/core/src/models/user/Config";
+import { DraftTablePlacement } from "@shakedown/core/src/models/user/Config";
+import { useDataset } from "../../contexts/DatasetContext";
 import { ClientState, useLolClient } from "../../contexts/LolClientContext";
 import { useMastery } from "../../contexts/MasteryContext";
 import { useUpdater } from "../../contexts/UpdaterContext";
@@ -16,6 +14,7 @@ import { cn } from "../../utils/style";
 import { ButtonGroup } from "../common/ButtonGroup";
 import { DialogContent, DialogHeader, DialogTitle } from "../common/Dialog";
 import { Switch } from "../common/Switch";
+import { ChampionIcon } from "../icons/ChampionIcon";
 // eslint-disable-next-line
 tooltip;
 
@@ -46,10 +45,13 @@ function formatCompactAgo(timestampMs: number) {
 
 export default function SettingsDialog() {
     const { isDesktop } = useMedia();
+    const { dataset } = useDataset();
     const { config, setConfig } = useUser();
     const { clientState } = useLolClient();
     const {
         accounts,
+        mutedChampionKeys,
+        unmuteChampionComfort,
         isAddingAccount,
         isAccountSyncing,
         addAccountByRiotId,
@@ -58,6 +60,9 @@ export default function SettingsDialog() {
         setAccountEnabled,
         removeAccount,
     } = useMastery();
+
+    const champName = (championKey: string) =>
+        dataset()?.championData[championKey]?.name ?? `Champion ${championKey}`;
     const {
         appVersion,
         status: updaterStatus,
@@ -103,16 +108,6 @@ export default function SettingsDialog() {
         }
         return undefined;
     };
-
-    const masteryPresetOptions: ReadonlyArray<{
-        value: MasteryComfortPreset;
-        label: string;
-    }> = [
-        { value: "off", label: "Off" },
-        { value: "subtle", label: "Subtle" },
-        { value: "balanced", label: "Balanced" },
-        { value: "strong", label: "Strong" },
-    ];
 
     const favoritesBehaviorOptions: ReadonlyArray<{
         value: boolean;
@@ -216,26 +211,20 @@ export default function SettingsDialog() {
                         Mastery Comfort (SR)
                     </span>
 
-                    <div class="flex flex-col gap-2">
-                        <div class="text-[14px] font-medium text-zinc-100 leading-snug">
-                            Mastery Comfort Strength
-                        </div>
-                        <ButtonGroup
-                            options={masteryPresetOptions}
-                            size="sm"
-                            selected={config.masteryComfortPreset}
-                            onChange={(v) =>
+                    <div class="flex items-center justify-between gap-4">
+                        <SettingRowText
+                            title="Mastery Comfort"
+                            description="Factors your champion mastery & recent play into SR Draft rankings (10k+ points, decays to 0% after 6 months inactive)."
+                        />
+                        <Switch
+                            checked={config.masteryComfortEnabled}
+                            aria-label="Enable Mastery Comfort"
+                            onChange={(checked) =>
                                 setConfig({
-                                    masteryComfortPreset: v,
+                                    masteryComfortEnabled: checked,
                                 })
                             }
-                            class="w-full [&>button]:flex-1 [&>button]:whitespace-nowrap"
                         />
-                        <p class="text-[12px] text-zinc-400 leading-snug">
-                            Applies a recency-weighted mastery bonus to SR Draft
-                            rankings (default: Balanced; 10k+ points, decays to
-                            0% after 1 year inactive).
-                        </p>
                     </div>
 
                     <div class="flex flex-col gap-2">
@@ -483,6 +472,46 @@ export default function SettingsDialog() {
                             </Show>
                         </div>
                     </div>
+
+                    <Show when={mutedChampionKeys().size > 0}>
+                        <div class="flex flex-col gap-2">
+                            <span class="text-[14px] font-medium text-zinc-100 leading-snug">
+                                Ignored Champions
+                            </span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <For each={[...mutedChampionKeys()]}>
+                                    {(champKey) => (
+                                        <button
+                                            type="button"
+                                            aria-label={`Restore Mastery Comfort for ${champName(champKey)}`}
+                                            onClick={() =>
+                                                unmuteChampionComfort(champKey)
+                                            }
+                                            class="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-lg bg-[#171A23] hover:bg-[#1F2430] border border-white/[0.08] text-xs text-zinc-200 transition-colors"
+                                            // @ts-ignore
+                                            use:tooltip={{
+                                                content:
+                                                    "Click to restore Mastery Comfort",
+                                            }}
+                                        >
+                                            <ChampionIcon
+                                                championKey={champKey}
+                                                size={18}
+                                                class="rounded-sm shrink-0"
+                                            />
+                                            <span class="truncate max-w-[120px]">
+                                                {champName(champKey)}
+                                            </span>
+                                            <Icon
+                                                path={xMark}
+                                                class="w-3 h-3 text-zinc-400 shrink-0"
+                                            />
+                                        </button>
+                                    )}
+                                </For>
+                            </div>
+                        </div>
+                    </Show>
                 </div>
 
                 {/* Draft & UI Preferences */}

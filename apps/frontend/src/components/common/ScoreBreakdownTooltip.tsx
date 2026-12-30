@@ -2,6 +2,7 @@ import { DraftResult, ScoreBreakdown } from "@shakedown/core/src/draft/analysis"
 import { ratingToLogit, sigmoid } from "@shakedown/core/src/rating/ratings";
 import { Component, For, Show } from "solid-js";
 import {
+    MASTERY_MIN_POINTS,
     formatMasteryPoints,
     formatRecencyDays,
     type MasteryComfortResult,
@@ -18,6 +19,7 @@ type ScoreBreakdownTooltipProps = {
         effectiveDraftScore: number;
         result: MasteryComfortResult;
         nowMs: number;
+        ownerLabel?: string;
     };
 };
 
@@ -95,10 +97,20 @@ export const ScoreBreakdownTooltip: Component<ScoreBreakdownTooltipProps> = (
         { label: "Blind Pick", value: props.breakdown.blindPick },
     ];
 
+    const showMutedDetail = () => {
+        const mc = props.masteryComfort;
+        return Boolean(
+            mc && mc.result.isMuted && mc.result.totalPoints > MASTERY_MIN_POINTS,
+        );
+    };
+
     const showComfortDetail = () => {
         const mc = props.masteryComfort;
         if (!mc) return false;
-        return mc.result.bonusPct >= 0.05 || mc.result.isInactiveOverYear;
+        return (
+            mc.result.bonusPct >= 0.05 ||
+            (mc.result.isInactiveOverSixMonths && !mc.result.isMuted)
+        );
     };
 
     return (
@@ -137,7 +149,7 @@ export const ScoreBreakdownTooltip: Component<ScoreBreakdownTooltipProps> = (
                                 when={mc().result.bonusPct >= 0.05}
                                 fallback={
                                     <span class="tabular-nums text-zinc-400">
-                                        +0.0% (Inactive 1y+)
+                                        +0.0% (Inactive 6mo+)
                                     </span>
                                 }
                             >
@@ -162,6 +174,11 @@ export const ScoreBreakdownTooltip: Component<ScoreBreakdownTooltipProps> = (
                         </div>
                     </div>
                 )}
+            </Show>
+            <Show when={showMutedDetail()}>
+                <div class="text-[11px] text-zinc-400 pb-0.5">
+                    Mastery Comfort: Ignored (muted)
+                </div>
             </Show>
             <Show when={props.observedWinrate !== undefined}>
                 <div class="flex items-center justify-between gap-4 text-neutral-400">
@@ -196,15 +213,19 @@ export const ScoreBreakdownTooltip: Component<ScoreBreakdownTooltipProps> = (
                             <div class="tabular-nums">
                                 {formatMasteryPoints(mc().result.totalPoints)}{" "}
                                 Mastery
-                                {count() > 1 ? ` (${count()} accounts)` : ""} ·
-                                Last played{" "}
+                                {mc().ownerLabel
+                                    ? ` (${mc().ownerLabel})`
+                                    : count() > 1
+                                      ? ` (${count()} accounts)`
+                                      : ""}{" "}
+                                · Last played{" "}
                                 {formatRecencyDays(
                                     mc().result.lastPlayTime,
                                     mc().nowMs,
                                 )}{" "}
                                 ({recencyPct()}%)
                             </div>
-                            <Show when={count() > 1}>
+                            <Show when={!mc().ownerLabel && count() > 1}>
                                 <div class="flex flex-col gap-0.5 pt-0.5">
                                     <For each={mc().result.contributingAccounts}>
                                         {(acc) => (

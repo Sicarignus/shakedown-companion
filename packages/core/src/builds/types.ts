@@ -42,6 +42,7 @@ export type StaticChampionData = {
     id: string;
     alias: string;
     name: string;
+    difficulty?: 1 | 2 | 3;
     spells: StaticSpellData[];
 };
 
@@ -58,7 +59,6 @@ export type StaticGameData = {
     champions: Record<string, StaticChampionData>;
     items: Record<string, StaticItemHaste>;
     skillOrders: Record<string, Partial<Record<string, BasicSkillOrder>>>;
-    skillcapDeltas?: Record<string, Partial<Record<string, number>>>;
     itemMeta?: Record<string, StaticItemMeta>;
     runeTrees?: Record<string, StaticRuneTree>;
     statShards?: Record<string, StaticStatShard>;

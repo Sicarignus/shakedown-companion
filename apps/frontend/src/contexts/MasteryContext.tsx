@@ -15,7 +15,11 @@ import {
 import { useMedia } from "../hooks/useMedia";
 import {
     aggregateChampionMastery,
+    areLiveAllySlotIdentitiesEqual,
+    formatAccountRiotId,
     parseRiotIdInput,
+    type EphemeralTeammateMastery,
+    type LiveAllySlotIdentity,
     type StoredMasteryAccount,
     type StoredMasteryChampionEntry,
 } from "../utils/masteryComfort";
@@ -26,6 +30,7 @@ const MASTERY_STORAGE_VERSION = 1;
 type StoredMasteryPayloadV1 = {
     version: number;
     accounts: StoredMasteryAccount[];
+    mutedChampionKeys?: string[];
 };
 
 export type MasteryActionResult =
@@ -110,30 +115,52 @@ function sanitizeStoredAccount(raw: unknown): StoredMasteryAccount | null {
     };
 }
 
-function loadStoredAccounts(): StoredMasteryAccount[] {
+function loadStoredMasteryState(): {
+    accounts: StoredMasteryAccount[];
+    mutedChampionKeys: string[];
+} {
     try {
         const raw = localStorage.getItem(MASTERY_STORAGE_KEY);
-        if (!raw) return [];
+        if (!raw) return { accounts: [], mutedChampionKeys: [] };
         const parsed = JSON.parse(raw) as Partial<StoredMasteryPayloadV1>;
-        if (!parsed || !Array.isArray(parsed.accounts)) return [];
+        if (!parsed || typeof parsed !== "object") {
+            return { accounts: [], mutedChampionKeys: [] };
+        }
         const seen = new Set<string>();
         const accounts: StoredMasteryAccount[] = [];
-        for (const entry of parsed.accounts) {
-            const sanitized = sanitizeStoredAccount(entry);
-            if (!sanitized || seen.has(sanitized.puuid)) continue;
-            seen.add(sanitized.puuid);
-            accounts.push(sanitized);
+        if (Array.isArray(parsed.accounts)) {
+            for (const entry of parsed.accounts) {
+                const sanitized = sanitizeStoredAccount(entry);
+                if (!sanitized || seen.has(sanitized.puuid)) continue;
+                seen.add(sanitized.puuid);
+                accounts.push(sanitized);
+            }
         }
-        return accounts;
+        const seenMuted = new Set<string>();
+        const mutedChampionKeys: string[] = [];
+        if (Array.isArray(parsed.mutedChampionKeys)) {
+            for (const key of parsed.mutedChampionKeys) {
+                if (typeof key !== "string") continue;
+                const trimmed = key.trim();
+                if (!trimmed || seenMuted.has(trimmed)) continue;
+                seenMuted.add(trimmed);
+                mutedChampionKeys.push(trimmed);
+            }
+        }
+        return { accounts, mutedChampionKeys };
     } catch {
-        return [];
+        return { accounts: [], mutedChampionKeys: [] };
     }
 }
 
 function createMasteryContext() {
     const { isDesktop } = useMedia();
+    const initial = loadStoredMasteryState();
     const [accounts, setAccounts] = createSignal<StoredMasteryAccount[]>(
-        loadStoredAccounts(),
+        initial.accounts,
+    );
+    const [mutedKeysList, setMutedKeysList] = createSignal<string[]>(
+        initial.mutedChampionKeys,
     );
     const [syncingPuuids, setSyncingPuuids] = createSignal<Set<string>>(
         new Set(),
@@ -143,12 +170,26 @@ function createMasteryContext() {
         Date.now(),
     );
 
+    // Ephemeral RAM-only live SR Champ Select teammate state (never persisted to localStorage)
+    const [liveSrAllySlots, setLiveSrAllySlots] = createSignal<
+        (LiveAllySlotIdentity | null)[]
+    >([]);
+    const [teammateMasteryByPuuid, setTeammateMasteryByPuuid] = createSignal<
+        Record<string, EphemeralTeammateMastery>
+    >({});
+    const [useTeammateMastery, setUseTeammateMastery] = createSignal(true);
+
     let bulkSyncInFlight = false;
+    let activeTeammateSessionKey: string | null = null;
+    let attemptedTeammatePuuids = new Set<string>();
+    let teammateFetchGeneration = 0;
 
     createEffect(() => {
+        const muted = mutedKeysList();
         const payload: StoredMasteryPayloadV1 = {
             version: MASTERY_STORAGE_VERSION,
             accounts: accounts(),
+            ...(muted.length > 0 ? { mutedChampionKeys: muted } : {}),
         };
         try {
             localStorage.setItem(MASTERY_STORAGE_KEY, JSON.stringify(payload));
@@ -160,6 +201,29 @@ function createMasteryContext() {
     const aggregatedMasteryByChampion = createMemo(() =>
         aggregateChampionMastery(accounts()),
     );
+    const mutedChampionKeys = createMemo<ReadonlySet<string>>(
+        () => new Set(mutedKeysList()),
+    );
+    const isChampionComfortMuted = (championKey: string) =>
+        mutedChampionKeys().has(championKey);
+    const toggleChampionComfortMuted = (championKey: string) => {
+        const trimmed = championKey.trim();
+        if (!trimmed) return;
+        setMutedKeysList((prev) =>
+            prev.includes(trimmed)
+                ? prev.filter((k) => k !== trimmed)
+                : [...prev, trimmed],
+        );
+        setLastMasteryUpdateAt(Date.now());
+    };
+    const unmuteChampionComfort = (championKey: string) => {
+        const trimmed = championKey.trim();
+        if (!trimmed) return;
+        setMutedKeysList((prev) =>
+            prev.includes(trimmed) ? prev.filter((k) => k !== trimmed) : prev,
+        );
+        setLastMasteryUpdateAt(Date.now());
+    };
 
     const setPuuidSyncing = (puuid: string, syncing: boolean) => {
         setSyncingPuuids((prev) => {
@@ -372,10 +436,104 @@ function createMasteryContext() {
 
     const isAccountSyncing = (puuid: string) => syncingPuuids().has(puuid);
 
+    const clearLiveSrChampSelectTeammates = () => {
+        if (
+            activeTeammateSessionKey === null &&
+            attemptedTeammatePuuids.size === 0 &&
+            liveSrAllySlots().length === 0 &&
+            Object.keys(teammateMasteryByPuuid()).length === 0
+        ) {
+            return;
+        }
+        teammateFetchGeneration += 1;
+        activeTeammateSessionKey = null;
+        attemptedTeammatePuuids.clear();
+        setLiveSrAllySlots([]);
+        setTeammateMasteryByPuuid({});
+        setUseTeammateMastery(true);
+    };
+
+    const syncLiveSrChampSelectTeammates = (
+        sessionKey: string,
+        slots: (LiveAllySlotIdentity | null)[],
+    ) => {
+        if (activeTeammateSessionKey !== sessionKey) {
+            teammateFetchGeneration += 1;
+            activeTeammateSessionKey = sessionKey;
+            attemptedTeammatePuuids = new Set();
+            setTeammateMasteryByPuuid({});
+            setUseTeammateMastery(true);
+        }
+
+        if (!areLiveAllySlotIdentitiesEqual(liveSrAllySlots(), slots)) {
+            setLiveSrAllySlots(slots);
+        }
+
+        if (!isDesktop) return;
+
+        const toFetch: LiveAllySlotIdentity[] = [];
+        for (const slot of slots) {
+            if (!slot || slot.isLocalPlayer || !slot.puuid) continue;
+            if (attemptedTeammatePuuids.has(slot.puuid)) continue;
+            if (toFetch.length >= 4) break;
+            attemptedTeammatePuuids.add(slot.puuid);
+            toFetch.push(slot);
+        }
+
+        if (toFetch.length === 0) return;
+
+        const generation = teammateFetchGeneration;
+        void (async () => {
+            for (const target of toFetch) {
+                if (generation !== teammateFetchGeneration || !target.puuid) {
+                    return;
+                }
+                try {
+                    const snapshot = await fetchMasteryByPuuid(target.puuid);
+                    if (generation !== teammateFetchGeneration) return;
+                    const champions = snapshotChampionsToRecord(snapshot);
+                    const snapshotLabel = formatAccountRiotId({
+                        gameName: snapshot.gameName ?? "",
+                        tagLine: snapshot.tagLine ?? "",
+                    });
+                    const riotId =
+                        snapshotLabel !== "Unknown Account"
+                            ? snapshotLabel
+                            : (target.riotId ?? "Teammate");
+
+                    setTeammateMasteryByPuuid((prev) => ({
+                        ...prev,
+                        [target.puuid!]: {
+                            puuid: target.puuid!,
+                            riotId,
+                            champions,
+                        },
+                    }));
+                } catch {
+                    // Fail silently: slot stays absent and cleanly evaluates to +0.0%
+                }
+            }
+        })();
+    };
+
+    const toggleUseTeammateMastery = () => {
+        setUseTeammateMastery((prev) => !prev);
+    };
+
     return {
         accounts,
         aggregatedMasteryByChampion,
+        mutedChampionKeys,
+        isChampionComfortMuted,
+        toggleChampionComfortMuted,
+        unmuteChampionComfort,
         lastMasteryUpdateAt,
+        liveSrAllySlots,
+        teammateMasteryByPuuid,
+        useTeammateMastery,
+        syncLiveSrChampSelectTeammates,
+        clearLiveSrChampSelectTeammates,
+        toggleUseTeammateMastery,
         isAddingAccount,
         isAccountSyncing,
         addAccountByRiotId,

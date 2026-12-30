@@ -22,12 +22,15 @@ import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useDraftFilters } from "../../contexts/DraftFiltersContext";
 import { useDraftSuggestions } from "../../contexts/DraftSuggestionsContext";
+import { useGameMode } from "../../contexts/GameModeContext";
 import { useMastery } from "../../contexts/MasteryContext";
 import { useUser } from "../../contexts/UserContext";
 import { tooltip } from "../../directives/tooltip";
 import { createTableKeyboardNavigation } from "../../hooks/createTableKeyboardNavigation";
 import {
     computeMasteryComfort,
+    resolveActiveDraftMasterySource,
+    toSingleAccountAggregatedMastery,
     type MasteryComfortResult,
 } from "../../utils/masteryComfort";
 import {
@@ -48,6 +51,7 @@ import { ChampionIcon } from "../icons/ChampionIcon";
 import { RoleIcon } from "../icons/roles/RoleIcon";
 import { ChampionContextMenuContent } from "./ChampionContextMenu";
 import { DraftRowBreakdown } from "./DraftRowBreakdown";
+import { MasteryOnboardingBanner } from "./MasteryOnboardingBanner";
 import { focusSearch } from "./Search";
 // eslint-disable-next-line
 tooltip;
@@ -66,7 +70,12 @@ function getEffectiveScoreClass(scorePct: number) {
     return "text-winrate-volxd";
 }
 
-export default function DraftTable() {
+type DraftTableProps = {
+    isWelcomeOpen?: boolean;
+    onOpenSettings?: () => void;
+};
+
+export default function DraftTable(props: DraftTableProps) {
     const { dataset, dataset30Days, staticGameData } = useDataset();
     const {
         selection,
@@ -99,7 +108,16 @@ export default function DraftTable() {
         effectiveMinPickratePct,
     } = useDraftSuggestions();
     const { isFavourite, setFavourite, config } = useUser();
-    const { aggregatedMasteryByChampion, lastMasteryUpdateAt } = useMastery();
+    const { effectiveMode, isSrAllRandomMode } = useGameMode();
+    const {
+        aggregatedMasteryByChampion,
+        mutedChampionKeys,
+        liveSrAllySlots,
+        teammateMasteryByPuuid,
+        useTeammateMastery,
+        toggleUseTeammateMastery,
+        lastMasteryUpdateAt,
+    } = useMastery();
 
     const [expandedKey, setExpandedKey] = createSignal<string | undefined>();
 
@@ -169,26 +187,112 @@ export default function DraftTable() {
             suggestion.role,
         );
 
+    const isLiveSrChampSelect = () =>
+        effectiveMode() === "sr" &&
+        !isSrAllRandomMode() &&
+        liveSrAllySlots().length > 0;
+
+    const activeMasterySource = createMemo(() => {
+        const activeSelection =
+            selection.team === "ally" || selection.team === "opponent"
+                ? { team: selection.team, index: selection.index }
+                : undefined;
+        return resolveActiveDraftMasterySource({
+            selection: activeSelection,
+            isLiveSrChampSelect: isLiveSrChampSelect(),
+            allySlotIdentities: liveSrAllySlots(),
+            teammateMasteryByPuuid: teammateMasteryByPuuid(),
+            useTeammateMastery: useTeammateMastery(),
+            userAggregatedMastery: aggregatedMasteryByChampion(),
+            userMutedChampionKeys: mutedChampionKeys(),
+        });
+    });
+
+    const teammateBannerInfo = createMemo(() => {
+        if (!isLiveSrChampSelect() || !config.masteryComfortEnabled) {
+            return null;
+        }
+        const source = activeMasterySource();
+        if (source.kind === "teammate") {
+            return {
+                state: "active" as const,
+                riotId: source.riotId,
+            };
+        }
+        if (
+            source.kind === "none" &&
+            (source.reason === "teammate_paused" ||
+                source.reason === "teammate_loading")
+        ) {
+            return {
+                state:
+                    source.reason === "teammate_paused"
+                        ? ("paused" as const)
+                        : ("loading" as const),
+                riotId: source.teammateRiotId ?? "Teammate",
+            };
+        }
+        return null;
+    });
+
     const comfortEvaluation = createMemo(() => {
         const list = suggestions();
-        const aggregated = aggregatedMasteryByChampion();
-        const preset = config.masteryComfortPreset;
-        const skillcapDeltas = staticGameData()?.skillcapDeltas;
-        // Capture nowMs stably per draft/mastery/config update rather than per render tick.
+        const source = activeMasterySource();
+        const enabled = config.masteryComfortEnabled;
+        const staticChampions = staticGameData()?.champions;
+        // Track lastMasteryUpdateAt stably per update rather than ticking per render.
         void lastMasteryUpdateAt();
         const nowMs = Date.now();
         const byKey = new Map<string, MasteryComfortResult>();
 
         for (const s of list) {
+            const key = suggestionKey(s.championKey, s.role);
+            const difficulty = staticChampions?.[s.championKey]?.difficulty;
+            if (source.kind === "none") {
+                byKey.set(
+                    key,
+                    computeMasteryComfort({
+                        championKey: s.championKey,
+                        role: s.role,
+                        enabled: false,
+                        difficulty,
+                        aggregatedMastery: {},
+                        nowMs,
+                        isMuted: false,
+                    }),
+                );
+                continue;
+            }
+
+            if (source.kind === "teammate") {
+                byKey.set(
+                    key,
+                    computeMasteryComfort({
+                        championKey: s.championKey,
+                        role: s.role,
+                        enabled,
+                        difficulty,
+                        aggregatedMastery: toSingleAccountAggregatedMastery(
+                            source,
+                            s.championKey,
+                        ),
+                        nowMs,
+                        isMuted: false,
+                    }),
+                );
+                continue;
+            }
+
             byKey.set(
-                suggestionKey(s.championKey, s.role),
+                key,
                 computeMasteryComfort({
                     championKey: s.championKey,
                     role: s.role,
-                    preset,
-                    skillcapDeltas,
-                    aggregatedMastery: aggregated,
+                    enabled,
+                    difficulty,
+                    aggregatedMastery: source.masteryByChampion,
                     nowMs,
+                    isMuted: source.mutedChampionKeys.has(s.championKey),
                 }),
             );
         }
@@ -458,6 +562,51 @@ export default function DraftTable() {
 
     return (
         <div id="draft-table" class="flex flex-col flex-1 min-h-0">
+            <MasteryOnboardingBanner
+                isWelcomeOpen={props.isWelcomeOpen}
+                onOpenSettings={props.onOpenSettings}
+            />
+            <Show when={teammateBannerInfo()}>
+                {(info) => (
+                    <div class="mb-2 rounded-lg bg-[#14171E] border border-white/[0.08] px-3 py-1.5 text-xs flex items-center justify-between gap-2 shrink-0">
+                        <div class="min-w-0 truncate">
+                            <Show when={info().state === "active"}>
+                                <span class="font-medium text-zinc-100">
+                                    Mastery Comfort · {info().riotId}
+                                </span>
+                                <span class="text-zinc-500">
+                                    {" "}
+                                    · Current account
+                                </span>
+                            </Show>
+                            <Show when={info().state === "paused"}>
+                                <span class="text-zinc-400">
+                                    Mastery Comfort · Paused for {info().riotId}
+                                </span>
+                            </Show>
+                            <Show when={info().state === "loading"}>
+                                <span class="text-zinc-400">
+                                    Loading mastery for {info().riotId}…
+                                </span>
+                            </Show>
+                        </div>
+                        <Show
+                            when={
+                                info().state === "active" ||
+                                info().state === "paused"
+                            }
+                        >
+                            <button
+                                type="button"
+                                onClick={() => toggleUseTeammateMastery()}
+                                class="h-6 px-2 rounded-md text-[11px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors shrink-0"
+                            >
+                                {info().state === "active" ? "Pause" : "Resume"}
+                            </button>
+                        </Show>
+                    </div>
+                )}
+            </Show>
             <Show when={effectiveMinPickratePct() > 0 && hasActiveSearch()}>
                 <div class="mb-2 text-xs text-zinc-400">
                     Search active — including off-meta picks (&lt;
@@ -904,6 +1053,8 @@ export default function DraftTable() {
                                                             content: () => {
                                                                 const c =
                                                                     comfort();
+                                                                const src =
+                                                                    activeMasterySource();
                                                                 return (
                                                                     <ScoreBreakdownTooltip
                                                                         draftScore={
@@ -925,6 +1076,11 @@ export default function DraftTable() {
                                                                                       result: c,
                                                                                       nowMs: comfortEvaluation()
                                                                                           .nowMs,
+                                                                                      ownerLabel:
+                                                                                          src.kind ===
+                                                                                          "teammate"
+                                                                                              ? src.riotId
+                                                                                              : undefined,
                                                                                   }
                                                                                 : undefined
                                                                         }
@@ -1013,6 +1169,10 @@ export default function DraftTable() {
                                                 <ChampionContextMenuContent
                                                     championKey={s.championKey}
                                                     role={s.role}
+                                                    showMasteryComfortToggle={
+                                                        activeMasterySource()
+                                                            .kind === "self"
+                                                    }
                                                     onToggleBreakdown={() =>
                                                         toggleExpanded(
                                                             s.championKey,

@@ -1,5 +1,7 @@
 import { Show } from "solid-js";
 import {
+    eye,
+    eyeSlash,
     noSymbol,
     presentationChartLine,
     star,
@@ -9,6 +11,8 @@ import { Role } from "@shakedown/core/src/models/Role";
 import { Team } from "@shakedown/core/src/models/Team";
 import { useDraft } from "../../contexts/DraftContext";
 import { useDataset } from "../../contexts/DatasetContext";
+import { useGameMode } from "../../contexts/GameModeContext";
+import { useMastery } from "../../contexts/MasteryContext";
 import { useUser } from "../../contexts/UserContext";
 import { ContextMenuContent } from "../common/ContextMenu";
 import {
@@ -24,10 +28,13 @@ type Props = {
     role: Role;
     onAnalysis?: () => void;
     onToggleBreakdown?: () => void;
+    showMasteryComfortToggle?: boolean;
 };
 
 export function ChampionContextMenuContent(props: Props) {
     const { dataset } = useDataset();
+    const { effectiveMode, isSrAllRandomMode } = useGameMode();
+    const { isChampionComfortMuted, toggleChampionComfortMuted } = useMastery();
     const { isFavourite, setFavourite } = useUser();
     const {
         pickChampion,
@@ -55,6 +62,11 @@ export function ChampionContextMenuContent(props: Props) {
         pickChampion(team, getNextPick(team), props.championKey, props.role);
 
     const favourite = () => isFavourite(props.championKey, props.role);
+    const comfortMuted = () => isChampionComfortMuted(props.championKey);
+    const canToggleMasteryComfort = () =>
+        Boolean(props.showMasteryComfortToggle) &&
+        effectiveMode() === "sr" &&
+        !isSrAllRandomMode();
 
     return (
         <ContextMenuContent>
@@ -109,6 +121,22 @@ export function ChampionContextMenuContent(props: Props) {
                             {favourite() ? "Unfavourite" : "Favourite"}
                         </span>
                     </DropdownMenuItem>
+                    <Show when={canToggleMasteryComfort()}>
+                        <DropdownMenuItem
+                            onSelect={() =>
+                                toggleChampionComfortMuted(props.championKey)
+                            }
+                        >
+                            <DropdownMenuIcon
+                                path={comfortMuted() ? eye : eyeSlash}
+                            />
+                            <span>
+                                {comfortMuted()
+                                    ? "Restore Mastery Comfort"
+                                    : "Ignore Mastery Comfort"}
+                            </span>
+                        </DropdownMenuItem>
+                    </Show>
                     <Show when={props.onToggleBreakdown || props.onAnalysis}>
                         <DropdownMenuItem
                             onSelect={() =>

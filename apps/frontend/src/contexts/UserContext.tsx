@@ -7,23 +7,13 @@ import {
 } from "solid-js";
 import { createStore } from "solid-js/store";
 import { Role } from "@shakedown/core/src/models/Role";
-import {
-    MasteryComfortPreset,
-    ShakedownConfig,
-} from "@shakedown/core/src/models/user/Config";
+import { ShakedownConfig } from "@shakedown/core/src/models/user/Config";
 
 type FavouritePick = `${string}:${Role}`;
 
 const CURRENT_CONFIG_VERSION = 6;
 const VALID_MIN_PICKRATES = new Set([0, 0.5, 1, 2]);
-const VALID_MASTERY_PRESETS = new Set<MasteryComfortPreset>([
-    "off",
-    "subtle",
-    "balanced",
-    "strong",
-]);
 const DEFAULT_MIN_PICKRATE_PCT = 0.5;
-const DEFAULT_MASTERY_COMFORT_PRESET: MasteryComfortPreset = "balanced";
 
 const DEFAULT_CONFIG: ShakedownConfig = {
     // DRAFT CONFIG
@@ -36,7 +26,7 @@ const DEFAULT_CONFIG: ShakedownConfig = {
     showFavouritesAtTop: false,
     unownedPlacement: "bottom",
     showAdvancedWinrates: false,
-    masteryComfortPreset: DEFAULT_MASTERY_COMFORT_PRESET,
+    masteryComfortEnabled: true,
     language: "en_US",
 
     // MISC
@@ -96,6 +86,7 @@ function createConfig() {
     delete cleanedInitialConfig.metaFocus;
     delete cleanedInitialConfig.customCurve;
     delete cleanedInitialConfig.riotApiKey;
+    delete cleanedInitialConfig.masteryComfortPreset;
 
     const savedVersion =
         typeof partialInitialConfig.configVersion === "number"
@@ -112,15 +103,17 @@ function createConfig() {
             : typeof partialInitialConfig.showFavouritesAtTop === "boolean"
               ? partialInitialConfig.showFavouritesAtTop
               : DEFAULT_CONFIG.showFavouritesAtTop;
-    const migratedMasteryComfortPreset =
-        savedVersion < 6
-            ? DEFAULT_MASTERY_COMFORT_PRESET
-            : typeof partialInitialConfig.masteryComfortPreset === "string" &&
-                VALID_MASTERY_PRESETS.has(
-                    partialInitialConfig.masteryComfortPreset as MasteryComfortPreset,
-                )
-              ? (partialInitialConfig.masteryComfortPreset as MasteryComfortPreset)
-              : DEFAULT_MASTERY_COMFORT_PRESET;
+    const legacyPreset = partialInitialConfig.masteryComfortPreset;
+    const migratedMasteryComfortEnabled =
+        typeof partialInitialConfig.masteryComfortEnabled === "boolean"
+            ? partialInitialConfig.masteryComfortEnabled
+            : legacyPreset === "off"
+              ? false
+              : legacyPreset === "subtle" ||
+                  legacyPreset === "balanced" ||
+                  legacyPreset === "strong"
+                ? true
+                : true;
 
     const [config, setConfig] = createStore<ShakedownConfig>({
         ...DEFAULT_CONFIG,
@@ -131,7 +124,7 @@ function createConfig() {
         analyzeHovers: true,
         language: "en_US",
         showFavouritesAtTop: migratedShowFavouritesAtTop,
-        masteryComfortPreset: migratedMasteryComfortPreset,
+        masteryComfortEnabled: migratedMasteryComfortEnabled,
         minPickratePct: migratedMinPickrate,
     });
     createEffect(() => {

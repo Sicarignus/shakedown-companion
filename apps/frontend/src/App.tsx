@@ -1120,7 +1120,16 @@ const App: Component = () => {
                                                     </div>
                                                     <Show
                                                         when={isBanning()}
-                                                        fallback={<DraftTable />}
+                                                        fallback={
+                                                            <DraftTable
+                                                                isWelcomeOpen={showWelcome()}
+                                                                onOpenSettings={() =>
+                                                                    setShowSettings(
+                                                                        true,
+                                                                    )
+                                                                }
+                                                            />
+                                                        }
                                                     >
                                                         <BanTable />
                                                     </Show>
