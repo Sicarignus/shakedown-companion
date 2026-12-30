@@ -9,6 +9,7 @@ import { Role } from "@shakedown/core/src/models/Role";
 import { useDataset } from "../../contexts/DatasetContext";
 import { tooltip } from "../../directives/tooltip";
 import {
+    DIFFICULTY_CURVE_PARAMS,
     MASTERY_MIN_POINTS,
     formatDifficultyTierLabel,
     formatMasteryPoints,
@@ -453,7 +454,13 @@ export function DraftRowBreakdown(props: Props) {
                                         }
                                     >
                                         <span>·</span>
-                                        <span>Curve {curvePct()}%</span>
+                                        <span>
+                                            {curvePct()}% of +
+                                            {DIFFICULTY_CURVE_PARAMS[
+                                                result().difficulty
+                                            ].maxBonusPct.toFixed(1)}
+                                            % max
+                                        </span>
                                     </Show>
                                 </div>
                             </Show>
