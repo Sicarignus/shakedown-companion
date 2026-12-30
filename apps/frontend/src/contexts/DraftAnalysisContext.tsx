@@ -16,6 +16,9 @@ import { useUser } from "./UserContext";
 import { getTeamDamageDistribution } from "@shakedown/core/src/damage-distribution/damage-distribution";
 import { analyzeDraft } from "@shakedown/core/src/draft/analysis";
 import {
+    computeOpenRoleProbabilities,
+} from "@shakedown/core/src/draft/bans";
+import {
     isExactHoveredMatch,
     toHoverSlotKey,
 } from "@shakedown/core/src/draft/suggestions";
@@ -144,6 +147,75 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     const allyLockedRoles = createMemo(() => computeLockedRoles("ally"));
     const opponentLockedRoles = createMemo(() =>
         computeLockedRoles("opponent"),
+    );
+
+    function computeExplicitLockedRoles(team: Team): Set<Role> {
+        const picks = team === "ally" ? allyTeam() : opponentTeam();
+        const locked = new Set<Role>();
+
+        for (const pick of picks) {
+            if (!isSlotLocked(pick)) continue;
+            if (pick.role !== undefined) {
+                locked.add(pick.role);
+            }
+        }
+        return locked;
+    }
+
+    const allyExplicitLockedRoles = createMemo(() =>
+        computeExplicitLockedRoles("ally"),
+    );
+    const opponentExplicitLockedRoles = createMemo(() =>
+        computeExplicitLockedRoles("opponent"),
+    );
+
+    const allyBanOpenRoleProbabilities = createMemo(() =>
+        computeOpenRoleProbabilities(
+            allyTeamComps(),
+            allyExplicitLockedRoles(),
+        ),
+    );
+    const opponentBanOpenRoleProbabilities = createMemo(() =>
+        computeOpenRoleProbabilities(
+            opponentTeamComps(),
+            opponentExplicitLockedRoles(),
+        ),
+    );
+
+    function computeBanFreeTeamsByRole(
+        team: Team,
+        openRoleProbs: Record<Role, number>,
+    ): Partial<Record<Role, Map<Role, string>>> {
+        if (!isSrAnalysisAllowed()) return {};
+
+        const comps = team === "ally" ? allyTeamComps() : opponentTeamComps();
+        const topComp = team === "ally" ? allyTeamComp() : opponentTeamComp();
+        const teamsByRole: Partial<Record<Role, Map<Role, string>>> = {};
+
+        for (const role of ROLES) {
+            if ((openRoleProbs[role] ?? 0) <= 0) {
+                continue;
+            }
+            const matchingComp = comps.find(([comp]) => !comp.has(role))?.[0];
+            if (matchingComp) {
+                teamsByRole[role] = matchingComp;
+                continue;
+            }
+            const teamWithoutRole = new Map(topComp);
+            teamWithoutRole.delete(role);
+            teamsByRole[role] = teamWithoutRole;
+        }
+        return teamsByRole;
+    }
+
+    const allyBanFreeTeamsByRole = createMemo(() =>
+        computeBanFreeTeamsByRole("ally", allyBanOpenRoleProbabilities()),
+    );
+    const opponentBanFreeTeamsByRole = createMemo(() =>
+        computeBanFreeTeamsByRole(
+            "opponent",
+            opponentBanOpenRoleProbabilities(),
+        ),
     );
 
     function computeHoveredSlots(team: Team): ReadonlySet<string> {
@@ -427,6 +499,10 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
         opponentSuggestionTeamsByRole,
         allyLockedRoles,
         opponentLockedRoles,
+        allyBanOpenRoleProbabilities,
+        opponentBanOpenRoleProbabilities,
+        allyBanFreeTeamsByRole,
+        opponentBanFreeTeamsByRole,
         allyHoveredSlots,
         isAllyHovered,
         allyRoles,

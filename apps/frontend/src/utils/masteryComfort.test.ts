@@ -7,6 +7,7 @@ import {
     computeMasteryComfort,
     computeMasterySaturation,
     computeRecencyFactor,
+    formatDifficultyTierLabel,
     formatMasteryPoints,
     formatRecencyDays,
     normalizeChampionDifficulty,
@@ -440,6 +441,128 @@ describe("masteryComfort math", () => {
         });
         expect(defaulted.difficulty).toBe(2);
         expect(defaulted.bonusPct).toBe(1.0);
+        expect(defaulted.status).toBe("active");
+    });
+
+    it("preserves full metadata and exact status for unplayed, below-threshold, inactive, muted, and disabled states", () => {
+        expect(formatDifficultyTierLabel(1)).toBe("Low");
+        expect(formatDifficultyTierLabel(2)).toBe("Moderate");
+        expect(formatDifficultyTierLabel(3)).toBe("High");
+
+        // 0 points -> unplayed
+        const unplayed = computeMasteryComfort({
+            championKey: "99",
+            role: Role.Middle,
+            enabled: true,
+            difficulty: 1,
+            aggregatedMastery: {},
+            nowMs: NOW_MS,
+        });
+        expect(unplayed.bonusPct).toBe(0);
+        expect(unplayed.totalPoints).toBe(0);
+        expect(unplayed.lastPlayTime).toBe(0);
+        expect(unplayed.recencyFactor).toBe(0);
+        expect(unplayed.saturation).toBe(0);
+        expect(unplayed.difficulty).toBe(1);
+        expect(unplayed.status).toBe("unplayed");
+
+        // 4_800 points -> below_threshold with preserved metadata
+        const belowLastPlayed = NOW_MS - 3 * MS_PER_DAY;
+        const belowAgg = aggregateChampionMastery([
+            {
+                puuid: "main",
+                gameName: "Main",
+                tagLine: "EUW",
+                enabled: true,
+                lastSyncedAt: NOW_MS,
+                champions: {
+                    "103": {
+                        points: 4_800,
+                        level: 4,
+                        lastPlayTime: belowLastPlayed,
+                    },
+                },
+            },
+        ]);
+        const below = computeMasteryComfort({
+            championKey: "103",
+            role: Role.Middle,
+            enabled: true,
+            difficulty: 2,
+            aggregatedMastery: belowAgg,
+            nowMs: NOW_MS,
+        });
+        expect(below.bonusPct).toBe(0);
+        expect(below.totalPoints).toBe(4_800);
+        expect(below.lastPlayTime).toBe(belowLastPlayed);
+        expect(below.recencyFactor).toBe(1);
+        expect(below.saturation).toBe(0);
+        expect(below.difficulty).toBe(2);
+        expect(below.status).toBe("below_threshold");
+
+        // Inactive (6mo+), muted, disabled, active
+        const highAgg = aggregateChampionMastery([
+            {
+                puuid: "main",
+                gameName: "Main",
+                tagLine: "EUW",
+                enabled: true,
+                lastSyncedAt: NOW_MS,
+                champions: {
+                    "64": {
+                        points: 200_000,
+                        level: 15,
+                        lastPlayTime: NOW_MS,
+                    },
+                    "32": {
+                        points: 200_000,
+                        level: 15,
+                        lastPlayTime: NOW_MS - 200 * MS_PER_DAY,
+                    },
+                },
+            },
+        ]);
+        expect(
+            computeMasteryComfort({
+                championKey: "64",
+                role: Role.Jungle,
+                enabled: true,
+                difficulty: 3,
+                aggregatedMastery: highAgg,
+                nowMs: NOW_MS,
+            }).status,
+        ).toBe("active");
+        expect(
+            computeMasteryComfort({
+                championKey: "64",
+                role: Role.Jungle,
+                enabled: false,
+                difficulty: 3,
+                aggregatedMastery: highAgg,
+                nowMs: NOW_MS,
+            }).status,
+        ).toBe("disabled");
+        expect(
+            computeMasteryComfort({
+                championKey: "64",
+                role: Role.Jungle,
+                enabled: true,
+                difficulty: 3,
+                aggregatedMastery: highAgg,
+                nowMs: NOW_MS,
+                isMuted: true,
+            }).status,
+        ).toBe("muted");
+        expect(
+            computeMasteryComfort({
+                championKey: "32",
+                role: Role.Jungle,
+                enabled: true,
+                difficulty: 1,
+                aggregatedMastery: highAgg,
+                nowMs: NOW_MS,
+            }).status,
+        ).toBe("inactive");
     });
 
     it("parses Riot IDs and formats points and recency labels cleanly", () => {

@@ -1,6 +1,7 @@
 import { JSXElement, createContext, createMemo, useContext } from "solid-js";
 import { getSuggestions } from "@shakedown/core/src/draft/suggestions";
 import { getBanSuggestions } from "@shakedown/core/src/draft/bans";
+import { Role, ROLES } from "@shakedown/core/src/models/Role";
 import { useDraftAnalysis } from "./DraftAnalysisContext";
 import { useDataset } from "./DatasetContext";
 import {
@@ -20,6 +21,10 @@ export function createDraftSuggestionsContext() {
         opponentSuggestionTeamsByRole,
         allyLockedRoles,
         opponentLockedRoles,
+        allyBanOpenRoleProbabilities,
+        opponentBanOpenRoleProbabilities,
+        allyBanFreeTeamsByRole,
+        opponentBanFreeTeamsByRole,
         analyzeHovers,
     } = useDraftAnalysis();
     const { selection, allyTeam, opponentTeam, allBans } = useDraft();
@@ -151,18 +156,55 @@ export function createDraftSuggestionsContext() {
             if (key) unavailable.add(key);
         }
 
+        const isAllyBanning = selection.team === "ally";
+        const openRoleProbabilities = isAllyBanning
+            ? opponentBanOpenRoleProbabilities()
+            : allyBanOpenRoleProbabilities();
+        const closedRoles = new Set<Role>(
+            ROLES.filter((r) => (openRoleProbabilities[r] ?? 0) <= 0),
+        );
+
+        const targetSuggestions = getSuggestions(
+            dataset()!,
+            dataset30Days()!,
+            isAllyBanning
+                ? opponentSuggestionTeamComp()
+                : allySuggestionTeamComp(),
+            isAllyBanning
+                ? allySuggestionTeamComp()
+                : opponentSuggestionTeamComp(),
+            { ...draftAnalysisConfig(), minPickratePct: 0 },
+            {
+                lockedRoles: closedRoles,
+                unavailableChampions: unavailable,
+                teamByRole: isAllyBanning
+                    ? opponentBanFreeTeamsByRole()
+                    : allyBanFreeTeamsByRole(),
+                // Standard case: include ally hovers at full weight (do NOT pass hoveredAllyKeys).
+                // Reverse case: keep enemy hovers strictly excluded (BUG-075).
+                hoveredEnemyKeys: isAllyBanning
+                    ? undefined
+                    : hoveredOpponentKeys(),
+            },
+        );
+
         const minPr = effectiveMinPickratePct();
-        const targetSuggestions = (
-            selection.team === "ally"
-                ? opponentSuggestions()
-                : allySuggestions()
-        ).filter((s) => minPr <= 0 || (s.pickratePct ?? 0) >= minPr);
+        const filteredTargetSuggestions = targetSuggestions.filter(
+            (s) => minPr <= 0 || (s.pickratePct ?? 0) >= minPr,
+        );
 
         return getBanSuggestions(
             dataset()!,
-            targetSuggestions,
+            filteredTargetSuggestions,
             unavailable,
             roleFilter(),
+            {
+                dataset30Days: dataset30Days()!,
+                openRoleProbabilities,
+                hoveredOpposingChampionKeys: isAllyBanning
+                    ? hoveredAllyKeys()
+                    : undefined,
+            },
         );
     });
 

@@ -314,4 +314,23 @@ Utility `apps/frontend/src/utils/scalingCurve.ts` (**4** direct consumers: `Scal
   - `2` crossings: `Strong ~A–Bm · Outscaled ~Bm` (`up → down`, `mixed`, amber) or `Dip ~A–Bm · Outscales ~Bm` (`down → up`, `positive`).
   - $\ge 3$ crossings: `Swings · Outscales/Outscaled ~XXm` (`mixed`).
 
+## 4.15 Upgraded SR Ban Recommendations Engine (`bans.ts`)
+
+Read-only w/ respect to frozen Stage-11 engine (`scoring.ts`, `calibration.ts`, `analysis.ts`, `analysis-view.ts`, `risk-level.ts` untouched); zero `banRate` re-weighting in `bans.ts`.
+- **Probabilistic open roles (`computeOpenRoleProbabilities`):** from `getTeamComps` permutations `[(comp_k, p_k)]` + `explicitLockedRoles` (`pick.role !== undefined` on locked picks):
+  - Empty comps / total weight `<= 0` → `0` for `explicitLockedRoles`, `1` otherwise.
+  - Else `rawOpen[r] = Σ_{k : !comp_k.has(r)} p_k / Σ p_k`; explicit locked → `0`.
+  - Noise `< MIN_OPEN_ROLE_PROB = 0.05` zeroed (fail-safe: when `maxTeamSize < 5` and all roles drop `< minOpenProb`, retain highest `rawOpen` role(s)).
+- **Scale-safe 30D games fallback (`resolveEffectiveGames`, Invariant #17):** imports `LOW_SAMPLE_PATCH_GAMES_THRESHOLD = 1000` from `packages/core/src/builds/itemBuilds.ts`.
+  - `patchTotal < 1000` and `total30d > 0` → use `games30d`.
+  - `patchTotal >= 1000` → keep `patchGames[i]` when `> 0`; for `patchGames[i] === 0 && games30d[i] > 0`, scale as `(games30d[i] / total30d) * patchTotal`.
+- **Open-role threat weighting & score (`getBanSuggestions`, optional 5th `options?: GetBanSuggestionsOptions`):**
+  - `openProbability = clamp(options.openRoleProbabilities[r] ?? 1, 0, 1)`; skip `<= 0`.
+  - `rolePickProbability = effectiveGames[i] / totalEffectiveGames`, `expectedWinrate = Σ rolePickProbability[i] * w_i`, `delta = w_i - expectedWinrate`, `probability = openProbability * rolePickProbability`, `threat = probability * delta`, `score = Σ max(0, threat)`.
+- **Breakdown, pairs & dual drivers (zero extra `analyzeDraft` calls):**
+  - `extractRoleThreatDetails`: slot-isolated secant projection (`secantScale = abs(totalLogit) > 1e-9 ? (draftScore - 50) / totalLogit : 25`), yielding `breakdown` (`base`, `matchups`, `synergy`, `blindPick` in pp, matching `getSlotScoreBreakdown`).
+  - `matchups?: BanBreakdownPair[]` (`deltaPct = ratingToLogit(m.rating) * secantScale`, `isDirectLane: m.roleB === suggestion.role`, `isHovered` from `hoveredOpposingChampionKeys`) & `synergies?: BanBreakdownPair[]` (`deltaPct = ratingToLogit(d.rating / 2) * secantScale`, exact additive sum to `breakdown.matchups` / `breakdown.synergy`), both sorted desc by `|deltaPct|`.
+  - `MIN_PRIMARY_DRIVER_IMPACT_PCT = 0.8` pp: `topCounters` collects all opposing matchups with `deltaPct >= 0.8`, direct-lane first then desc by `impactPct`; `topCounter = topCounters?.[0]`; `topSynergy` = strongest target-team synergy with `deltaPct >= 0.8`; `primaryDriver` picks higher `impactPct` (ties → `topCounter`). Weak `0.4–0.79` pp pairs stay in `matchups`/`synergies` only.
+- **Context wiring (`DraftAnalysisContext.tsx`, `DraftSuggestionsContext.tsx`):** pick-mode `allySuggestions`/`opponentSuggestions` unchanged (`BUG-074`/`BUG-075`). Lazy `banSuggestions` runs only when `selection.type === "ban"`; standard `selection.team === "ally"` includes ally hovers at full weight (no `hoveredEnemyKeys`) while keeping ally hovers in `unavailable`, uses `closedRoles` (`openProb <= 0`) + per-role free enemy comps (`comps.find(([c]) => !c.has(r))`), and passes `dataset30Days`, `openRoleProbabilities`, and `hoveredOpposingChampionKeys: hoveredAllyKeys()`. Reverse case (`selection.team === "opponent"`) keeps `hoveredOpponentKeys()` strictly excluded.
+
 ---

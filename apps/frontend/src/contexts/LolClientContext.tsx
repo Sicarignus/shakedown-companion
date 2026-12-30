@@ -146,6 +146,7 @@ export const createLolClientContext = () => {
     const {
         syncLcuSlot,
         getNextPick,
+        getNextBan,
         select,
         resetAll,
         clearDraftState,
@@ -215,7 +216,7 @@ export const createLolClientContext = () => {
             privacy: "",
         });
 
-    let lastSelectedBanActionId: number | undefined;
+    let lastSelectedBanActionKey: string | undefined;
     let lastAutoFocusedPickActionId: number | undefined;
     let lastGameflowPhase: string | undefined;
     let activeChampSelectGameId = 0;
@@ -277,7 +278,53 @@ export const createLolClientContext = () => {
         isArenaMode = false,
     ) => {
         const isRolelessMode = isAramMode || isArenaMode;
-        const flatActions = session.actions.flat();
+        const actionGroups = session.actions;
+        const flatActions = actionGroups.flat();
+        const inProgressGroupIndices = actionGroups
+            .map((group, idx) =>
+                group.some((a) => a.isInProgress && !a.completed) ? idx : -1,
+            )
+            .filter((idx) => idx !== -1);
+        const fallbackGroupIndex = actionGroups.findIndex((group) =>
+            group.some((a) => !a.completed),
+        );
+        const activeGroupIndices =
+            inProgressGroupIndices.length > 0
+                ? inProgressGroupIndices
+                : fallbackGroupIndex !== -1
+                  ? [fallbackGroupIndex]
+                  : [];
+        const activeGroupActions = activeGroupIndices.flatMap(
+            (idx) => actionGroups[idx] ?? [],
+        );
+        const activeGroupHasBan = activeGroupActions.some(
+            (a) => a.type === "ban" && !a.completed,
+        );
+        const activeGroupHasPickInProgress = activeGroupActions.some(
+            (a) => a.type === "pick" && a.isInProgress && !a.completed,
+        );
+        const activeBansInProgress = activeGroupActions.filter(
+            (a) => a.type === "ban" && a.isInProgress && !a.completed,
+        );
+        const activeAllyBansInProgress = activeBansInProgress.filter(
+            (a) => a.isAllyAction,
+        );
+        const currentAllyBan =
+            activeAllyBansInProgress.find(
+                (a) => a.actorCellId === session.localPlayerCellId,
+            ) ?? activeAllyBansInProgress[0];
+        const currentBan = currentAllyBan ?? activeBansInProgress[0];
+        const currentBanGroupIndex = currentBan
+            ? actionGroups.findIndex((group) =>
+                  group.some((a) => a.id === currentBan.id),
+              )
+            : -1;
+        const activeBanKey = currentAllyBan
+            ? `ally:${currentAllyBan.id}`
+            : currentBan
+              ? `group:${currentBanGroupIndex}`
+              : undefined;
+
         const hasAnyPickActions = flatActions.some((a) => a.type === "pick");
         const nextPick = flatActions.find(
             (a) => a.type === "pick" && !a.completed,
@@ -295,14 +342,6 @@ export const createLolClientContext = () => {
             ) ??
             allyPicksInProgress[0] ??
             (nextPick?.isAllyAction ? nextPick : undefined);
-
-        const allyBansInProgress = flatActions.filter(
-            (a) => a.type === "ban" && a.isInProgress && a.isAllyAction,
-        );
-        const currentBan =
-            allyBansInProgress.find(
-                (a) => a.actorCellId === session.localPlayerCellId,
-            ) ?? allyBansInProgress[0];
 
         const getRole = (role: string) => {
             return {
@@ -622,37 +661,37 @@ export const createLolClientContext = () => {
                     }
                 }
 
-                // Move selection to the next pick once all ally bans are done
-                const allyBansRemaining = flatActions.some(
-                    (a) =>
-                        a.type === "ban" && a.isAllyAction && !a.completed,
-                );
+                // Scope ban-phase completion strictly to the active action group(s)
+                // so future Tournament Draft Ban Phase 2 actions never block Phase 1 exit.
                 if (
                     !currentBan &&
-                    !allyBansRemaining &&
-                    lastSelectedBanActionId !== undefined
+                    !activeGroupHasBan &&
+                    lastSelectedBanActionKey !== undefined
                 ) {
-                    lastSelectedBanActionId = undefined;
+                    lastSelectedBanActionKey = undefined;
                     draftChanged = true;
                 }
 
                 const shouldUpdateView =
                     untrack(() => currentDraftView().type) === "draft";
 
-                if (currentBan) {
-                    if (currentBan.id !== lastSelectedBanActionId) {
-                        lastSelectedBanActionId = currentBan.id;
-                        select("ally", undefined, {
-                            type: "ban",
-                            resetFilters: false,
-                            updateView: shouldUpdateView,
-                        });
-                    }
-                } else if (
-                    selection.type === "ban" &&
-                    !flatActions.some((a) => a.type === "ban" && !a.completed)
+                if (
+                    currentBan &&
+                    activeBanKey !== undefined &&
+                    !activeGroupHasPickInProgress
                 ) {
-                    // All bans are placed, move from banning to picking
+                    if (activeBanKey !== lastSelectedBanActionKey) {
+                        lastSelectedBanActionKey = activeBanKey;
+                        if (getNextBan("ally") !== -1) {
+                            select("ally", undefined, {
+                                type: "ban",
+                                resetFilters: false,
+                                updateView: shouldUpdateView,
+                            });
+                        }
+                    }
+                } else if (selection.type === "ban" && !activeGroupHasBan) {
+                    // Active ban group is finished, move from banning to picking
                     selectNextPick("ally", {
                         resetFilters: false,
                         updateView: shouldUpdateView,
@@ -1281,7 +1320,7 @@ export const createLolClientContext = () => {
                             void updateUnownedChampions();
                             resetAll();
                             clearLoadedEntry();
-                            lastSelectedBanActionId = undefined;
+                            lastSelectedBanActionKey = undefined;
                             lastAutoFocusedPickActionId = undefined;
                             activeChampSelectGameId = 0;
                             awaitingGameIdAttach = false;

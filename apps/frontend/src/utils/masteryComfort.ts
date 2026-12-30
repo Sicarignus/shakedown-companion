@@ -211,8 +211,25 @@ export function resolveActiveDraftMasterySource(params: {
     };
 }
 
+export type MasteryComfortStatus =
+    | "active"
+    | "disabled"
+    | "muted"
+    | "unplayed"
+    | "below_threshold"
+    | "inactive";
+
+export function formatDifficultyTierLabel(
+    tier: ChampionDifficultyTier,
+): "Low" | "Moderate" | "High" {
+    if (tier === 1) return "Low";
+    if (tier === 3) return "High";
+    return "Moderate";
+}
+
 export type MasteryComfortResult = {
     bonusPct: number;
+    status: MasteryComfortStatus;
     difficulty: ChampionDifficultyTier;
     totalPoints: number;
     lastPlayTime: number;
@@ -359,8 +376,21 @@ export function computeMasteryComfort(params: {
               recencyFactor
             : 0;
 
+    const status: MasteryComfortStatus = !params.enabled
+        ? "disabled"
+        : isMuted
+          ? "muted"
+          : totalPoints <= 0
+            ? "unplayed"
+            : totalPoints <= MASTERY_MIN_POINTS
+              ? "below_threshold"
+              : recencyFactor === 0
+                ? "inactive"
+                : "active";
+
     return {
         bonusPct,
+        status,
         difficulty,
         totalPoints,
         lastPlayTime,

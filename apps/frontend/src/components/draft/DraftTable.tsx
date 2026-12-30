@@ -45,7 +45,6 @@ import { createMustSelectToast } from "../../utils/toast";
 import { ContextMenu, ContextMenuTrigger } from "../common/ContextMenu";
 import { HoverBadge } from "../common/HoverBadge";
 import { InfoTooltip } from "../common/InfoTooltip";
-import { ScoreBreakdownTooltip } from "../common/ScoreBreakdownTooltip";
 import { Stabilized30DBadge } from "../common/Stabilized30DBadge";
 import { ChampionIcon } from "../icons/ChampionIcon";
 import { RoleIcon } from "../icons/roles/RoleIcon";
@@ -110,6 +109,7 @@ export default function DraftTable(props: DraftTableProps) {
     const { isFavourite, setFavourite, config } = useUser();
     const { effectiveMode, isSrAllRandomMode } = useGameMode();
     const {
+        accounts,
         aggregatedMasteryByChampion,
         mutedChampionKeys,
         liveSrAllySlots,
@@ -187,10 +187,10 @@ export default function DraftTable(props: DraftTableProps) {
             suggestion.role,
         );
 
+    const isSrDraft = () => effectiveMode() === "sr" && !isSrAllRandomMode();
+
     const isLiveSrChampSelect = () =>
-        effectiveMode() === "sr" &&
-        !isSrAllRandomMode() &&
-        liveSrAllySlots().length > 0;
+        isSrDraft() && liveSrAllySlots().length > 0;
 
     const activeMasterySource = createMemo(() => {
         const activeSelection =
@@ -773,7 +773,7 @@ export default function DraftTable(props: DraftTableProps) {
                                 )}
                             </Show>
                             <span>Draft Score</span>
-                            <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average) plus active SR Mastery Comfort bonus. Hover a score for breakdown or click › to expand full matchups & synergies." />
+                            <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average) plus active SR Mastery Comfort bonus. Click › to expand full score, mastery, matchup & synergy breakdown." />
                         </button>
 
                         <div />
@@ -1045,50 +1045,7 @@ export default function DraftTable(props: DraftTableProps) {
                                                     </Show>
 
                                                     {/* 5. Draft Score (176px) */}
-                                                    <div
-                                                        class="px-2 flex items-baseline justify-end gap-1.5 tabular-nums"
-                                                        // @ts-ignore
-                                                        use:tooltip={{
-                                                            variant: "rich",
-                                                            content: () => {
-                                                                const c =
-                                                                    comfort();
-                                                                const src =
-                                                                    activeMasterySource();
-                                                                return (
-                                                                    <ScoreBreakdownTooltip
-                                                                        draftScore={
-                                                                            s.draftScore
-                                                                        }
-                                                                        observedWinrate={
-                                                                            s.observedWinrate
-                                                                        }
-                                                                        breakdown={
-                                                                            s.breakdown
-                                                                        }
-                                                                        masteryComfort={
-                                                                            c
-                                                                                ? {
-                                                                                      baseDraftScore:
-                                                                                          s.draftScore,
-                                                                                      effectiveDraftScore:
-                                                                                          effectiveDraftScore(),
-                                                                                      result: c,
-                                                                                      nowMs: comfortEvaluation()
-                                                                                          .nowMs,
-                                                                                      ownerLabel:
-                                                                                          src.kind ===
-                                                                                          "teammate"
-                                                                                              ? src.riotId
-                                                                                              : undefined,
-                                                                                  }
-                                                                                : undefined
-                                                                        }
-                                                                    />
-                                                                );
-                                                            },
-                                                        }}
-                                                    >
+                                                    <div class="px-2 flex items-baseline justify-end gap-1.5 tabular-nums">
                                                         <Show
                                                             when={
                                                                 comfort() &&
@@ -1189,15 +1146,36 @@ export default function DraftTable(props: DraftTableProps) {
                                                         selection.team ===
                                                         "opponent"
                                                     }
-                                                    masteryComfort={
-                                                        comfort()
-                                                            ? {
-                                                                  result: comfort()!,
-                                                                  nowMs: comfortEvaluation()
-                                                                      .nowMs,
-                                                              }
-                                                            : undefined
-                                                    }
+                                                    masteryComfort={(() => {
+                                                        const c = comfort();
+                                                        const src =
+                                                            activeMasterySource();
+                                                        if (
+                                                            !isSrDraft() ||
+                                                            !c ||
+                                                            src.kind === "none"
+                                                        ) {
+                                                            return undefined;
+                                                        }
+                                                        if (
+                                                            src.kind ===
+                                                                "self" &&
+                                                            accounts()
+                                                                .length === 0
+                                                        ) {
+                                                            return undefined;
+                                                        }
+                                                        return {
+                                                            result: c,
+                                                            nowMs: comfortEvaluation()
+                                                                .nowMs,
+                                                            ownerLabel:
+                                                                src.kind ===
+                                                                "teammate"
+                                                                    ? src.riotId
+                                                                    : undefined,
+                                                        };
+                                                    })()}
                                                 />
                                             </Show>
                                         </div>
