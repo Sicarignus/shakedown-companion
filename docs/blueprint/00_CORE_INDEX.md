@@ -8,7 +8,7 @@
 5. **After module edits**, rebuild auto-index: `python scripts/rebuild_blueprint_index.py`.
 
 ## Executive Overview & Tech Stack
-- **Product:** Shakedown (`com.shakedown.app`), app `1.7.1` (monorepo `3.3.1`, blueprint `1.6.11`, `2026-12-30`), native Windows LoL desktop companion (no Overwolf bloat, no external Riot API key).
+- **Product:** Shakedown (`com.shakedown.app`), app `1.7.2` (monorepo `3.3.1`, blueprint `1.6.11`, `2026-12-31`), native Windows LoL desktop companion (no Overwolf bloat, no external Riot API key).
 - **Modes:** Summoner's Rift (`400/420/440/700`, Custom `3100–3140` incl. All Random Hybrid `3120`, `PRACTICETOOL`), Classic ARAM (`450/720`, Custom `3200–3230`), Arena 3v3 (`1700/1710/1750`, 6×3 players).
 - **Workflow:** Offline scraper (`apps/dataset`, GH cron `"37 */2 * * *"` → orphan branch `datasets`) → Live LCU Champ Select (`Draft`) → Loading (`Analysis` SR; `Builds` Arena/ARAM Manual) → In-Game (`Builds`, `127.0.0.1:2999/liveclientdata/allgamedata`) → Post-Game (`History` / `eog-stats-block`).
 - **Stack:** `bun@1.3.6`, `turbo@^2.8.1`, `typescript@^5.9.3` | Frontend: `solid-js@^1.9.11`, `vite@^7.3.1`, `tailwindcss@^4.1.18`, `@kobalte/core`, `@tanstack/solid-{query,table,virtual}`, `chart.js@^4.5.1` | Desktop: Tauri v2 (`tauri 2.12.7`, CLI `^2.13.1`, Rust 2021, `reqwest 0.13.1`, `plugin-updater 2.14.1`, `plugin-process 2.4.0`, `plugin-window-state 2.5.0`, `plugin-opener 2.5.3`) | Validation: `tools/validation/` (`bun:sqlite`, 0 npm deps).
@@ -51,7 +51,7 @@
 
 | File | Size | Contents & Keywords | Read When |
 |---|---|---|---|
-| `01_META_OVERVIEW_INVARIANTS.md` | 45.80 KB | Preamble, AI briefing, metadata, changelog (`v1.0.0`–`v1.6.11`), workflow, 21 Sacred Invariants, §1.3 domain/policy | History, versions, release/branch origin |
+| `01_META_OVERVIEW_INVARIANTS.md` | 46.87 KB | Preamble, AI briefing, metadata, changelog (`v1.0.0`–`v1.6.11`), workflow, 21 Sacred Invariants, §1.3 domain/policy | History, versions, release/branch origin |
 | `02_ARCHITECTURE_BUILD.md` | 64.19 KB | Tech stack, file tree, data flows, setup/build/tests, `.env`, Queue-1750 diagnostics, release/dataset/updater pipeline | New files, IPC/LCU/Tauri, build, CI, signing, env |
 | `03a_MATH_SR_DRAFT.md` | 46.24 KB | Glossary, SR Stage-11 (`N=51,076`), `tools/validation/`, match phases, rune match, role shares, `buildSelection`, history archive, `scalingCurve.ts` | SR 5v5 scoring, calibration, role inference, history, scaling |
 | `03b_MATH_BUILDS_MODES.md` | 44.61 KB | Bayesian shrinkage, Arena boot/anvil strip & trio synergy, 30D blend, Queue-1750, hover/lock/Bravery, smart-situational, `ep=build-itemset`, skill anomalies, ARAM benchmaxxing | Arena, builds, item/rune/skill extraction, ARAM |
@@ -61,16 +61,16 @@
 | `07_UI_TEST_ROADMAP_SCHEMAS.md` | 53.50 KB | Obsidian tokens, layouts, UI state matrix, tests, limits, roadmap & JSON/SQLite schemas (`11.1–11.9`) | UI/CSS/Canvas, tests, limits, open tasks, payloads |
 
 <!-- AUTO-INDEX:START -->
-## Auto-generierter Detail-Index (8 Module, 370.54 KB gesamt)
+## Auto-generierter Detail-Index (8 Module, 371.61 KB gesamt)
 *(Automatisch via `python scripts/rebuild_blueprint_index.py` — nicht manuell editieren.)*
 
 ### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 48)
-**`01_META_OVERVIEW_INVARIANTS.md`** (45.80 KB):
+**`01_META_OVERVIEW_INVARIANTS.md`** (46.87 KB):
 - L13 `##` 0.1 Project Metadata
 - L28 `##` 0.2 Changelog Table
-- L71 `##` 1.1 Purpose, Core Problems & End-to-End Workflow
-- L89 `##` 1.2 Sacred Invariants (Do-Not-Break Rules)
-- L123 `##` 1.3 Domain, Policy & External API Constraints
+- L72 `##` 1.1 Purpose, Core Problems & End-to-End Workflow
+- L90 `##` 1.2 Sacred Invariants (Do-Not-Break Rules)
+- L124 `##` 1.3 Domain, Policy & External API Constraints
 **`02_ARCHITECTURE_BUILD.md`** (64.19 KB):
 - L3 `##` 2.1 Full Tech Stack
 - L61 `##` 2.2 Project Structure (Directories & Key Files)
