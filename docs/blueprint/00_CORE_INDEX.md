@@ -57,11 +57,11 @@
 | `03b_MATH_BUILDS_MODES.md` | 44.61 KB | Bayesian shrinkage, Arena boot/anvil strip & trio synergy, 30D blend, Queue-1750, hover/lock/Bravery, smart-situational, `ep=build-itemset`, skill anomalies, ARAM benchmaxxing | Arena, builds, item/rune/skill extraction, ARAM |
 | `04_FEATURES.md` | 26.56 KB | Feature catalog (current state `#1–#49`), status tags, files & edge cases | Feature checks, scope, avoid duplicates |
 | `05_ADRS_DESIGN.md` | 48.25 KB | `ADR-001`–`ADR-072`: decisions, rationale & rejected alternatives | Before architecture, data-source, UI/scoring choices |
-| `06_BUG_GRAVEYARD.md` | 39.49 KB | `BUG-001`–`BUG-077`: symptom, root cause, fix & regression guard | Debugging (LCU, live client, reactivity, datasets, Tauri) |
-| `07_UI_TEST_ROADMAP_SCHEMAS.md` | 53.30 KB | Obsidian tokens, layouts, UI state matrix, tests, limits, roadmap & JSON/SQLite schemas (`11.1–11.9`) | UI/CSS/Canvas, tests, limits, open tasks, payloads |
+| `06_BUG_GRAVEYARD.md` | 41.39 KB | `BUG-001`–`BUG-077`: symptom, root cause, fix & regression guard | Debugging (LCU, live client, reactivity, datasets, Tauri) |
+| `07_UI_TEST_ROADMAP_SCHEMAS.md` | 53.50 KB | Obsidian tokens, layouts, UI state matrix, tests, limits, roadmap & JSON/SQLite schemas (`11.1–11.9`) | UI/CSS/Canvas, tests, limits, open tasks, payloads |
 
 <!-- AUTO-INDEX:START -->
-## Auto-generierter Detail-Index (8 Module, 368.44 KB gesamt)
+## Auto-generierter Detail-Index (8 Module, 370.54 KB gesamt)
 *(Automatisch via `python scripts/rebuild_blueprint_index.py` — nicht manuell editieren.)*
 
 ### Modulgrößen & Abschnitte (`##` + eigenständige `#`, 48)
@@ -102,9 +102,9 @@
 - L1 `#` 5. Feature Catalog (Current State)
 **`05_ADRS_DESIGN.md`** (48.25 KB):
 - L1 `#` 6. Design Choices & Architectural Decision Records (ADRs)
-**`06_BUG_GRAVEYARD.md`** (39.49 KB):
+**`06_BUG_GRAVEYARD.md`** (41.39 KB):
 - L1 `#` 7. Bugfix Chronicle & Gotchas (Bug Graveyard)
-**`07_UI_TEST_ROADMAP_SCHEMAS.md`** (53.30 KB):
+**`07_UI_TEST_ROADMAP_SCHEMAS.md`** (53.50 KB):
 - L3 `##` 8.1 Design Tokens & Obsidian Dark System
 - L18 `##` 8.2 Layout Specifications
 - L62 `##` 8.3 Complete UI State Matrix
@@ -135,7 +135,7 @@
 - `ADR-065`:L216 · `ADR-066`:L219 · `ADR-067`:L222 · `ADR-068`:L225 · `ADR-069`:L232 · `ADR-070`:L239 · `ADR-071`:L244 · `ADR-072`:L251
 - `ADR-073`:L260 · `ADR-074`:L264
 
-### BUG-IDs (78)
+### BUG-IDs (79)
 **`06_BUG_GRAVEYARD.md`:**
 - `BUG-001`:L5 · `BUG-002`:L6 · `BUG-003`:L7 · `BUG-004`:L8 · `BUG-005`:L9 · `BUG-006`:L10 · `BUG-007`:L11 · `BUG-008`:L12
 - `BUG-009`:L13 · `BUG-010`:L14 · `BUG-011`:L15 · `BUG-012`:L16 · `BUG-013`:L17 · `BUG-014`:L18 · `BUG-015`:L19 · `BUG-016`:L20
@@ -146,5 +146,5 @@
 - `BUG-049`:L53 · `BUG-050`:L54 · `BUG-051`:L55 · `BUG-052`:L56 · `BUG-053`:L57 · `BUG-054`:L58 · `BUG-055`:L59 · `BUG-056`:L60
 - `BUG-057`:L61 · `BUG-058`:L62 · `BUG-059`:L63 · `BUG-060`:L64 · `BUG-061`:L65 · `BUG-062`:L66 · `BUG-063`:L67 · `BUG-064`:L68
 - `BUG-065`:L69 · `BUG-066`:L70 · `BUG-067`:L71 · `BUG-068`:L72 · `BUG-069`:L73 · `BUG-070`:L74 · `BUG-071`:L75 · `BUG-072`:L76
-- `BUG-073`:L77 · `BUG-074`:L78 · `BUG-075`:L79 · `BUG-076`:L80 · `BUG-077`:L81 · `BUG-078`:L82
+- `BUG-073`:L77 · `BUG-074`:L78 · `BUG-075`:L79 · `BUG-076`:L80 · `BUG-077`:L81 · `BUG-078`:L82 · `BUG-079`:L83
 <!-- AUTO-INDEX:END -->

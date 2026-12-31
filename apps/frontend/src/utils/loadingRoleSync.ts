@@ -82,6 +82,162 @@ export type LiveHydratedSlot = {
     role: Role | undefined;
 };
 
+export type AtomicTeamRoles = {
+    ally?: (Role | undefined)[];
+    opponent?: (Role | undefined)[];
+};
+
+export function countLockedChampions(team: readonly TeamPick[]): number {
+    let count = 0;
+    for (const slot of team) {
+        if (!slot.hovered && slot.championKey !== undefined) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/**
+ * Resolves a collision-free 1-to-1 role bijection across all occupied non-hovered
+ * champion slots of a team. Manual `roleOverridden` roles win first, followed by
+ * unambiguous explicit Riot positions, existing free slot roles (prevents churn),
+ * `getTeamComps` prediction, and deterministic open-role assignment.
+ *
+ * Returns `null` if the resolved 5-slot role vector already matches `picks`.
+ */
+export function resolveCollisionFreeTeamRoles(params: {
+    picks: readonly TeamPick[];
+    candidateRolesByKey: ReadonlyMap<string, Role>;
+    dataset: Dataset;
+    dataset30Days?: Dataset;
+}): (Role | undefined)[] | null {
+    const { picks, candidateRolesByKey, dataset, dataset30Days } = params;
+    const result: (Role | undefined)[] = Array.from(
+        { length: 5 },
+        (_, i) => picks[i]?.role,
+    );
+    const assignedRoles = new Set<Role>();
+    const assignedIndices = new Set<number>();
+
+    const occupiedIndices: number[] = [];
+    for (let i = 0; i < Math.min(5, picks.length); i++) {
+        const slot = picks[i];
+        if (!slot?.championKey || slot.hovered) continue;
+        occupiedIndices.push(i);
+    }
+    if (occupiedIndices.length === 0) return null;
+
+    // 1. Preserve unique manual role overrides first.
+    for (const i of occupiedIndices) {
+        const slot = picks[i]!;
+        if (
+            slot.roleOverridden &&
+            slot.role !== undefined &&
+            !assignedRoles.has(slot.role)
+        ) {
+            result[i] = slot.role;
+            assignedRoles.add(slot.role);
+            assignedIndices.add(i);
+        }
+    }
+
+    // 2. Count claims for explicit candidate roles among unassigned slots.
+    const candidateClaimCounts = new Map<Role, number>();
+    for (const i of occupiedIndices) {
+        if (assignedIndices.has(i)) continue;
+        const candidate = candidateRolesByKey.get(picks[i]!.championKey!);
+        if (candidate === undefined || assignedRoles.has(candidate)) continue;
+        candidateClaimCounts.set(
+            candidate,
+            (candidateClaimCounts.get(candidate) ?? 0) + 1,
+        );
+    }
+
+    // Assign unambiguous explicit positions (claim count === 1).
+    for (const i of occupiedIndices) {
+        if (assignedIndices.has(i)) continue;
+        const candidate = candidateRolesByKey.get(picks[i]!.championKey!);
+        if (
+            candidate !== undefined &&
+            !assignedRoles.has(candidate) &&
+            candidateClaimCounts.get(candidate) === 1
+        ) {
+            result[i] = candidate;
+            assignedRoles.add(candidate);
+            assignedIndices.add(i);
+        }
+    }
+
+    // 3. Keep existing non-colliding slot roles to prevent unnecessary jumps
+    //    when Riot reports missing or colliding positions (e.g. ADC/Sup).
+    for (const i of occupiedIndices) {
+        if (assignedIndices.has(i)) continue;
+        const existingRole = picks[i]!.role;
+        if (existingRole !== undefined && !assignedRoles.has(existingRole)) {
+            result[i] = existingRole;
+            assignedRoles.add(existingRole);
+            assignedIndices.add(i);
+        }
+    }
+
+    // 4. Solve any remaining unassigned slots via team-comp prediction.
+    if (assignedIndices.size < occupiedIndices.length) {
+        const champInputs: (ChampionData & {
+            role?: Role;
+            hovered?: boolean;
+        })[] = [];
+        for (const i of occupiedIndices) {
+            const champ = getRolePredictionChampion(
+                picks[i]!.championKey!,
+                dataset,
+                dataset30Days,
+            );
+            if (!champ) continue;
+            champInputs.push({
+                ...champ,
+                role: assignedIndices.has(i) ? result[i] : undefined,
+                hovered: false,
+            });
+        }
+        const topComp = getTeamComps(champInputs).at(0)?.[0];
+        if (topComp) {
+            const predictedByKey = new Map<string, Role>();
+            for (const [role, champKey] of topComp.entries()) {
+                predictedByKey.set(champKey, role);
+            }
+            for (const i of occupiedIndices) {
+                if (assignedIndices.has(i)) continue;
+                const pred = predictedByKey.get(picks[i]!.championKey!);
+                if (pred !== undefined && !assignedRoles.has(pred)) {
+                    result[i] = pred;
+                    assignedRoles.add(pred);
+                    assignedIndices.add(i);
+                }
+            }
+        }
+    }
+
+    // 5. Deterministic fallback: guarantee every occupied slot gets a unique role.
+    for (const i of occupiedIndices) {
+        if (assignedIndices.has(i)) continue;
+        const fallbackRole = ROLES.find((r) => !assignedRoles.has(r));
+        if (fallbackRole !== undefined) {
+            result[i] = fallbackRole;
+            assignedRoles.add(fallbackRole);
+            assignedIndices.add(i);
+        }
+    }
+
+    let changed = false;
+    for (let i = 0; i < 5; i++) {
+        if (result[i] !== picks[i]?.role) {
+            changed = true;
+            break;
+        }
+    }
+    return changed ? result : null;
+}
+
 function getRolePredictionChampion(
     championKey: string,
     dataset: Dataset,
@@ -211,7 +367,14 @@ export function computeLoadingRoleSyncPlan(
         mode?: AppGameMode;
         draftOriginMode?: StoredHistoryMode | null;
     },
-) {
+): {
+    corrections: LiveRoleCorrection[];
+    hydrateTeams?: {
+        ally: LiveHydratedSlot[];
+        opponent: LiveHydratedSlot[];
+    };
+    atomicRoles?: AtomicTeamRoles;
+} {
     const emptyPlan = {
         corrections: [] as LiveRoleCorrection[],
         hydrateTeams: undefined as
@@ -264,6 +427,17 @@ export function computeLoadingRoleSyncPlan(
         sameRosterKeys(opponentTeam, opponentLiveSlots);
 
     if (!matchesActiveDraft) {
+        // Loss-protection: never overwrite an occupied SR team with a partial live payload
+        // (e.g. missing Support/ADC during a transient reconnect or incomplete snapshot).
+        const existingAllyCount = countLockedChampions(allyTeam);
+        const existingOpponentCount = countLockedChampions(opponentTeam);
+        if (
+            (existingAllyCount > 0 && allyLiveSlots.length < existingAllyCount) ||
+            (existingOpponentCount > 0 &&
+                opponentLiveSlots.length < existingOpponentCount)
+        ) {
+            return emptyPlan;
+        }
         return {
             corrections: [] as LiveRoleCorrection[],
             hydrateTeams: {
@@ -274,8 +448,9 @@ export function computeLoadingRoleSyncPlan(
     }
 
     // Active draft roster already matches live game (e.g. synced in Champ Select):
-    // ONLY apply role corrections where Riot provides explicit non-empty positions.
-    const corrections: LiveRoleCorrection[] = [];
+    // Resolve a collision-free 1-to-1 bijection per team without clearing any slot.
+    const allyCandidates = new Map<string, Role>();
+    const opponentCandidates = new Map<string, Role>();
     for (const player of snapshot.players) {
         const mappedRole = mapRiotPositionToRole(player.position);
         if (mappedRole === undefined) continue;
@@ -286,26 +461,53 @@ export function computeLoadingRoleSyncPlan(
         );
         if (!championKey) continue;
 
-        const team: Team =
-            player.team === snapshot.activePlayerTeam ? "ally" : "opponent";
-        const teamPicks = team === "ally" ? allyTeam : opponentTeam;
-        const index = teamPicks.findIndex(
-            (slot) => slot.championKey === championKey,
-        );
-        if (index === -1) continue;
-
-        const currentSlot = teamPicks[index];
-        if (currentSlot && currentSlot.role !== mappedRole) {
-            corrections.push({
-                team,
-                index,
-                role: mappedRole,
-            });
+        if (player.team === snapshot.activePlayerTeam) {
+            allyCandidates.set(championKey, mappedRole);
+        } else {
+            opponentCandidates.set(championKey, mappedRole);
         }
     }
+
+    const nextAllyRoles = resolveCollisionFreeTeamRoles({
+        picks: allyTeam,
+        candidateRolesByKey: allyCandidates,
+        dataset,
+        dataset30Days,
+    });
+    const nextOpponentRoles = resolveCollisionFreeTeamRoles({
+        picks: opponentTeam,
+        candidateRolesByKey: opponentCandidates,
+        dataset,
+        dataset30Days,
+    });
+
+    if (!nextAllyRoles && !nextOpponentRoles) {
+        return emptyPlan;
+    }
+
+    const corrections: LiveRoleCorrection[] = [];
+    const appendDiff = (
+        team: Team,
+        picks: readonly TeamPick[],
+        nextRoles: (Role | undefined)[] | null,
+    ) => {
+        if (!nextRoles) return;
+        for (let i = 0; i < 5; i++) {
+            const role = nextRoles[i];
+            if (role !== undefined && picks[i]?.role !== role) {
+                corrections.push({ team, index: i, role });
+            }
+        }
+    };
+    appendDiff("ally", allyTeam, nextAllyRoles);
+    appendDiff("opponent", opponentTeam, nextOpponentRoles);
 
     return {
         corrections,
         hydrateTeams: undefined,
+        atomicRoles: {
+            ...(nextAllyRoles ? { ally: nextAllyRoles } : {}),
+            ...(nextOpponentRoles ? { opponent: nextOpponentRoles } : {}),
+        },
     };
 }

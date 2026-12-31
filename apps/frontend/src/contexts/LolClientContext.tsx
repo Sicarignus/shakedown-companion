@@ -60,7 +60,11 @@ import {
     resolveAllyPickOrder,
     type ResolvedAllyPickSlot,
 } from "../utils/lcuPickOrder";
-import { areChampSelectSessionsEqual } from "../utils/lcuSyncGuards";
+import {
+    areChampSelectSessionsEqual,
+    isMatchStartedOrEndedPhase,
+    shouldProcessChampSelectSession,
+} from "../utils/lcuSyncGuards";
 import type { LiveAllySlotIdentity } from "../utils/masteryComfort";
 import { buildGameflowRoleSignature } from "../utils/matchPhase";
 import { useDataset } from "./DatasetContext";
@@ -950,7 +954,10 @@ export const createLolClientContext = () => {
                     setLocalPlayerLocked(false);
                     setAllAlliesLocked(false);
                     setClientState(ClientState.MainMenu);
-                } else if (session == null) {
+                } else if (
+                    session == null ||
+                    !shouldProcessChampSelectSession(true, phase)
+                ) {
                     prevSrAllyCellIds = [];
                     clearLiveSrChampSelectTeammates();
                     setChampSelectBenchEnabled(false);
@@ -1539,7 +1546,10 @@ export const createLolClientContext = () => {
                 setClientError(undefined);
             } catch (e) {
                 if (generation !== pollGeneration) return;
+                // Never wipe an active GameStart/InProgress/Reconnect/post-game draft on a
+                // transient LCU error (otherwise Live Client re-hydrates into lane order & flickers).
                 if (
+                    !isMatchStartedOrEndedPhase(lastGameflowPhase) &&
                     shouldClearDraftOnIdlePoll({
                         wasInChampSelect:
                             clientState() === ClientState.InChampSelect,

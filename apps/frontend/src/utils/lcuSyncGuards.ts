@@ -149,3 +149,30 @@ export function areChampSelectSessionsEqual(
 
     return true;
 }
+
+const MATCH_STARTED_OR_ENDED_PHASES = new Set([
+    "GameStart",
+    "InProgress",
+    "Reconnect",
+    "PreEndOfGame",
+    "WaitingForStats",
+    "EndOfGame",
+]);
+
+export function isMatchStartedOrEndedPhase(
+    phase: string | null | undefined,
+): boolean {
+    if (!phase) return false;
+    return MATCH_STARTED_OR_ENDED_PHASES.has(phase.trim());
+}
+
+/**
+ * Ensures Champ Select sync logic never mutates draft slots once a match has
+ * transitioned into GameStart, InProgress, Reconnect, or post-game phases.
+ */
+export function shouldProcessChampSelectSession(
+    hasSession: boolean,
+    gameflowPhase: string | null | undefined,
+): boolean {
+    return hasSession && !isMatchStartedOrEndedPhase(gameflowPhase);
+}

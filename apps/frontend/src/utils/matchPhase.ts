@@ -12,7 +12,12 @@ import type { LiveGameSnapshot } from "../api/live-api";
 import type { TeamPick } from "../contexts/DraftContext";
 import type { AppGameMode, StoredHistoryMode } from "../types/Aram";
 import type { LolGameflowPlayerSelection, LolGameflowSession } from "../types/Lcu";
-import type { LiveHydratedSlot, LiveRoleCorrection } from "./loadingRoleSync";
+import {
+    type AtomicTeamRoles,
+    type LiveHydratedSlot,
+    type LiveRoleCorrection,
+    resolveCollisionFreeTeamRoles,
+} from "./loadingRoleSync";
 
 export type MatchPhaseLiveInput = {
     phase: LiveGamePhase;
@@ -130,6 +135,7 @@ export function computeGameflowLoadingRoleSyncPlan(params: {
         ally: LiveHydratedSlot[];
         opponent: LiveHydratedSlot[];
     };
+    atomicRoles?: AtomicTeamRoles;
 } {
     const {
         gameflow,
@@ -269,69 +275,89 @@ export function computeGameflowLoadingRoleSyncPlan(params: {
         }
     }
 
-    const corrections: LiveRoleCorrection[] = [];
-
-    const collectTeamCorrections = (
-        team: Team,
+    const buildCandidates = (
         picks: readonly TeamPick[],
         selectedPositions: ReadonlyMap<string, Role>,
         smiteKeys: ReadonlySet<string>,
     ) => {
+        const candidates = new Map<string, Role>(selectedPositions);
         const claimedRoles = new Set<Role>();
         for (const p of picks) {
             if (p.roleOverridden && p.role !== undefined) {
                 claimedRoles.add(p.role);
             }
         }
-        for (const role of selectedPositions.values()) {
+        for (const role of candidates.values()) {
             claimedRoles.add(role);
         }
-
-        for (let i = 0; i < picks.length; i++) {
-            const slot = picks[i];
-            if (!slot?.championKey || slot.hovered || slot.roleOverridden) {
-                continue;
-            }
-
-            let targetRole = selectedPositions.get(slot.championKey);
-            if (
-                targetRole === undefined &&
-                smiteKeys.has(slot.championKey) &&
-                !claimedRoles.has(Role.Jungle)
-            ) {
-                targetRole = Role.Jungle;
-                claimedRoles.add(Role.Jungle);
-            }
-
-            if (targetRole !== undefined && slot.role !== targetRole) {
-                corrections.push({
-                    team,
-                    index: i,
-                    role: targetRole,
-                });
+        if (!claimedRoles.has(Role.Jungle)) {
+            const smitePick = picks.find(
+                (slot) =>
+                    slot.championKey &&
+                    !slot.hovered &&
+                    !slot.roleOverridden &&
+                    !candidates.has(slot.championKey) &&
+                    smiteKeys.has(slot.championKey),
+            );
+            if (smitePick?.championKey) {
+                candidates.set(smitePick.championKey, Role.Jungle);
             }
         }
+        return candidates;
     };
 
-    collectTeamCorrections(
-        "ally",
-        allyTeam,
-        info.allySelectedPositions,
-        info.allySmiteKeys,
-    );
-    collectTeamCorrections(
-        "opponent",
-        opponentTeam,
-        info.opponentSelectedPositions,
-        info.opponentSmiteKeys,
-    );
+    const nextAllyRoles = resolveCollisionFreeTeamRoles({
+        picks: allyTeam,
+        candidateRolesByKey: buildCandidates(
+            allyTeam,
+            info.allySelectedPositions,
+            info.allySmiteKeys,
+        ),
+        dataset,
+        dataset30Days,
+    });
+    const nextOpponentRoles = resolveCollisionFreeTeamRoles({
+        picks: opponentTeam,
+        candidateRolesByKey: buildCandidates(
+            opponentTeam,
+            info.opponentSelectedPositions,
+            info.opponentSmiteKeys,
+        ),
+        dataset,
+        dataset30Days,
+    });
 
     // Ensure flex-pick sanity on mapRiotPositionToRole even when only one team was explicit
     void ROLES;
     void mapRiotPositionToRole;
 
+    if (!nextAllyRoles && !nextOpponentRoles) {
+        return empty;
+    }
+
+    const corrections: LiveRoleCorrection[] = [];
+    const appendDiff = (
+        team: Team,
+        picks: readonly TeamPick[],
+        nextRoles: (Role | undefined)[] | null,
+    ) => {
+        if (!nextRoles) return;
+        for (let i = 0; i < 5; i++) {
+            const role = nextRoles[i];
+            if (role !== undefined && picks[i]?.role !== role) {
+                corrections.push({ team, index: i, role });
+            }
+        }
+    };
+    appendDiff("ally", allyTeam, nextAllyRoles);
+    appendDiff("opponent", opponentTeam, nextOpponentRoles);
+
     return {
         corrections,
         hydrateTeams: undefined,
+        atomicRoles: {
+            ...(nextAllyRoles ? { ally: nextAllyRoles } : {}),
+            ...(nextOpponentRoles ? { opponent: nextOpponentRoles } : {}),
+        },
     };
 }

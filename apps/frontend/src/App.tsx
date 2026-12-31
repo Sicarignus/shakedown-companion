@@ -122,6 +122,7 @@ const App: Component = () => {
         resetAll,
         clearSlot,
         setSlotRole,
+        applyTeamRolesAtomic,
         hydrateLiveTeams,
     } = useDraft();
     const { snapshot, phase } = useLiveGame();
@@ -388,21 +389,30 @@ const App: Component = () => {
             return;
         }
 
-        const plan = computeGameflowLoadingRoleSyncPlan({
-            gameflow: currFlow,
-            summonerIdentity: untrack(hasCurrentSummoner)
-                ? {
-                      summonerId: currentSummoner.summonerId,
-                      puuid: currentSummoner.puuid,
-                  }
-                : undefined,
-            dataset: currDataset,
-            dataset30Days: currFullDataset,
-            allyTeam,
-            opponentTeam,
-            mode,
-            draftOriginMode: currOriginMode,
-        });
+        // Single source of truth: once Live Client API is providing active SR positions,
+        // let Live Client own role updates instead of competing with gameflow selectedPosition.
+        if (untrack(livePositionSignature) !== "") {
+            lastAppliedGameflowRoleSignature = sig;
+            return;
+        }
+
+        const plan = untrack(() =>
+            computeGameflowLoadingRoleSyncPlan({
+                gameflow: currFlow,
+                summonerIdentity: untrack(hasCurrentSummoner)
+                    ? {
+                          summonerId: currentSummoner.summonerId,
+                          puuid: currentSummoner.puuid,
+                      }
+                    : undefined,
+                dataset: currDataset,
+                dataset30Days: currFullDataset,
+                allyTeam,
+                opponentTeam,
+                mode,
+                draftOriginMode: currOriginMode,
+            }),
+        );
 
         lastAppliedGameflowRoleSignature = sig;
 
@@ -413,6 +423,21 @@ const App: Component = () => {
                 plan.hydrateTeams.opponent,
                 { clearBans: true, originMode: "sr" },
             );
+            return;
+        }
+
+        if (plan.atomicRoles) {
+            batch(() => {
+                if (plan.atomicRoles!.ally) {
+                    applyTeamRolesAtomic("ally", plan.atomicRoles!.ally);
+                }
+                if (plan.atomicRoles!.opponent) {
+                    applyTeamRolesAtomic(
+                        "opponent",
+                        plan.atomicRoles!.opponent,
+                    );
+                }
+            });
             return;
         }
 
@@ -542,6 +567,21 @@ const App: Component = () => {
                 plan.hydrateTeams.opponent,
                 { clearBans: true, originMode: "sr" },
             );
+            return;
+        }
+
+        if (plan.atomicRoles) {
+            batch(() => {
+                if (plan.atomicRoles!.ally) {
+                    applyTeamRolesAtomic("ally", plan.atomicRoles!.ally);
+                }
+                if (plan.atomicRoles!.opponent) {
+                    applyTeamRolesAtomic(
+                        "opponent",
+                        plan.atomicRoles!.opponent,
+                    );
+                }
+            });
             return;
         }
 
