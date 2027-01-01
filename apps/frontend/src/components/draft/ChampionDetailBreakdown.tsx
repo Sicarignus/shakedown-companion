@@ -2,8 +2,13 @@ import { For, Show, createMemo } from "solid-js";
 import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@shakedown/core/src/builds/itemBuilds";
 import type { ScoreBreakdown } from "@shakedown/core/src/draft/analysis";
 import { formatSignedDelta } from "@shakedown/core/src/draft/analysis-view";
+import type { RoleWeight } from "@shakedown/core/src/draft/flex-weighting";
 import type { Dataset } from "@shakedown/core/src/models/dataset/Dataset";
-import { displayNameByRole, Role } from "@shakedown/core/src/models/Role";
+import {
+    displayNameByRole,
+    Role,
+    SHORT_ROLE_LABELS,
+} from "@shakedown/core/src/models/Role";
 import type { Team } from "@shakedown/core/src/models/Team";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useMastery } from "../../contexts/MasteryContext";
@@ -36,6 +41,7 @@ export type DetailPairItem = {
     games: number;
     isDirectLane?: boolean;
     isHovered?: boolean;
+    roleWeights?: RoleWeight[];
 };
 
 export type ChampionDetailMasteryComfort = {
@@ -322,6 +328,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
         items: DetailPairItem[],
         emptyText: string,
         clickTeam: Team,
+        isMatchupList: boolean,
     ) => (
         <div class="flex flex-col gap-1.5 min-w-0">
             <div class="flex items-center justify-between text-xs font-medium text-zinc-400 pb-1.5 border-b border-white/[0.06]">
@@ -354,10 +361,124 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                                         <span class="text-[13px] font-medium text-zinc-200 truncate">
                                             {champName(item.championKey)}
                                         </span>
-                                        <Show when={item.isDirectLane}>
-                                            <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-medium leading-none text-zinc-300 shrink-0">
-                                                Lane
-                                            </span>
+                                        <Show
+                                            when={
+                                                item.roleWeights &&
+                                                item.roleWeights.length >= 2
+                                            }
+                                        >
+                                            {(() => {
+                                                const weights =
+                                                    item.roleWeights!;
+                                                const topTwo = weights.slice(
+                                                    0,
+                                                    2,
+                                                );
+                                                const remainingPct =
+                                                    weights.length >= 3
+                                                        ? Math.round(
+                                                              weights
+                                                                  .slice(2)
+                                                                  .reduce(
+                                                                      (
+                                                                          sum,
+                                                                          rw,
+                                                                      ) =>
+                                                                          sum +
+                                                                          rw.probability,
+                                                                      0,
+                                                                  ) * 100,
+                                                          )
+                                                        : 0;
+                                                const hasRemaining =
+                                                    weights.length >= 3 &&
+                                                    remainingPct > 0;
+                                                const fullLabel = weights
+                                                    .map(
+                                                        (rw) =>
+                                                            `${SHORT_ROLE_LABELS[rw.role]} ${Math.round(rw.probability * 100)}%`,
+                                                    )
+                                                    .join(" · ");
+                                                const readoutContent = () => (
+                                                    <>
+                                                        <For each={topTwo}>
+                                                            {(rw, idx) => {
+                                                                const isEmphasized =
+                                                                    isMatchupList &&
+                                                                    props.role !==
+                                                                        undefined &&
+                                                                    rw.role ===
+                                                                        props.role &&
+                                                                    rw.probability >=
+                                                                        0.2;
+                                                                return (
+                                                                    <>
+                                                                        <Show
+                                                                            when={
+                                                                                idx() >
+                                                                                0
+                                                                            }
+                                                                        >
+                                                                            <span>
+                                                                                {" · "}
+                                                                            </span>
+                                                                        </Show>
+                                                                        <span
+                                                                            class={
+                                                                                isEmphasized
+                                                                                    ? "text-zinc-200 font-medium"
+                                                                                    : undefined
+                                                                            }
+                                                                        >
+                                                                            {
+                                                                                SHORT_ROLE_LABELS[
+                                                                                    rw
+                                                                                        .role
+                                                                                ]
+                                                                            }{" "}
+                                                                            {Math.round(
+                                                                                rw.probability *
+                                                                                    100,
+                                                                            )}
+                                                                            %
+                                                                        </span>
+                                                                    </>
+                                                                );
+                                                            }}
+                                                        </For>
+                                                        <Show
+                                                            when={hasRemaining}
+                                                        >
+                                                            <span>
+                                                                {` · +${remainingPct}%`}
+                                                            </span>
+                                                        </Show>
+                                                    </>
+                                                );
+                                                return (
+                                                    <Show
+                                                        when={
+                                                            weights.length >= 3
+                                                        }
+                                                        fallback={
+                                                            <span class="text-[10px] text-zinc-400 tabular-nums shrink-0 whitespace-nowrap">
+                                                                {readoutContent()}
+                                                            </span>
+                                                        }
+                                                    >
+                                                        <span
+                                                            class="text-[10px] text-zinc-400 tabular-nums shrink-0 whitespace-nowrap cursor-default underline decoration-dotted decoration-zinc-600 underline-offset-2"
+                                                            // @ts-ignore
+                                                            use:tooltip={{
+                                                                content:
+                                                                    fullLabel,
+                                                            }}
+                                                        >
+                                                            {readoutContent()}
+                                                        </span>
+                                                    </Show>
+                                                );
+                                            })()}
                                         </Show>
                                         <Show when={item.isHovered}>
                                             <span class="px-1.5 py-0.5 rounded bg-amber-400/[0.08] text-[10px] font-medium leading-none text-amber-300/80 shrink-0">
@@ -429,6 +550,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                   emptyText:
                       "Pick other ally champions to view duo synergies.",
                   clickTeam: "ally" as Team,
+                  isMatchup: false,
               }
             : {
                   title: "Matchups vs. Ally",
@@ -436,6 +558,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                   emptyText:
                       "Pick ally champions to view matchup breakdown.",
                   clickTeam: "ally" as Team,
+                  isMatchup: true,
               },
     );
 
@@ -447,6 +570,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                   emptyText:
                       "Pick opponent champions to view matchup breakdown.",
                   clickTeam: "opponent" as Team,
+                  isMatchup: true,
               }
             : {
                   title: "Synergies with Opponent",
@@ -454,6 +578,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                   emptyText:
                       "Pick other opponent champions to view duo synergies.",
                   clickTeam: "opponent" as Team,
+                  isMatchup: false,
               },
     );
 
@@ -681,9 +806,25 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                                 idx() % 2 === 1 && "pl-3 sm:pl-3",
                             )}
                         >
-                            <span class="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
-                                {item.label}
-                            </span>
+                            <Show
+                                when={item.label === "Blind Pick"}
+                                fallback={
+                                    <span class="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
+                                        {item.label}
+                                    </span>
+                                }
+                            >
+                                <span
+                                    class="text-[10px] uppercase tracking-wider text-zinc-500 leading-none underline decoration-dotted decoration-zinc-600 underline-offset-2 cursor-help w-fit"
+                                    // @ts-ignore
+                                    use:tooltip={{
+                                        content:
+                                            "Counterpick risk penalty while the opposing lane role is still open. Scales with the probability that the direct lane opponent is not yet locked, and drops to 0.00 once the lane matchup is locked.",
+                                    }}
+                                >
+                                    {item.label}
+                                </span>
+                            </Show>
                             <span
                                 class={cn(
                                     "text-xs font-semibold tabular-nums leading-snug",
@@ -882,6 +1023,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                         leftColumn().items,
                         leftColumn().emptyText,
                         leftColumn().clickTeam,
+                        leftColumn().isMatchup,
                     )}
                 </div>
                 <div class="pt-3 md:pt-0 md:pl-4 min-w-0">
@@ -890,6 +1032,7 @@ export function ChampionDetailBreakdown(props: ChampionDetailBreakdownProps) {
                         rightColumn().items,
                         rightColumn().emptyText,
                         rightColumn().clickTeam,
+                        rightColumn().isMatchup,
                     )}
                 </div>
             </div>

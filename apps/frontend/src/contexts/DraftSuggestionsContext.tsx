@@ -19,12 +19,18 @@ export function createDraftSuggestionsContext() {
         opponentSuggestionTeamComp,
         allySuggestionTeamsByRole,
         opponentSuggestionTeamsByRole,
+        allySuggestionWeightedTeamsByRole,
+        opponentSuggestionWeightedTeamsByRole,
+        allyWeightedTeamComps,
+        opponentWeightedTeamComps,
         allyLockedRoles,
         opponentLockedRoles,
         allyBanOpenRoleProbabilities,
         opponentBanOpenRoleProbabilities,
         allyBanFreeTeamsByRole,
         opponentBanFreeTeamsByRole,
+        allyBanFreeWeightedTeamsByRole,
+        opponentBanFreeWeightedTeamsByRole,
         analyzeHovers,
     } = useDraftAnalysis();
     const { selection, allyTeam, opponentTeam, allBans } = useDraft();
@@ -83,6 +89,8 @@ export function createDraftSuggestionsContext() {
                 lockedRoles: allyLockedRoles(),
                 unavailableChampions: unavailableChampions(),
                 teamByRole: allySuggestionTeamsByRole(),
+                teamCompsByRole: allySuggestionWeightedTeamsByRole(),
+                enemyComps: opponentWeightedTeamComps(),
                 hoveredEnemyKeys: hoveredOpponentKeys(),
             },
         );
@@ -101,6 +109,8 @@ export function createDraftSuggestionsContext() {
                 lockedRoles: opponentLockedRoles(),
                 unavailableChampions: unavailableChampions(),
                 teamByRole: opponentSuggestionTeamsByRole(),
+                teamCompsByRole: opponentSuggestionWeightedTeamsByRole(),
+                enemyComps: allyWeightedTeamComps(),
                 hoveredEnemyKeys: hoveredAllyKeys(),
             },
         );
@@ -129,6 +139,12 @@ export function createDraftSuggestionsContext() {
                 teamByRole: isOpponent
                     ? opponentSuggestionTeamsByRole()
                     : allySuggestionTeamsByRole(),
+                teamCompsByRole: isOpponent
+                    ? opponentSuggestionWeightedTeamsByRole()
+                    : allySuggestionWeightedTeamsByRole(),
+                enemyComps: isOpponent
+                    ? allyWeightedTeamComps()
+                    : opponentWeightedTeamComps(),
                 hoveredEnemyKeys: isOpponent
                     ? hoveredAllyKeys()
                     : hoveredOpponentKeys(),
@@ -180,6 +196,12 @@ export function createDraftSuggestionsContext() {
                 teamByRole: isAllyBanning
                     ? opponentBanFreeTeamsByRole()
                     : allyBanFreeTeamsByRole(),
+                teamCompsByRole: isAllyBanning
+                    ? opponentBanFreeWeightedTeamsByRole()
+                    : allyBanFreeWeightedTeamsByRole(),
+                enemyComps: isAllyBanning
+                    ? allyWeightedTeamComps()
+                    : opponentWeightedTeamComps(),
                 // Standard case: include ally hovers at full weight (do NOT pass hoveredAllyKeys).
                 // Reverse case: keep enemy hovers strictly excluded (BUG-075).
                 hoveredEnemyKeys: isAllyBanning

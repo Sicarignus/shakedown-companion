@@ -4,8 +4,14 @@ import {
     DraftResult,
     AnalyzeDraftConfig,
     ScoreBreakdown,
-    analyzeDraft,
 } from "./analysis";
+import {
+    FlexRoleWeightsMap,
+    WeightedTeamComp,
+    analyzeWeightedDraft,
+    combineWeightedTeamCompPairs,
+    stripAndMergeWeightedComps,
+} from "./flex-weighting";
 import { CALIBRATED_DRAFT_PARAMS } from "../risk/risk-level";
 import { getRoleTierAvgWinrates, getRoleTotals } from "./calibration";
 import { getChampionMatchPickratePct } from "./scoring";
@@ -22,6 +28,7 @@ export type Suggestion = {
     breakdown: ScoreBreakdown;
     pickratePct?: number;
     draftResult: DraftResult;
+    flexRoleWeights?: FlexRoleWeightsMap;
 };
 
 export function toHoverSlotKey(championKey: string, role: Role) {
@@ -72,6 +79,12 @@ export type GetSuggestionsOptions = {
     unavailableChampions?: ReadonlySet<string>;
     /** Per-role ally team composition maps (allows hovered slots to be replaced in their own role while kept for other roles). */
     teamByRole?: Partial<Record<Role, Map<Role, string>>>;
+    /** Optional weighted own-team comps across all open roles. */
+    teamComps?: ReadonlyArray<WeightedTeamComp>;
+    /** Optional per-role weighted own-team comps (takes precedence over `teamComps` and `teamByRole`). */
+    teamCompsByRole?: Partial<Record<Role, ReadonlyArray<WeightedTeamComp>>>;
+    /** Optional weighted opposing-team comps (takes precedence over `enemy`). */
+    enemyComps?: ReadonlyArray<WeightedTeamComp>;
     /** Champion keys on `enemy` that are only hovered; completely stripped from matchup & exclusion checks. */
     hoveredEnemyKeys?: ReadonlySet<string>;
     /** Explicit subset of roles to generate suggestions for (e.g. when user clicks a specific role filter tab). */
@@ -109,6 +122,14 @@ export function getSuggestions(
     // Defensive guard: completely exclude any enemy hovered picks and prevent duplicate champions.
     const effectiveEnemy = cloneUniqueTeam(enemy, options?.hoveredEnemyKeys);
     const cleanTeam = cloneUniqueTeam(team);
+    const baseEnemyComps: ReadonlyArray<WeightedTeamComp> =
+        options?.enemyComps && options.enemyComps.length > 0
+            ? options.enemyComps
+            : [{ comp: effectiveEnemy, weight: 1 }];
+    const effectiveEnemyComps = stripAndMergeWeightedComps(
+        baseEnemyComps,
+        options?.hoveredEnemyKeys,
+    );
     const lockedRoles = options?.lockedRoles ?? new Set(cleanTeam.keys());
     const remainingRoles = ROLES.filter((role) =>
         options?.includeRoles
@@ -175,12 +196,39 @@ export function getSuggestions(
 
             const evalTeam = cloneUniqueTeam(baseTeam, undefined, championKey);
             evalTeam.set(role, championKey);
-            const draftResult = analyzeDraft(
+
+            const ownCompsInput =
+                options?.teamCompsByRole?.[role] ??
+                options?.teamComps ??
+                undefined;
+            const preparedOwnComps =
+                ownCompsInput && ownCompsInput.length > 0
+                    ? stripAndMergeWeightedComps(
+                          ownCompsInput,
+                          new Set([championKey]),
+                          (comp) => {
+                              const next = new Map(comp);
+                              next.set(role, championKey);
+                              return next;
+                          },
+                      )
+                    : [{ comp: evalTeam, weight: 1 }];
+            const pairs = combineWeightedTeamCompPairs(
+                preparedOwnComps,
+                effectiveEnemyComps,
+            );
+            const { draftResult, flexRoleWeights } = analyzeWeightedDraft(
                 dataset,
                 synergyMatchupDataset,
-                evalTeam,
-                effectiveEnemy,
+                pairs,
                 config,
+                {
+                    focusChampionKey: championKey,
+                    focusRole: role,
+                },
+            );
+            const hasFlexWeights = Boolean(
+                flexRoleWeights.ally || flexRoleWeights.enemy,
             );
 
             suggestions.push({
@@ -192,6 +240,7 @@ export function getSuggestions(
                 breakdown: draftResult.breakdown,
                 pickratePct,
                 draftResult,
+                ...(hasFlexWeights ? { flexRoleWeights } : {}),
             });
         }
     }

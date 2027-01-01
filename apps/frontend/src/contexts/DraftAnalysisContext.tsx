@@ -19,6 +19,15 @@ import {
     computeOpenRoleProbabilities,
 } from "@shakedown/core/src/draft/bans";
 import {
+    WeightedTeamComp,
+    WeightedTeamCompPair,
+    analyzeWeightedDraft,
+    combineWeightedTeamCompPairs,
+    selectWeightedTeamComps,
+    serializeCompKey,
+    stripAndMergeWeightedComps,
+} from "@shakedown/core/src/draft/flex-weighting";
+import {
     isExactHoveredMatch,
     toHoverSlotKey,
 } from "@shakedown/core/src/draft/suggestions";
@@ -38,6 +47,53 @@ type DraftAnalysisOptions = {
     opponentTeam?: () => TeamPick[];
     isPreview?: boolean;
 };
+
+const WEIGHT_EQ_EPS = 1e-9;
+
+function areWeightedTeamCompsEqual(
+    a: readonly WeightedTeamComp[],
+    b: readonly WeightedTeamComp[],
+): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (Math.abs(a[i]!.weight - b[i]!.weight) > WEIGHT_EQ_EPS) return false;
+        if (serializeCompKey(a[i]!.comp) !== serializeCompKey(b[i]!.comp)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function areWeightedTeamCompsByRoleEqual(
+    a: Partial<Record<Role, WeightedTeamComp[]>>,
+    b: Partial<Record<Role, WeightedTeamComp[]>>,
+): boolean {
+    for (const role of ROLES) {
+        const listA = a[role];
+        const listB = b[role];
+        if (listA === listB) continue;
+        if (!listA || !listB) return false;
+        if (!areWeightedTeamCompsEqual(listA, listB)) return false;
+    }
+    return true;
+}
+
+function areWeightedCompPairsEqual(
+    a: readonly WeightedTeamCompPair[],
+    b: readonly WeightedTeamCompPair[],
+): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (Math.abs(a[i]!.weight - b[i]!.weight) > WEIGHT_EQ_EPS) return false;
+        if (serializeCompKey(a[i]!.team) !== serializeCompKey(b[i]!.team)) {
+            return false;
+        }
+        if (serializeCompKey(a[i]!.enemy) !== serializeCompKey(b[i]!.enemy)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     const { config } = useUser();
@@ -120,6 +176,23 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
         () =>
             opponentTeamComps().at(0)?.[0] ??
             (new Map() as ReturnType<typeof opponentTeamComps>[number][0]),
+    );
+
+    const allyWeightedTeamComps = createMemo(
+        () =>
+            selectWeightedTeamComps(allyTeamComps(), {
+                fallbackComp: allyTeamComp(),
+            }),
+        undefined,
+        { equals: areWeightedTeamCompsEqual },
+    );
+    const opponentWeightedTeamComps = createMemo(
+        () =>
+            selectWeightedTeamComps(opponentTeamComps(), {
+                fallbackComp: opponentTeamComp(),
+            }),
+        undefined,
+        { equals: areWeightedTeamCompsEqual },
     );
 
     function computeLockedRoles(team: Team): Set<Role> {
@@ -218,6 +291,51 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
         ),
     );
 
+    function computeBanFreeWeightedTeamsByRole(
+        team: Team,
+        openRoleProbs: Record<Role, number>,
+    ): Partial<Record<Role, WeightedTeamComp[]>> {
+        if (!isSrAnalysisAllowed()) return {};
+
+        const rawComps =
+            team === "ally" ? allyTeamComps() : opponentTeamComps();
+        const topComp = team === "ally" ? allyTeamComp() : opponentTeamComp();
+        const teamsByRole: Partial<Record<Role, WeightedTeamComp[]>> = {};
+
+        for (const role of ROLES) {
+            if ((openRoleProbs[role] ?? 0) <= 0) {
+                continue;
+            }
+            const teamWithoutRole = new Map(topComp);
+            teamWithoutRole.delete(role);
+            // Always pass RAW un-capped comps so requireFreeRole filters BEFORE FLEX_MAX_COMPS = 6.
+            teamsByRole[role] = selectWeightedTeamComps(rawComps, {
+                requireFreeRole: role,
+                fallbackComp: teamWithoutRole,
+            });
+        }
+        return teamsByRole;
+    }
+
+    const allyBanFreeWeightedTeamsByRole = createMemo(
+        () =>
+            computeBanFreeWeightedTeamsByRole(
+                "ally",
+                allyBanOpenRoleProbabilities(),
+            ),
+        undefined,
+        { equals: areWeightedTeamCompsByRoleEqual },
+    );
+    const opponentBanFreeWeightedTeamsByRole = createMemo(
+        () =>
+            computeBanFreeWeightedTeamsByRole(
+                "opponent",
+                opponentBanOpenRoleProbabilities(),
+            ),
+        undefined,
+        { equals: areWeightedTeamCompsByRoleEqual },
+    );
+
     function computeHoveredSlots(team: Team): ReadonlySet<string> {
         const result = new Set<string>();
         if (team === "opponent" || !analyzeHovers()) return result;
@@ -269,6 +387,63 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
     );
     const opponentSuggestionTeamsByRole = createMemo(() =>
         computeSuggestionTeamsByRole("opponent"),
+    );
+
+    function computeSuggestionWeightedTeamsByRole(
+        team: Team,
+    ): Partial<Record<Role, WeightedTeamComp[]>> {
+        if (!isSrAnalysisAllowed()) return {};
+
+        const rawComps =
+            team === "ally" ? allyTeamComps() : opponentTeamComps();
+        const baseWeighted =
+            team === "ally"
+                ? allyWeightedTeamComps()
+                : opponentWeightedTeamComps();
+        const topComp = team === "ally" ? allyTeamComp() : opponentTeamComp();
+        const explicitLocked =
+            team === "ally"
+                ? allyExplicitLockedRoles()
+                : opponentExplicitLockedRoles();
+        const teamsByRole: Partial<Record<Role, WeightedTeamComp[]>> = {};
+
+        for (const role of ROLES) {
+            if (
+                !explicitLocked.has(role) &&
+                rawComps.some(([comp]) => !comp.has(role))
+            ) {
+                const teamWithoutRole = new Map(topComp);
+                teamWithoutRole.delete(role);
+                teamsByRole[role] = selectWeightedTeamComps(rawComps, {
+                    requireFreeRole: role,
+                    fallbackComp: teamWithoutRole,
+                });
+                continue;
+            }
+
+            teamsByRole[role] = stripAndMergeWeightedComps(
+                baseWeighted,
+                undefined,
+                (comp) => {
+                    if (!comp.has(role)) return comp;
+                    const teamWithoutRole = new Map(comp);
+                    teamWithoutRole.delete(role);
+                    return teamWithoutRole;
+                },
+            );
+        }
+        return teamsByRole;
+    }
+
+    const allySuggestionWeightedTeamsByRole = createMemo(
+        () => computeSuggestionWeightedTeamsByRole("ally"),
+        undefined,
+        { equals: areWeightedTeamCompsByRoleEqual },
+    );
+    const opponentSuggestionWeightedTeamsByRole = createMemo(
+        () => computeSuggestionWeightedTeamsByRole("opponent"),
+        undefined,
+        { equals: areWeightedTeamCompsByRoleEqual },
     );
 
     const allySuggestionTeamComp = allyTeamComp;
@@ -368,6 +543,40 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
             allyTeamComp(),
             draftAnalysisConfig(),
         );
+    });
+
+    const liveDraftCompPairs = createMemo(
+        () =>
+            combineWeightedTeamCompPairs(
+                allyWeightedTeamComps(),
+                opponentWeightedTeamComps(),
+            ),
+        undefined,
+        { equals: areWeightedCompPairsEqual },
+    );
+
+    const allyLiveDraftAnalysis = createMemo(() => {
+        if (!isSrAnalysisAllowed()) return undefined;
+        return analyzeWeightedDraft(
+            dataset()!,
+            dataset30Days()!,
+            liveDraftCompPairs(),
+            draftAnalysisConfig(),
+        ).draftResult;
+    });
+    const opponentLiveDraftAnalysis = createMemo(() => {
+        if (!isSrAnalysisAllowed()) return undefined;
+        const flippedPairs = liveDraftCompPairs().map((p) => ({
+            team: p.enemy,
+            enemy: p.team,
+            weight: p.weight,
+        }));
+        return analyzeWeightedDraft(
+            dataset()!,
+            dataset30Days()!,
+            flippedPairs,
+            draftAnalysisConfig(),
+        ).draftResult;
     });
 
     const allyDamageDistribution = createMemo(() => {
@@ -487,22 +696,30 @@ export function createDraftAnalysisContext(options: DraftAnalysisOptions = {}) {
         opponentTeamData,
         allyDraftAnalysis,
         opponentDraftAnalysis,
+        allyLiveDraftAnalysis,
+        opponentLiveDraftAnalysis,
         allyDamageDistribution,
         opponentDamageDistribution,
         allyTeamComps,
         opponentTeamComps,
+        allyWeightedTeamComps,
+        opponentWeightedTeamComps,
         allyTeamComp,
         opponentTeamComp,
         allySuggestionTeamComp,
         opponentSuggestionTeamComp,
         allySuggestionTeamsByRole,
         opponentSuggestionTeamsByRole,
+        allySuggestionWeightedTeamsByRole,
+        opponentSuggestionWeightedTeamsByRole,
         allyLockedRoles,
         opponentLockedRoles,
         allyBanOpenRoleProbabilities,
         opponentBanOpenRoleProbabilities,
         allyBanFreeTeamsByRole,
         opponentBanFreeTeamsByRole,
+        allyBanFreeWeightedTeamsByRole,
+        opponentBanFreeWeightedTeamsByRole,
         allyHoveredSlots,
         isAllyHovered,
         allyRoles,

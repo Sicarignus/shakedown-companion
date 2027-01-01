@@ -723,4 +723,145 @@ describe("getBanSuggestions upgrades", () => {
             9,
         );
     });
+
+    test("flex enemyComps & conditioned teamCompsByRole produce exact additive ban breakdowns, roleWeights, and directLaneProbability", () => {
+        const dataset = createDataset({
+            sion: {
+                [Role.Jungle]: 5500,
+                [Role.Top]: 3500,
+                [Role.Middle]: 1000,
+            },
+            poppy: {
+                [Role.Support]: 5000,
+                [Role.Top]: 3000,
+                [Role.Jungle]: 2000,
+            },
+            allyHover: { [Role.Top]: 10000 },
+            fillerMid: { [Role.Middle]: 10000 },
+            fillerJgl: { [Role.Jungle]: 10000 },
+            fillerSup: { [Role.Support]: 10000 },
+        });
+        const setMatchup = (
+            champA: string,
+            roleA: Role,
+            champB: string,
+            roleB: Role,
+            winsA: number,
+            games: number,
+        ) => {
+            dataset.championData[champA]!.statsByRole[roleA].matchup[roleB][
+                champB
+            ] = { championKey: champB, wins: winsA, games };
+            dataset.championData[champB]!.statsByRole[roleB].matchup[roleA][
+                champA
+            ] = { championKey: champA, wins: games - winsA, games };
+        };
+        const setDuo = (
+            champA: string,
+            roleA: Role,
+            champB: string,
+            roleB: Role,
+            wins: number,
+            games: number,
+        ) => {
+            dataset.championData[champA]!.statsByRole[roleA].synergy[roleB][
+                champB
+            ] = { championKey: champB, wins, games };
+            dataset.championData[champB]!.statsByRole[roleB].synergy[roleA][
+                champA
+            ] = { championKey: champA, wins, games };
+        };
+
+        // Sion is strong vs allyHover (included when isAllyBanning = true) and synergizes with Poppy flex.
+        setMatchup("sion", Role.Top, "allyHover", Role.Top, 620, 1000);
+        setMatchup("sion", Role.Jungle, "allyHover", Role.Top, 560, 1000);
+        setDuo("sion", Role.Jungle, "poppy", Role.Support, 590, 1000);
+        setDuo("sion", Role.Jungle, "poppy", Role.Top, 530, 1000);
+        setDuo("sion", Role.Top, "poppy", Role.Support, 550, 1000);
+
+        const unavailable = new Set<string>(["poppy", "allyHover"]);
+        const targetSuggestions = getSuggestions(
+            dataset,
+            dataset,
+            new Map(),
+            new Map(),
+            { minPickratePct: 0, blend30DaysBase: false },
+            {
+                lockedRoles: new Set(),
+                unavailableChampions: unavailable,
+                teamCompsByRole: {
+                    [Role.Jungle]: [
+                        {
+                            comp: new Map([[Role.Support, "poppy"]]),
+                            weight: 0.625,
+                        },
+                        { comp: new Map([[Role.Top, "poppy"]]), weight: 0.375 },
+                    ],
+                    [Role.Top]: [
+                        {
+                            comp: new Map([[Role.Support, "poppy"]]),
+                            weight: 0.71,
+                        },
+                        {
+                            comp: new Map([[Role.Jungle, "poppy"]]),
+                            weight: 0.29,
+                        },
+                    ],
+                },
+                enemyComps: [
+                    {
+                        comp: new Map([
+                            [Role.Top, "allyHover"],
+                            [Role.Jungle, "fillerJgl"],
+                        ]),
+                        weight: 0.6,
+                    },
+                    {
+                        comp: new Map([
+                            [Role.Middle, "allyHover"],
+                            [Role.Jungle, "fillerJgl"],
+                        ]),
+                        weight: 0.4,
+                    },
+                ],
+                // isAllyBanning = true keeps allyHover at full weight (hoveredEnemyKeys omitted)
+            },
+        );
+
+        const bans = getBanSuggestions(dataset, targetSuggestions, unavailable, Role.Top, {
+            dataset30Days: dataset,
+            openRoleProbabilities: { [Role.Top]: 0.7 },
+            hoveredOpposingChampionKeys: new Set(["allyHover"]),
+        });
+
+        expect(bans.find((b) => b.championKey === "allyHover")).toBeUndefined();
+        const sionBan = bans.find((b) => b.championKey === "sion")!;
+        const threat = sionBan.threats.find((t) => t.role === Role.Top)!;
+        const b = threat.breakdown!;
+
+        expect(
+            threat.matchups!.reduce((sum, m) => sum + m.deltaPct, 0),
+        ).toBeCloseTo(b.matchups, 12);
+        expect(
+            threat.synergies!.reduce((sum, s) => sum + s.deltaPct, 0),
+        ).toBeCloseTo(b.synergy, 12);
+
+        const hoverPair = threat.matchups!.find(
+            (m) => m.championKey === "allyHover",
+        )!;
+        expect(hoverPair.isHovered).toBe(true);
+        expect(hoverPair.directLaneProbability).toBeCloseTo(0.6, 12);
+        expect(hoverPair.roleWeights).toEqual([
+            { role: Role.Top, probability: expect.closeTo(0.6, 12) },
+            { role: Role.Middle, probability: expect.closeTo(0.4, 12) },
+        ]);
+
+        const poppySyn = threat.synergies!.find(
+            (s) => s.championKey === "poppy",
+        )!;
+        expect(poppySyn.roleWeights).toEqual([
+            { role: Role.Support, probability: expect.closeTo(0.71, 12) },
+            { role: Role.Jungle, probability: expect.closeTo(0.29, 12) },
+        ]);
+    });
 });

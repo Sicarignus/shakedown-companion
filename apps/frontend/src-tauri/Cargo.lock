@@ -3425,7 +3425,7 @@ dependencies = [
 
 [[package]]
 name = "shakedown"
-version = "1.7.3"
+version = "1.7.4"
 dependencies = [
  "regex",
  "reqwest",

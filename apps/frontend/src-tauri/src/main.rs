@@ -6,6 +6,7 @@
 mod game_mode;
 mod live_client;
 mod mastery;
+mod runes;
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -123,11 +124,13 @@ pub(crate) async fn fetch_lcu_response(
     fetch_lcu_response_with_query(state, path, &[]).await
 }
 
-pub(crate) async fn fetch_lcu_response_with_query(
+pub(crate) async fn execute_lcu_request(
     state: &AppState,
+    method: reqwest::Method,
     path: &str,
     query: &[(&str, &str)],
-) -> Result<serde_json::Value, String> {
+    json_body: Option<&Value>,
+) -> Result<(reqwest::StatusCode, String), String> {
     let mut lcu_data_mutex = state.lcu_data.lock().await;
 
     if lcu_data_mutex.is_none() {
@@ -139,20 +142,22 @@ pub(crate) async fn fetch_lcu_response_with_query(
     }
     let lcu_data = lcu_data_mutex.as_ref().unwrap();
 
-    let base_url = format!("https://127.0.0.1:{}/{}", lcu_data.port, path);
+    let clean_path = path.trim_start_matches('/');
+    let base_url = format!("https://127.0.0.1:{}/{clean_path}", lcu_data.port);
     let request_url = if query.is_empty() {
         base_url
     } else {
         mastery::build_lcu_url_with_query(&base_url, query)?
     };
-    let res = state
+    let mut req = state
         .client
-        .get(request_url)
-        .basic_auth(&lcu_data.username, Some(&lcu_data.password))
-        .send()
-        .await;
+        .request(method, request_url)
+        .basic_auth(&lcu_data.username, Some(&lcu_data.password));
+    if let Some(body) = json_body {
+        req = req.json(body);
+    }
 
-    let res = match res {
+    let res = match req.send().await {
         Ok(res) => res,
         Err(e) => {
             *lcu_data_mutex = None;
@@ -165,6 +170,22 @@ pub(crate) async fn fetch_lcu_response_with_query(
         .text()
         .await
         .map_err(|e| format!("Could not read response body: {e}"))?;
+
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        *lcu_data_mutex = None;
+        return Err("Unauthorized".to_owned());
+    }
+
+    Ok((status, body))
+}
+
+pub(crate) async fn fetch_lcu_response_with_query(
+    state: &AppState,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<serde_json::Value, String> {
+    let (status, body) =
+        execute_lcu_request(state, reqwest::Method::GET, path, query, None).await?;
 
     // 404 / 204: endpoint or active session data not present yet
     // 403: transient endpoints can be forbidden when not in that client state
@@ -181,11 +202,6 @@ pub(crate) async fn fetch_lcu_response_with_query(
         || (is_optional_endpoint && status == reqwest::StatusCode::FORBIDDEN)
     {
         return Ok(serde_json::Value::Null);
-    }
-
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        *lcu_data_mutex = None;
-        return Err("Unauthorized".to_owned());
     }
 
     if !status.is_success() {
@@ -993,6 +1009,7 @@ fn main() {
             mastery::lookup_mastery_account,
             mastery::fetch_current_summoner_mastery,
             mastery::fetch_mastery_by_puuid,
+            runes::import_rune_page,
             live_client::get_live_game_snapshot
         ])
         .run(tauri::generate_context!())

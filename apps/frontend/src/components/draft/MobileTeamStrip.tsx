@@ -9,6 +9,7 @@ import {
     useDraft,
 } from "../../contexts/DraftContext";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
+import { useDraftView } from "../../contexts/DraftViewContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useTooltip } from "../../contexts/TooltipContext";
 import { tooltip } from "../../directives/tooltip";
@@ -274,12 +275,26 @@ function CompactPickSlot(props: { team: Team; index: number }) {
 }
 
 function CompactTeamGroup(props: { team: Team }) {
-    const { allyDraftAnalysis, opponentDraftAnalysis } = useDraftAnalysis();
+    const {
+        allyDraftAnalysis,
+        opponentDraftAnalysis,
+        allyLiveDraftAnalysis,
+        opponentLiveDraftAnalysis,
+    } = useDraftAnalysis();
+    const { currentDraftView } = useDraftView();
+
+    const isAnalysisView = () => currentDraftView().type === "analysis";
 
     const rating = () =>
         props.team === "ally"
-            ? allyDraftAnalysis()?.totalRating
-            : opponentDraftAnalysis()?.totalRating;
+            ? (isAnalysisView()
+                  ? allyDraftAnalysis()
+                  : allyLiveDraftAnalysis()
+              )?.totalRating
+            : (isAnalysisView()
+                  ? opponentDraftAnalysis()
+                  : opponentLiveDraftAnalysis()
+              )?.totalRating;
 
     const isAlly = () => props.team === "ally";
 

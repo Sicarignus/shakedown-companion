@@ -6,6 +6,7 @@ import {
     createMemo,
     createSignal,
     on,
+    onCleanup,
 } from "solid-js";
 import type {
     RunePageEntry,
@@ -14,6 +15,12 @@ import type {
     SummonerPairEntry,
 } from "@shakedown/core/src/builds/types";
 import type { LiveRunes } from "../../../api/live-api";
+import {
+    ClientState,
+    useLolClient,
+} from "../../../contexts/LolClientContext";
+import { useUser } from "../../../contexts/UserContext";
+import { isTauri } from "@tauri-apps/api/core";
 import { tooltip } from "../../../directives/tooltip";
 import {
     type BuildSelectionTarget,
@@ -21,7 +28,14 @@ import {
     findMatchingRunePageIndex,
     findMatchingSummonerIndex,
 } from "../../../utils/liveBuildMatch";
+import {
+    buildRuneImportPayload,
+    getRuneImportErrorMessage,
+    importRunePageToClient,
+    resolveKeystoneName,
+} from "../../../utils/runeImport";
 import { cn } from "../../../utils/style";
+import { createErrorToast } from "../../../utils/toast";
 import {
     RuneRichTooltipContent,
     SummonerSpellRichTooltipContent,
@@ -176,9 +190,12 @@ function findRuneMeta(
     return undefined;
 }
 
+type ImportStatus = "idle" | "importing" | "success" | "error";
+
 type Props = {
     expanded: boolean;
     onExpandedChange: (expanded: boolean) => void;
+    championName?: string;
     runePages: readonly RunePageEntry[];
     summoners: readonly SummonerPairEntry[];
     selectedPage: BuildSelectionTarget;
@@ -193,6 +210,33 @@ type Props = {
 };
 
 export function RunesAndSummonersSection(props: Props) {
+    const isDesktopRuntime = isTauri();
+    const { config } = useUser();
+    const { clientState, hasCurrentSummoner, currentSummoner } = useLolClient();
+    const [importStatus, setImportStatus] = createSignal<ImportStatus>("idle");
+    let importResetTimer: ReturnType<typeof setTimeout> | undefined;
+    let importRequestSeq = 0;
+
+    const clearImportTimer = () => {
+        if (importResetTimer !== undefined) {
+            clearTimeout(importResetTimer);
+            importResetTimer = undefined;
+        }
+    };
+
+    onCleanup(() => {
+        clearImportTimer();
+        importRequestSeq += 1;
+    });
+
+    const scheduleImportReset = () => {
+        clearImportTimer();
+        importResetTimer = setTimeout(() => {
+            setImportStatus("idle");
+            importResetTimer = undefined;
+        }, 1500);
+    };
+
     const visiblePages = createMemo(() => props.runePages.slice(0, 4));
     const visibleSummoners = createMemo(() => props.summoners.slice(0, 3));
 
@@ -261,6 +305,136 @@ export function RunesAndSummonersSection(props: Props) {
             syntheticEquippedPage() ??
             undefined
         );
+    };
+
+    const isSelectedPageSyntheticEquipped = () => {
+        const synth = syntheticEquippedPage();
+        if (!synth) return false;
+        if (props.selectedPage === "equipped") return true;
+        return visiblePages().length === 0 && selectedPage() === synth;
+    };
+
+    const importPayload = createMemo(() => {
+        const page = selectedPage();
+        if (!page) return null;
+        const keystoneName = resolveKeystoneName(page, props.staticGameData);
+        return buildRuneImportPayload(
+            page,
+            props.championName ?? "",
+            keystoneName,
+        );
+    });
+
+    createEffect(
+        on(
+            () => {
+                const p = selectedPage();
+                return p
+                    ? `${props.championName ?? ""}:${p.primaryStyleId}:${p.subStyleId}:${p.primaryPerks.join(",")}:${p.secondaryPerks.join(",")}:${p.statShards.join(",")}`
+                    : "none";
+            },
+            () => {
+                if (
+                    importStatus() === "success" ||
+                    importStatus() === "error"
+                ) {
+                    clearImportTimer();
+                    setImportStatus("idle");
+                }
+            },
+            { defer: true },
+        ),
+    );
+
+    const isClientConnected = () =>
+        clientState() === ClientState.MainMenu ||
+        clientState() === ClientState.InChampSelect;
+
+    const importButtonState = () => {
+        if (importStatus() === "importing") {
+            return { disabled: true, tooltip: "Importing rune page…" };
+        }
+        if (config.disableLeagueClientIntegration) {
+            return {
+                disabled: true,
+                tooltip: "League Client integration is disabled",
+            };
+        }
+        if (!isClientConnected()) {
+            return {
+                disabled: true,
+                tooltip: "Open the League Client to import runes",
+            };
+        }
+        if (isSelectedPageSyntheticEquipped()) {
+            return {
+                disabled: true,
+                tooltip: "Already equipped in this match",
+            };
+        }
+        const payload = importPayload();
+        if (!payload) {
+            return {
+                disabled: true,
+                tooltip: "Rune page data is incomplete",
+            };
+        }
+        return {
+            disabled: false,
+            tooltip: `Import "${payload.name}" to League Client`,
+        };
+    };
+
+    const importButtonLabel = () => {
+        if (importStatus() === "importing") return "Importing…";
+        if (importStatus() === "success") return "Imported";
+        return "Import Runes";
+    };
+
+    const importButtonClass = () => {
+        if (importStatus() === "success") {
+            return "bg-emerald-500/12 border-emerald-400/35 text-emerald-300";
+        }
+        if (importStatus() === "error") {
+            return "bg-rose-500/12 border-rose-400/35 text-rose-300";
+        }
+        if (importStatus() === "importing") {
+            return "bg-white/[0.03] border-white/[0.08] text-zinc-400 cursor-not-allowed";
+        }
+        if (importButtonState().disabled) {
+            return "bg-white/[0.03] border-white/[0.08] text-zinc-500 cursor-not-allowed";
+        }
+        return "bg-blue-500/10 border-blue-400/30 text-blue-300 hover:bg-blue-500/20 hover:border-blue-400/45 hover:text-blue-200";
+    };
+
+    const handleImportRunePage = async (e: MouseEvent) => {
+        e.stopPropagation();
+        if (importButtonState().disabled) return;
+        const payload = importPayload();
+        if (!payload) return;
+
+        clearImportTimer();
+        setImportStatus("importing");
+        const seq = ++importRequestSeq;
+        const accountKey =
+            hasCurrentSummoner() && currentSummoner.puuid.trim()
+                ? currentSummoner.puuid
+                : undefined;
+
+        try {
+            await importRunePageToClient(payload, accountKey);
+            if (seq !== importRequestSeq) return;
+            setImportStatus("success");
+            scheduleImportReset();
+        } catch (err) {
+            if (seq !== importRequestSeq) return;
+            setImportStatus("error");
+            createErrorToast(
+                "Rune Import Failed",
+                getRuneImportErrorMessage(err),
+            );
+            scheduleImportReset();
+        }
     };
 
     const selectedSummoner = () => {
@@ -832,9 +1006,116 @@ export function RunesAndSummonersSection(props: Props) {
                             }
                         >
                             <div class="flex flex-col gap-2.5 min-w-0">
-                                <span class="text-xs font-medium text-zinc-400">
-                                    Rune Pages
-                                </span>
+                                <div class="flex items-center justify-between gap-2 min-w-0">
+                                    <span class="text-xs font-medium text-zinc-400">
+                                        Rune Pages
+                                    </span>
+                                    <Show when={isDesktopRuntime}>
+                                        <span
+                                            data-tooltip-delay="120"
+                                            class={cn(
+                                                "inline-flex shrink-0",
+                                                importButtonState().disabled
+                                                    ? "cursor-not-allowed"
+                                                    : undefined,
+                                            )}
+                                            // @ts-ignore
+                                            use:tooltip={{
+                                                placement: "top",
+                                                content: () => (
+                                                    <span class="text-xs font-medium text-zinc-100">
+                                                        {
+                                                            importButtonState()
+                                                                .tooltip
+                                                        }
+                                                    </span>
+                                                ),
+                                            }}
+                                        >
+                                            <button
+                                                type="button"
+                                                aria-label={
+                                                    importButtonState().tooltip
+                                                }
+                                                disabled={
+                                                    importButtonState().disabled
+                                                }
+                                                onClick={(e) =>
+                                                    void handleImportRunePage(e)
+                                                }
+                                                class={cn(
+                                                    "h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs font-medium whitespace-nowrap transition-colors shrink-0 disabled:pointer-events-none",
+                                                    importButtonClass(),
+                                                )}
+                                            >
+                                                <Show
+                                                    when={
+                                                        importStatus() ===
+                                                        "importing"
+                                                    }
+                                                    fallback={
+                                                        <Show
+                                                            when={
+                                                                importStatus() ===
+                                                                "success"
+                                                            }
+                                                            fallback={
+                                                                <svg
+                                                                    viewBox="0 0 20 20"
+                                                                    fill="none"
+                                                                    stroke="currentColor"
+                                                                    stroke-width="2"
+                                                                    stroke-linecap="round"
+                                                                    stroke-linejoin="round"
+                                                                    class="w-3.5 h-3.5 shrink-0 pointer-events-none"
+                                                                    aria-hidden="true"
+                                                                >
+                                                                    <path d="M10 3.25v8.5" />
+                                                                    <path d="M6.5 8.5 10 12l3.5-3.5" />
+                                                                    <path d="M3.5 13.5v1.25A1.75 1.75 0 0 0 5.25 16.5h9.5a1.75 1.75 0 0 0 1.75-1.75V13.5" />
+                                                                </svg>
+                                                            }
+                                                        >
+                                                            <svg
+                                                                viewBox="0 0 20 20"
+                                                                fill="none"
+                                                                stroke="currentColor"
+                                                                stroke-width="2"
+                                                                stroke-linecap="round"
+                                                                stroke-linejoin="round"
+                                                                class="w-3.5 h-3.5 shrink-0 pointer-events-none"
+                                                                aria-hidden="true"
+                                                            >
+                                                                <path d="M4.5 10.5 8.2 14.2 15.5 6.5" />
+                                                            </svg>
+                                                        </Show>
+                                                    }
+                                                >
+                                                    <svg
+                                                        viewBox="0 0 20 20"
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        stroke-width="2"
+                                                        stroke-linecap="round"
+                                                        class="w-3.5 h-3.5 shrink-0 animate-spin pointer-events-none"
+                                                        aria-hidden="true"
+                                                    >
+                                                        <circle
+                                                            cx="10"
+                                                            cy="10"
+                                                            r="6.5"
+                                                            class="opacity-25"
+                                                        />
+                                                        <path d="M10 3.5a6.5 6.5 0 0 1 6.5 6.5" />
+                                                    </svg>
+                                                </Show>
+                                                <span>
+                                                    {importButtonLabel()}
+                                                </span>
+                                            </button>
+                                        </span>
+                                    </Show>
+                                </div>
 
                                 <div class="flex flex-wrap gap-1.5">
                                     <Show

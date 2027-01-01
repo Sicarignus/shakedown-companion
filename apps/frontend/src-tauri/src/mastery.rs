@@ -86,7 +86,7 @@ fn is_lcu_unavailable_error(err: &str) -> bool {
         || err == "Unauthorized"
 }
 
-fn map_lcu_error(err: String) -> String {
+pub(crate) fn map_lcu_error(err: String) -> String {
     if is_lcu_unavailable_error(&err) {
         "League Client not connected".to_owned()
     } else {

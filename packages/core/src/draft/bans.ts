@@ -3,6 +3,7 @@ import { Role, ROLES } from "../models/Role";
 import { Dataset } from "../models/dataset/Dataset";
 import { ratingToLogit, sigmoid } from "../rating/ratings";
 import { ScoreBreakdown } from "./analysis";
+import { RoleWeight } from "./flex-weighting";
 import { Suggestion } from "./suggestions";
 import { getStats } from "./utils";
 
@@ -17,6 +18,8 @@ export type BanBreakdownPair = {
     games: number;
     isDirectLane: boolean;
     isHovered?: boolean;
+    roleWeights?: RoleWeight[];
+    directLaneProbability?: number;
 };
 
 export type BanPrimaryDriver = {
@@ -176,13 +179,27 @@ function extractRoleThreatDetails(
             const isHovered = Boolean(
                 hoveredOpposingChampionKeys?.has(m.championKeyB),
             );
+            const roleWeights =
+                suggestion.flexRoleWeights?.enemy?.[m.championKeyB];
+            const hasMultiRole = Boolean(roleWeights && roleWeights.length >= 2);
+            const directLaneProbability = hasMultiRole
+                ? (roleWeights!.find((rw) => rw.role === suggestion.role)
+                      ?.probability ?? 0)
+                : undefined;
+            const isDirectLane = hasMultiRole
+                ? (directLaneProbability ?? 0) >= 0.5
+                : m.roleB === suggestion.role;
             return {
                 championKey: m.championKeyB,
                 role: m.roleB,
                 deltaPct: ratingToLogit(m.rating) * secantScale,
                 games: m.games,
-                isDirectLane: m.roleB === suggestion.role,
+                isDirectLane,
                 ...(isHovered ? { isHovered: true } : {}),
+                ...(hasMultiRole ? { roleWeights } : {}),
+                ...(directLaneProbability !== undefined
+                    ? { directLaneProbability }
+                    : {}),
             };
         })
         .sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
@@ -190,13 +207,17 @@ function extractRoleThreatDetails(
     const synergies: BanBreakdownPair[] = duoEntries
         .map((d) => {
             const isA = d.championKeyA === suggestion.championKey;
+            const targetKey = isA ? d.championKeyB : d.championKeyA;
             const targetRole = isA ? d.roleB : d.roleA;
+            const roleWeights = suggestion.flexRoleWeights?.ally?.[targetKey];
+            const hasMultiRole = Boolean(roleWeights && roleWeights.length >= 2);
             return {
-                championKey: isA ? d.championKeyB : d.championKeyA,
+                championKey: targetKey,
                 role: targetRole,
                 deltaPct: ratingToLogit(d.rating / 2) * secantScale,
                 games: d.games,
                 isDirectLane: targetRole === suggestion.role,
+                ...(hasMultiRole ? { roleWeights } : {}),
             };
         })
         .sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));

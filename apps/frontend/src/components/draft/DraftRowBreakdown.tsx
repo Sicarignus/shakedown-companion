@@ -62,13 +62,20 @@ export function DraftRowBreakdown(props: Props) {
     const matchups = createMemo<DetailPairItem[]>(() =>
         props.suggestion.draftResult.matchupRating.matchupResults
             .filter((m) => m.championKeyA === props.suggestion.championKey)
-            .map((m) => ({
-                championKey: m.championKeyB,
-                role: m.roleB,
-                delta: ratingToDeltaScore(m.rating),
-                games: m.games,
-                isDirectLane: m.roleB === props.suggestion.role,
-            }))
+            .map((m) => {
+                const roleWeights =
+                    props.suggestion.flexRoleWeights?.enemy?.[m.championKeyB];
+                const hasMultiRole = Boolean(
+                    roleWeights && roleWeights.length >= 2,
+                );
+                return {
+                    championKey: m.championKeyB,
+                    role: m.roleB,
+                    delta: ratingToDeltaScore(m.rating),
+                    games: m.games,
+                    ...(hasMultiRole ? { roleWeights } : {}),
+                };
+            })
             .sort((a, b) => a.role - b.role),
     );
 
@@ -81,11 +88,18 @@ export function DraftRowBreakdown(props: Props) {
             )
             .map((d) => {
                 const isA = d.championKeyA === props.suggestion.championKey;
+                const otherKey = isA ? d.championKeyB : d.championKeyA;
+                const roleWeights =
+                    props.suggestion.flexRoleWeights?.ally?.[otherKey];
+                const hasMultiRole = Boolean(
+                    roleWeights && roleWeights.length >= 2,
+                );
                 return {
-                    championKey: isA ? d.championKeyB : d.championKeyA,
+                    championKey: otherKey,
                     role: isA ? d.roleB : d.roleA,
                     delta: ratingToDeltaScore(d.rating),
                     games: d.games,
+                    ...(hasMultiRole ? { roleWeights } : {}),
                 };
             })
             .sort((a, b) => a.role - b.role),

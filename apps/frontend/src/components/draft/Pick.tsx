@@ -27,6 +27,7 @@ import {
 } from "../common/ScoreBreakdownTooltip";
 import { useUser } from "../../contexts/UserContext";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
+import { useDraftView } from "../../contexts/DraftViewContext";
 import { useDataset } from "../../contexts/DatasetContext";
 import { useGameMode } from "../../contexts/GameModeContext";
 import { useMastery } from "../../contexts/MasteryContext";
@@ -327,9 +328,12 @@ export function Pick(props: Props) {
         opponentSlotRoleProbabilities,
         allyDraftAnalysis,
         opponentDraftAnalysis,
+        allyLiveDraftAnalysis,
+        opponentLiveDraftAnalysis,
         setAnalysisPick,
         analyzeHovers,
     } = useDraftAnalysis();
+    const { currentDraftView } = useDraftView();
     const { hidePopover } = useTooltip();
 
     const [rolePickerOpen, setRolePickerOpen] = createSignal(false);
@@ -446,10 +450,15 @@ export function Pick(props: Props) {
 
     const slotAnalysis = createMemo(() => {
         const c = champion();
+        const isAnalysisView = currentDraftView().type === "analysis";
         const analysis =
             props.team === "ally"
-                ? allyDraftAnalysis()
-                : opponentDraftAnalysis();
+                ? isAnalysisView
+                    ? allyDraftAnalysis()
+                    : allyLiveDraftAnalysis()
+                : isAnalysisView
+                  ? opponentDraftAnalysis()
+                  : opponentLiveDraftAnalysis();
         if (!c || !analysis) return undefined;
         return getSlotScoreBreakdown(analysis, c.key, individualWinrate());
     });

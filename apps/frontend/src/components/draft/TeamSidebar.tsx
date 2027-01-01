@@ -10,6 +10,7 @@ import { tooltip } from "../../directives/tooltip";
 import { capitalize } from "../../utils/strings";
 import { getRatingClass } from "../../utils/rating";
 import { useDraftAnalysis } from "../../contexts/DraftAnalysisContext";
+import { useDraftView } from "../../contexts/DraftViewContext";
 import { cn } from "../../utils/style";
 // eslint-disable-next-line
 tooltip;
@@ -23,12 +24,21 @@ export function TeamSidebar(props: Props) {
     const {
         allyDraftAnalysis: allyDraftResult,
         opponentDraftAnalysis: opponentDraftResult,
+        allyLiveDraftAnalysis: allyLiveDraftResult,
+        opponentLiveDraftAnalysis: opponentLiveDraftResult,
     } = useDraftAnalysis();
+    const { currentDraftView } = useDraftView();
+
+    const isAnalysisView = () => currentDraftView().type === "analysis";
 
     const rating = () =>
         props.team === "ally"
-            ? allyDraftResult()?.totalRating
-            : opponentDraftResult()?.totalRating;
+            ? (isAnalysisView() ? allyDraftResult() : allyLiveDraftResult())
+                  ?.totalRating
+            : (isAnalysisView()
+                  ? opponentDraftResult()
+                  : opponentLiveDraftResult()
+              )?.totalRating;
 
     const isAlly = () => props.team === "ally";
 
@@ -72,7 +82,9 @@ export function TeamSidebar(props: Props) {
                                         {capitalize(props.team)} Draft Score
                                         (50.00 = neutral, combining
                                         pickrate-adjusted champion strength,
-                                        lane-weighted matchups, and synergies)
+                                        matchups, synergies, and open-lane blind
+                                        risk weighted across plausible flex
+                                        roles)
                                     </>
                                 ),
                             }}

@@ -305,6 +305,16 @@ export function ChampionBuildsView(props: Props) {
 
     const itemMeta = () => staticGameData()?.itemMeta ?? {};
 
+    const championName = createMemo(() => {
+        if (!props.champId) return undefined;
+        return (
+            dataset()?.championData[props.champId]?.name ??
+            staticGameData()?.champions[props.champId]?.name ??
+            aramDataset()?.championData[props.champId]?.name ??
+            props.champId
+        );
+    });
+
     const skillOrder = createMemo(() => {
         if (props.disableStaticSkillFallback) return undefined;
         const staticData = staticGameData();
@@ -1369,6 +1379,7 @@ export function ChampionBuildsView(props: Props) {
                                         <RunesAndSummonersSection
                                             expanded={false}
                                             onExpandedChange={setRunesExpanded}
+                                            championName={championName()}
                                             runePages={
                                                 res().snapshot.runePages
                                             }
@@ -1426,6 +1437,7 @@ export function ChampionBuildsView(props: Props) {
                                     <RunesAndSummonersSection
                                         expanded={true}
                                         onExpandedChange={setRunesExpanded}
+                                        championName={championName()}
                                         runePages={res().snapshot.runePages}
                                         summoners={res().snapshot.summoners}
                                         selectedPage={props.selectedRunePage}

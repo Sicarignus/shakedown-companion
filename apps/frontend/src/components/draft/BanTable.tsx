@@ -317,8 +317,8 @@ function BanRowBreakdown(props: {
             role: m.role,
             delta: m.deltaPct,
             games: m.games,
-            isDirectLane: m.isDirectLane,
             isHovered: m.isHovered,
+            ...(m.roleWeights ? { roleWeights: m.roleWeights } : {}),
         })),
     );
 
@@ -328,6 +328,7 @@ function BanRowBreakdown(props: {
             role: s.role,
             delta: s.deltaPct,
             games: s.games,
+            ...(s.roleWeights ? { roleWeights: s.roleWeights } : {}),
         })),
     );
 
