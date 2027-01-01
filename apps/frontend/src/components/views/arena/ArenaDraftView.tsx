@@ -96,6 +96,11 @@ function getTierBadgeClasses(tier: string | undefined) {
     return "bg-[#171A23] border-white/[0.08] text-zinc-400";
 }
 
+const ARENA_GRID_NO_SYN =
+    "grid-cols-[28px_minmax(140px,1fr)_76px_72px] sm:grid-cols-[28px_minmax(160px,1fr)_82px_66px_62px_72px] md:grid-cols-[28px_minmax(170px,1fr)_82px_66px_62px_76px_72px]";
+const ARENA_GRID_WITH_SYN =
+    "grid-cols-[28px_minmax(140px,1fr)_64px_76px_72px] sm:grid-cols-[28px_minmax(160px,1fr)_68px_82px_66px_62px_72px] md:grid-cols-[28px_minmax(170px,1fr)_68px_82px_66px_62px_76px_72px]";
+
 /**
  * Full-width Arena Draft selection table mirroring SR's DraftView:
  * - Left sidebar (`ArenaTrioSidebar`) is rendered in `App.tsx`.
@@ -529,34 +534,42 @@ export const ArenaDraftView: Component<Props> = (props) => {
                     </div>
 
                     {/* Full-width Obsidian Draft Table */}
-                    <div class="flex-1 min-h-0 rounded-xl bg-[#101218] border border-white/[0.06] flex flex-col overflow-hidden">
-                        {/* Sticky Table Header */}
-                        <div class="px-3.5 py-2 border-b border-white/[0.06] bg-[#0C0E14] flex items-center gap-3 text-[11px] font-medium text-zinc-500 uppercase tracking-wider shrink-0">
-                            <span class="w-6 text-right shrink-0">#</span>
-                            <span class="flex-1 min-w-0">Champion</span>
+                    <div class="flex-1 min-h-0 rounded-xl bg-[#101218] border border-white/[0.06] overflow-y-auto overflow-x-auto [overflow-anchor:none]">
+                        {/* Sticky Table Header (inside scroll container for exact gutter alignment) */}
+                        <div
+                            role="row"
+                            class={cn(
+                                "sticky top-0 z-10 h-9 px-3.5 border-b border-white/[0.06] bg-[#0C0E14] grid items-center gap-3 text-xs font-medium text-zinc-400 select-none",
+                                hasSynergyContext()
+                                    ? ARENA_GRID_WITH_SYN
+                                    : ARENA_GRID_NO_SYN,
+                            )}
+                        >
+                            <span class="text-right">#</span>
+                            <span class="text-left min-w-0">Champion</span>
                             <Show when={hasSynergyContext()}>
-                                <span class="w-[62px] text-right shrink-0">
+                                <span class="text-right whitespace-nowrap">
                                     Syn Δ
                                 </span>
                             </Show>
-                            <span class="w-[74px] text-right shrink-0">
+                            <span class="text-right whitespace-nowrap">
                                 Top-3 WR
                             </span>
-                            <span class="hidden sm:block w-[58px] text-right shrink-0">
+                            <span class="hidden sm:block text-right whitespace-nowrap">
                                 1st %
                             </span>
-                            <span class="hidden sm:block w-[54px] text-right shrink-0">
+                            <span class="hidden sm:block text-right whitespace-nowrap">
                                 Avg
                             </span>
-                            <span class="hidden md:block w-[92px] text-right shrink-0">
-                                PR / BR
+                            <span class="hidden md:block text-right whitespace-nowrap">
+                                Pickrate
                             </span>
-                            <span class="w-[70px] text-right shrink-0">
+                            <span class="text-center whitespace-nowrap">
                                 Build
                             </span>
                         </div>
 
-                        <div class="flex-1 min-h-0 overflow-y-auto divide-y divide-white/[0.04]">
+                        <div class="divide-y divide-white/[0.04]">
                             <Show
                                 when={displayedChampions().length > 0}
                                 fallback={
@@ -590,10 +603,31 @@ export const ArenaDraftView: Component<Props> = (props) => {
                                                 champ.championKey;
                                         return (
                                             <div
+                                                role="row"
+                                                tabindex={0}
+                                                onClick={() =>
+                                                    handleRowClick(
+                                                        champ.championKey,
+                                                    )
+                                                }
+                                                onKeyDown={(e) => {
+                                                    if (
+                                                        e.key === "Enter" ||
+                                                        e.key === " "
+                                                    ) {
+                                                        e.preventDefault();
+                                                        handleRowClick(
+                                                            champ.championKey,
+                                                        );
+                                                    }
+                                                }}
                                                 class={cn(
-                                                    "px-3.5 py-2 flex items-center gap-3 transition-colors group",
+                                                    "px-3.5 py-2 grid items-center gap-3 transition-colors group cursor-pointer outline-none focus-visible:bg-[#171A23]",
+                                                    hasSynergyContext()
+                                                        ? ARENA_GRID_WITH_SYN
+                                                        : ARENA_GRID_NO_SYN,
                                                     isCurrentSelf()
-                                                        ? "bg-[#1E152B] border-l-2 border-l-violet-400"
+                                                        ? "bg-[#1E152B] shadow-[inset_3px_0_0_rgba(167,139,250,0.85)]"
                                                         : "hover:bg-[#171A23]",
                                                     champ.isUnowned &&
                                                         "opacity-50",
@@ -607,19 +641,11 @@ export const ArenaDraftView: Component<Props> = (props) => {
                                                         ),
                                                 }}
                                             >
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleRowClick(
-                                                            champ.championKey,
-                                                        )
-                                                    }
-                                                    class="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
-                                                >
-                                                    <span class="w-6 text-xs text-zinc-500 tabular-nums shrink-0 text-right">
-                                                        {idx() + 1}
-                                                    </span>
+                                                <span class="text-xs text-zinc-500 tabular-nums text-right">
+                                                    {idx() + 1}
+                                                </span>
 
+                                                <div class="flex items-center gap-2.5 min-w-0">
                                                     <div class="relative shrink-0">
                                                         <ChampionIcon
                                                             championKey={
@@ -715,83 +741,76 @@ export const ArenaDraftView: Component<Props> = (props) => {
                                                             </div>
                                                         </Show>
                                                     </div>
+                                                </div>
 
-                                                    <Show
-                                                        when={hasSynergyContext()}
-                                                    >
-                                                        <div class="w-[62px] text-right tabular-nums shrink-0">
-                                                            <Show
-                                                                when={
-                                                                    champ.synergyDelta !==
-                                                                    null
-                                                                }
-                                                                fallback={
-                                                                    <span class="text-xs text-zinc-600">
-                                                                        —
-                                                                    </span>
-                                                                }
-                                                            >
-                                                                <span
-                                                                    class={cn(
-                                                                        "text-xs font-semibold",
-                                                                        getArenaSynergyDeltaClass(
-                                                                            champ.synergyDelta,
-                                                                        ),
-                                                                    )}
-                                                                >
-                                                                    {formatSignedDeltaPct(
-                                                                        champ.synergyDelta!,
-                                                                    )}
+                                                <Show
+                                                    when={hasSynergyContext()}
+                                                >
+                                                    <div class="text-right tabular-nums">
+                                                        <Show
+                                                            when={
+                                                                champ.synergyDelta !==
+                                                                null
+                                                            }
+                                                            fallback={
+                                                                <span class="text-xs text-zinc-600">
+                                                                    —
                                                                 </span>
-                                                            </Show>
-                                                        </div>
-                                                    </Show>
+                                                            }
+                                                        >
+                                                            <span
+                                                                class={cn(
+                                                                    "text-xs font-semibold",
+                                                                    getArenaSynergyDeltaClass(
+                                                                        champ.synergyDelta,
+                                                                    ),
+                                                                )}
+                                                            >
+                                                                {formatSignedDeltaPct(
+                                                                    champ.synergyDelta!,
+                                                                )}
+                                                            </span>
+                                                        </Show>
+                                                    </div>
+                                                </Show>
 
-                                                    <span
-                                                        class={cn(
-                                                            "w-[74px] text-right text-[13px] font-semibold tabular-nums shrink-0",
-                                                            getWrClass(
-                                                                champ.winrate,
-                                                            ),
-                                                        )}
-                                                    >
-                                                        {formatPct(
+                                                <span
+                                                    class={cn(
+                                                        "text-right text-[13px] font-semibold tabular-nums",
+                                                        getWrClass(
                                                             champ.winrate,
-                                                        )}
-                                                    </span>
+                                                        ),
+                                                    )}
+                                                >
+                                                    {formatPct(champ.winrate)}
+                                                </span>
 
-                                                    <span class="hidden sm:block w-[58px] text-right text-xs text-zinc-300 tabular-nums shrink-0">
-                                                        {formatPct(
-                                                            champ.firstPlaceRate,
-                                                        )}
-                                                    </span>
+                                                <span class="hidden sm:block text-right text-xs text-zinc-300 tabular-nums">
+                                                    {formatPct(
+                                                        champ.firstPlaceRate,
+                                                    )}
+                                                </span>
 
-                                                    <span class="hidden sm:block w-[54px] text-right text-xs text-zinc-400 tabular-nums shrink-0">
-                                                        #
-                                                        {champ.avgPlacement.toFixed(
-                                                            2,
-                                                        )}
-                                                    </span>
+                                                <span class="hidden sm:block text-right text-xs text-zinc-400 tabular-nums">
+                                                    #
+                                                    {champ.avgPlacement.toFixed(
+                                                        2,
+                                                    )}
+                                                </span>
 
-                                                    <span class="hidden md:block w-[92px] text-right text-[11px] text-zinc-400 tabular-nums shrink-0 whitespace-nowrap">
-                                                        {formatPct(
-                                                            champ.pickrate,
-                                                        )}{" "}
-                                                        /{" "}
-                                                        {formatPct(
-                                                            champ.banrate,
-                                                        )}
-                                                    </span>
-                                                </button>
+                                                <span class="hidden md:block text-right text-xs text-zinc-400 tabular-nums whitespace-nowrap">
+                                                    {formatPct(champ.pickrate)}
+                                                </span>
 
                                                 <button
                                                     type="button"
-                                                    onClick={() =>
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
                                                         openBuildsForChampion(
                                                             champ.championKey,
-                                                        )
-                                                    }
-                                                    class="w-[70px] h-7 inline-flex items-center justify-center gap-1 rounded-md bg-[#171A23] hover:bg-[#1E152B] border border-white/[0.08] hover:border-violet-400/40 text-[11px] font-medium text-zinc-300 hover:text-violet-200 transition-colors cursor-pointer shrink-0"
+                                                        );
+                                                    }}
+                                                    class="w-full h-7 inline-flex items-center justify-center gap-1 rounded-md bg-[#171A23] hover:bg-[#1E152B] border border-white/[0.08] hover:border-violet-400/40 text-[11px] font-medium text-zinc-300 hover:text-violet-200 transition-colors cursor-pointer"
                                                 >
                                                     <span>Build</span>
                                                     <Icon

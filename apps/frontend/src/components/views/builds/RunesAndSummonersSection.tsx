@@ -22,7 +22,11 @@ import {
     findMatchingSummonerIndex,
 } from "../../../utils/liveBuildMatch";
 import { cn } from "../../../utils/style";
-import { RuneRichTooltipContent } from "../../common/RichGameTooltips";
+import {
+    RuneRichTooltipContent,
+    SummonerSpellRichTooltipContent,
+    resolveSummonerSpellTooltipMeta,
+} from "../../common/RichGameTooltips";
 // eslint-disable-next-line
 tooltip;
 
@@ -289,6 +293,22 @@ export function RunesAndSummonersSection(props: Props) {
     const spellMetaById = (spellId: string) =>
         props.staticGameData?.summonerSpells?.[spellId];
 
+    const renderSummonerSpellRichTooltip = (spellId: string) => {
+        const resolved = resolveSummonerSpellTooltipMeta(
+            spellId,
+            spellMetaById(spellId),
+        );
+        return (
+            <SummonerSpellRichTooltipContent
+                name={resolved.name}
+                icon={resolved.icon}
+                ddragonVersion={ddragonVersion()}
+                cooldownBurn={resolved.cooldownBurn}
+                description={resolved.description}
+            />
+        );
+    };
+
     const resolveShardMeta = (shardId: number) =>
         props.staticGameData?.statShards?.[String(shardId)] ??
         FALLBACK_SHARDS[shardId];
@@ -513,26 +533,29 @@ export function RunesAndSummonersSection(props: Props) {
                                                     >
                                                         {(spellId) => {
                                                             const meta = () =>
-                                                                spellMetaById(
+                                                                resolveSummonerSpellTooltipMeta(
                                                                     spellId,
+                                                                    spellMetaById(
+                                                                        spellId,
+                                                                    ),
                                                                 );
                                                             return (
                                                                 <DdragonAssetIcon
                                                                     src={
                                                                         meta()
-                                                                            ?.icon
-                                                                            ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
+                                                                            .icon &&
+                                                                        ddragonVersion()
+                                                                            ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta().icon}`
                                                                             : ""
                                                                     }
                                                                     alt={
                                                                         meta()
-                                                                            ?.name ??
-                                                                        spellId
+                                                                            .name
                                                                     }
-                                                                    tooltipText={
-                                                                        meta()
-                                                                            ?.name ??
-                                                                        `Spell ${spellId}`
+                                                                    richContent={() =>
+                                                                        renderSummonerSpellRichTooltip(
+                                                                            spellId,
+                                                                        )
                                                                     }
                                                                     fallbackLabel="S"
                                                                     sizeClass="w-7 h-7 rounded-md border border-white/[0.11] bg-[#090A0E]"
@@ -658,23 +681,28 @@ export function RunesAndSummonersSection(props: Props) {
                                                 <For each={liveEquippedSpellIds()}>
                                                     {(spellId) => {
                                                         const meta = () =>
-                                                            spellMetaById(
+                                                            resolveSummonerSpellTooltipMeta(
                                                                 spellId,
+                                                                spellMetaById(
+                                                                    spellId,
+                                                                ),
                                                             );
                                                         return (
                                                             <DdragonAssetIcon
                                                                 src={
-                                                                    meta()?.icon
-                                                                        ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
+                                                                    meta()
+                                                                        .icon &&
+                                                                    ddragonVersion()
+                                                                        ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta().icon}`
                                                                         : ""
                                                                 }
                                                                 alt={
-                                                                    meta()?.name ??
-                                                                    spellId
+                                                                    meta().name
                                                                 }
-                                                                tooltipText={
-                                                                    meta()?.name ??
-                                                                    `Spell ${spellId}`
+                                                                richContent={() =>
+                                                                    renderSummonerSpellRichTooltip(
+                                                                        spellId,
+                                                                    )
                                                                 }
                                                                 fallbackLabel="S"
                                                                 sizeClass="w-7 h-7 rounded-md border border-white/[0.11] bg-[#090A0E]"
@@ -724,26 +752,29 @@ export function RunesAndSummonersSection(props: Props) {
                                                             {(spellId) => {
                                                                 const meta =
                                                                     () =>
-                                                                        spellMetaById(
+                                                                        resolveSummonerSpellTooltipMeta(
                                                                             spellId,
+                                                                            spellMetaById(
+                                                                                spellId,
+                                                                            ),
                                                                         );
                                                                 return (
                                                                     <DdragonAssetIcon
                                                                         src={
                                                                             meta()
-                                                                                ?.icon
-                                                                                ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta()!.icon}`
+                                                                                .icon &&
+                                                                            ddragonVersion()
+                                                                                ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion()}/img/spell/${meta().icon}`
                                                                                 : ""
                                                                         }
                                                                         alt={
                                                                             meta()
-                                                                                ?.name ??
-                                                                            spellId
+                                                                                .name
                                                                         }
-                                                                        tooltipText={
-                                                                            meta()
-                                                                                ?.name ??
-                                                                            `Spell ${spellId}`
+                                                                        richContent={() =>
+                                                                            renderSummonerSpellRichTooltip(
+                                                                                spellId,
+                                                                            )
                                                                         }
                                                                         fallbackLabel="S"
                                                                         sizeClass="w-7 h-7 rounded-md border border-white/[0.11] bg-[#090A0E]"

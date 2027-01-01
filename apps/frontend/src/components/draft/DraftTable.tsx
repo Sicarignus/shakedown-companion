@@ -40,11 +40,7 @@ import {
     toSingleAccountAggregatedMastery,
     type MasteryComfortResult,
 } from "../../utils/masteryComfort";
-import {
-    formatPercentage,
-    formatRating,
-    getRatingClass,
-} from "../../utils/rating";
+import { formatPercentage } from "../../utils/rating";
 import { championMatchesSearch } from "../../utils/search";
 import { getLowPatchSampleStabilizeInfo } from "../../utils/stabilize";
 import { cn } from "../../utils/style";
@@ -188,10 +184,6 @@ export default function DraftTable(props: DraftTableProps) {
         }
 
         filtered = filtered.filter((s) => !allBans().has(s.championKey));
-
-        if (config.unownedPlacement === "hidden") {
-            filtered = filtered.filter((s) => ownsChampion(s.championKey));
-        }
 
         return filtered;
     });
@@ -427,35 +419,6 @@ export default function DraftTable(props: DraftTableProps) {
             header: "Pickrate",
             accessorFn: (suggestion) => suggestion.pickratePct ?? 0,
         },
-        ...(config.showAdvancedWinrates
-            ? ([
-                  {
-                      id: "advChampions",
-                      header: "Base",
-                      accessorFn: (suggestion) =>
-                          suggestion.draftResult.allyChampionRating.totalRating,
-                  },
-                  {
-                      id: "advMatchups",
-                      header: "MU",
-                      accessorFn: (suggestion) =>
-                          suggestion.draftResult.matchupRating.totalRating,
-                  },
-                  {
-                      id: "advDuos",
-                      header: "Duos",
-                      accessorFn: (suggestion) =>
-                          suggestion.draftResult.allyDuoRating.totalRating,
-                  },
-                  {
-                      id: "advBlind",
-                      header: "Blind",
-                      accessorFn: (suggestion) =>
-                          suggestion.draftResult.allyBlindPickRating -
-                          suggestion.draftResult.enemyBlindPickRating,
-                  },
-              ] as ColumnDef<Suggestion>[])
-            : []),
         {
             id: "draftScore",
             header: "Draft Score",
@@ -515,9 +478,7 @@ export default function DraftTable(props: DraftTableProps) {
             : 0;
 
     const gridTemplateColumns = () =>
-        config.showAdvancedWinrates
-            ? "48px minmax(190px, 1.4fr) 92px 84px 68px 68px 68px 68px 176px 36px"
-            : "48px minmax(190px, 1.4fr) 92px 84px 176px 36px";
+        "48px minmax(190px, 1.4fr) 104px 100px 172px 36px";
 
     function pick(row: Row<Suggestion>, e: MouseEvent | KeyboardEvent) {
         if (!selection.team) {
@@ -631,13 +592,7 @@ export default function DraftTable(props: DraftTableProps) {
                 ref={scrollEl}
                 class="flex-1 min-h-0 rounded-xl border border-white/[0.06] bg-[#101218] overflow-auto [overflow-anchor:none]"
             >
-                <div
-                    class={
-                        config.showAdvancedWinrates
-                            ? "min-w-[898px]"
-                            : "min-w-[626px]"
-                    }
-                >
+                <div class="min-w-[650px]">
                     {/* Sticky Grid Header */}
                     <div
                         role="row"
@@ -695,7 +650,7 @@ export default function DraftTable(props: DraftTableProps) {
                             type="button"
                             onClick={() => toggleColumnSort("winrate")}
                             class={cn(
-                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors",
+                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors whitespace-nowrap",
                                 getSortIndicator("winrate")
                                     ? "text-gray-100"
                                     : "text-zinc-400 hover:text-zinc-200",
@@ -703,20 +658,23 @@ export default function DraftTable(props: DraftTableProps) {
                         >
                             <Show when={getSortIndicator("winrate")}>
                                 {(arrow) => (
-                                    <span class="text-[10px] leading-none">
+                                    <span class="text-[10px] leading-none shrink-0">
                                         {arrow()}
                                     </span>
                                 )}
                             </Show>
+                            <InfoTooltip
+                                class="shrink-0"
+                                content="Raw observed winrate of this champion in this role on the active dataset, before tier normalization, pickrate weighting, or draft context."
+                            />
                             <span>Base WR</span>
-                            <InfoTooltip content="Raw observed winrate of this champion in this role on the active dataset, before tier normalization, pickrate weighting, or draft context." />
                         </button>
 
                         <button
                             type="button"
                             onClick={() => toggleColumnSort("pickrate")}
                             class={cn(
-                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors",
+                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors whitespace-nowrap",
                                 getSortIndicator("pickrate")
                                     ? "text-gray-100"
                                     : "text-zinc-400 hover:text-zinc-200",
@@ -724,57 +682,23 @@ export default function DraftTable(props: DraftTableProps) {
                         >
                             <Show when={getSortIndicator("pickrate")}>
                                 {(arrow) => (
-                                    <span class="text-[10px] leading-none">
+                                    <span class="text-[10px] leading-none shrink-0">
                                         {arrow()}
                                     </span>
                                 )}
                             </Show>
+                            <InfoTooltip
+                                class="shrink-0"
+                                content="Match pickrate of this champion in this role on the current patch (extreme < 0.25% off-meta picks receive gentle statistical shrinkage)."
+                            />
                             <span>Pickrate</span>
-                            <InfoTooltip content="Match pickrate of this champion in this role on the current patch (extreme < 0.25% off-meta picks receive gentle statistical shrinkage)." />
                         </button>
-
-                        <Show when={config.showAdvancedWinrates}>
-                            <Index
-                                each={[
-                                    { id: "advChampions", label: "Base" },
-                                    { id: "advMatchups", label: "MU" },
-                                    { id: "advDuos", label: "Duos" },
-                                    { id: "advBlind", label: "Blind" },
-                                ]}
-                            >
-                                {(advCol) => (
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            toggleColumnSort(advCol().id)
-                                        }
-                                        class={cn(
-                                            "flex items-center justify-end gap-1 px-1.5 h-full text-right transition-colors",
-                                            getSortIndicator(advCol().id)
-                                                ? "text-gray-100"
-                                                : "text-zinc-400 hover:text-zinc-200",
-                                        )}
-                                    >
-                                        <Show
-                                            when={getSortIndicator(advCol().id)}
-                                        >
-                                            {(arrow) => (
-                                                <span class="text-[10px] leading-none">
-                                                    {arrow()}
-                                                </span>
-                                            )}
-                                        </Show>
-                                        <span>{advCol().label}</span>
-                                    </button>
-                                )}
-                            </Index>
-                        </Show>
 
                         <button
                             type="button"
                             onClick={() => toggleColumnSort("draftScore")}
                             class={cn(
-                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors",
+                                "flex items-center justify-end gap-1 px-2 h-full text-right transition-colors whitespace-nowrap",
                                 getSortIndicator("draftScore")
                                     ? "text-gray-100"
                                     : "text-zinc-400 hover:text-zinc-200",
@@ -782,13 +706,16 @@ export default function DraftTable(props: DraftTableProps) {
                         >
                             <Show when={getSortIndicator("draftScore")}>
                                 {(arrow) => (
-                                    <span class="text-[10px] leading-none">
+                                    <span class="text-[10px] leading-none shrink-0">
                                         {arrow()}
                                     </span>
                                 )}
                             </Show>
+                            <InfoTooltip
+                                class="shrink-0"
+                                content="Tier-normalized Draft Score (50.00 = neutral tier average) plus active SR Mastery Comfort bonus. Click › to expand full score, mastery, matchup & synergy breakdown."
+                            />
                             <span>Draft Score</span>
-                            <InfoTooltip content="Tier-normalized Draft Score (50.00 = neutral tier average) plus active SR Mastery Comfort bonus. Click › to expand full score, mastery, matchup & synergy breakdown." />
                         </button>
 
                         <div />
@@ -1017,49 +944,7 @@ export default function DraftTable(props: DraftTableProps) {
                                                         %
                                                     </div>
 
-                                                    {/* Optional Advanced Score Columns */}
-                                                    <Show
-                                                        when={
-                                                            config.showAdvancedWinrates
-                                                        }
-                                                    >
-                                                        <Index
-                                                            each={[
-                                                                s().draftResult
-                                                                    .allyChampionRating
-                                                                    .totalRating,
-                                                                s().draftResult
-                                                                    .matchupRating
-                                                                    .totalRating,
-                                                                s().draftResult
-                                                                    .allyDuoRating
-                                                                    .totalRating,
-                                                                s().draftResult
-                                                                    .allyBlindPickRating -
-                                                                    s()
-                                                                        .draftResult
-                                                                        .enemyBlindPickRating,
-                                                            ]}
-                                                        >
-                                                            {(ratingVal) => (
-                                                                <div
-                                                                    class={cn(
-                                                                        "px-1.5 text-right text-xs tabular-nums",
-                                                                        getRatingClass(
-                                                                            ratingVal(),
-                                                                        ),
-                                                                    )}
-                                                                >
-                                                                    {formatRating(
-                                                                        ratingVal(),
-                                                                    )}
-                                                                    %
-                                                                </div>
-                                                            )}
-                                                        </Index>
-                                                    </Show>
-
-                                                    {/* 5. Draft Score (176px) */}
+                                                    {/* 5. Draft Score (172px) */}
                                                     <div class="px-2 flex items-baseline justify-end gap-1.5 tabular-nums">
                                                         <Show
                                                             when={
@@ -1192,6 +1077,9 @@ export default function DraftTable(props: DraftTableProps) {
                                                                 "teammate"
                                                                     ? src.riotId
                                                                     : undefined,
+                                                            showMuteToggle:
+                                                                src.kind ===
+                                                                "self",
                                                         };
                                                     })()}
                                                 />

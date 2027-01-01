@@ -617,18 +617,11 @@ describe("Arena frontend utilities", () => {
             entries: many,
             bannedKeys: eighteenBans,
             ownedChampions: new Set(),
-            unownedPlacement: "hidden",
+            unownedPlacement: "bottom",
         });
         expect(afterBans.map((e) => e.championKey)).toEqual(["19", "20"]);
 
         const owned = new Set(["875"]); // Garen (86) unowned, Sett (875) owned
-        const hidden = filterAndOrderArenaSuggestions({
-            entries,
-            ownedChampions: owned,
-            unownedPlacement: "hidden",
-        });
-        expect(hidden.map((e) => e.championKey)).toEqual(["875"]);
-
         const bottom = filterAndOrderArenaSuggestions({
             entries,
             ownedChampions: owned,

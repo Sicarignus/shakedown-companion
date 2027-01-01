@@ -1119,14 +1119,23 @@ const App: Component = () => {
                                     if (!open) setAnalysisPick(undefined);
                                 }}
                             >
-                                <ChampionDraftAnalysisDialog
-                                    championKey={analysisPick()!.championKey}
-                                    team={analysisPick()!.team}
-                                    openChampionDraftAnalysisModal={(
-                                        team,
-                                        championKey,
-                                    ) => setAnalysisPick({ team, championKey })}
-                                />
+                                <Show when={analysisPick()}>
+                                    {(pick) => (
+                                        <ChampionDraftAnalysisDialog
+                                            championKey={pick().championKey}
+                                            team={pick().team}
+                                            openChampionDraftAnalysisModal={(
+                                                team,
+                                                championKey,
+                                            ) =>
+                                                setAnalysisPick({
+                                                    team,
+                                                    championKey,
+                                                })
+                                            }
+                                        />
+                                    )}
+                                </Show>
                             </Dialog>
                             <div
                                 class={cn(

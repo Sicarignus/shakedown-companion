@@ -294,9 +294,7 @@ export function ScalingChart(props: Props) {
                         },
                         label: (item) => {
                             const val = Number(item.parsed.y ?? 50);
-                            const delta = val - 50;
-                            const sign = delta >= 0 ? "+" : "";
-                            return `Ally ${val.toFixed(2)}% (${sign}${delta.toFixed(2)}%)`;
+                            return `Ally ${val.toFixed(2)}%`;
                         },
                     },
                 },

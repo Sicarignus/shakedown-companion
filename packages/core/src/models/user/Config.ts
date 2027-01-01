@@ -1,6 +1,5 @@
 export const DraftTablePlacement = {
     Bottom: "bottom",
-    Hidden: "hidden",
     InPlace: "in-place",
 } as const;
 type DraftTablePlacement =
@@ -16,7 +15,6 @@ export type ShakedownConfig = {
     // DRAFT SUGGESTIONS
     showFavouritesAtTop: boolean;
     unownedPlacement: DraftTablePlacement;
-    showAdvancedWinrates: boolean;
     masteryComfortEnabled: boolean;
     language: string;
 

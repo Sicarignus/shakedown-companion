@@ -770,12 +770,17 @@ export function buildSummonerSpellsMap(
         const numericKey = String(spell.key).trim();
         if (!numericKey) continue;
         const spellId = spell.id ?? rawId;
-        result[numericKey] = {
+        const description = normalizeDDragonMarkup(spell.description);
+        const cooldownBurn = normalizeBurnStat(spell.cooldownBurn);
+        const entry: StaticSummonerSpell = {
             key: numericKey,
             id: spellId,
             name: spell.name,
             icon: spell.image?.full ?? `${spellId}.png`,
         };
+        if (description) entry.description = description;
+        if (cooldownBurn) entry.cooldownBurn = cooldownBurn;
+        result[numericKey] = entry;
     }
     return result;
 }

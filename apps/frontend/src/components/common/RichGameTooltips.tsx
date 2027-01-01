@@ -2,8 +2,11 @@ import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { Icon } from "solid-heroicons";
 import { check } from "solid-heroicons/solid-mini";
 import { evaluateItemRecipe } from "@shakedown/core/src/builds/itemBuilds";
-import type { StaticItemMeta } from "@shakedown/core/src/builds/types";
-import type { AbilitySlot } from "@shakedown/core/src/builds/types";
+import type {
+    AbilitySlot,
+    StaticItemMeta,
+    StaticSummonerSpell,
+} from "@shakedown/core/src/builds/types";
 import {
     renderDDragonMarkup,
     splitItemStatsAndBody,
@@ -496,6 +499,161 @@ export function ArenaAugmentRichTooltipContent(props: {
                             </span>
                         )}
                     </For>
+                </div>
+            </Show>
+        </div>
+    );
+}
+
+type FallbackSummonerSpellEntry = {
+    name: string;
+    icon: string;
+    cooldownBurn: string;
+    description: string;
+};
+
+export const FALLBACK_SUMMONER_SPELLS: Readonly<
+    Record<string, FallbackSummonerSpellEntry>
+> = {
+    "1": {
+        name: "Cleanse",
+        icon: "SummonerBoost.png",
+        cooldownBurn: "240",
+        description:
+            "Removes all disables (excluding suppression and airborne) and summoner spell debuffs affecting your champion and grants 75% Tenacity for 3 seconds.",
+    },
+    "3": {
+        name: "Exhaust",
+        icon: "SummonerExhaust.png",
+        cooldownBurn: "240",
+        description:
+            "Slows an enemy champion by 40% and reduces the damage they deal by 35% for 3 seconds.",
+    },
+    "4": {
+        name: "Flash",
+        icon: "SummonerFlash.png",
+        cooldownBurn: "300",
+        description:
+            "Teleports your champion a short distance toward your cursor's location.",
+    },
+    "6": {
+        name: "Ghost",
+        icon: "SummonerHaste.png",
+        cooldownBurn: "240",
+        description:
+            "Your champion can move through units and gains 24–48% Move Speed (based on level) for 10 seconds.",
+    },
+    "7": {
+        name: "Heal",
+        icon: "SummonerHeal.png",
+        cooldownBurn: "240",
+        description:
+            "Restores 80–318 Health (based on level) and grants 30% Move Speed for 1 second to you and a targeted allied champion.",
+    },
+    "11": {
+        name: "Smite",
+        icon: "SummonerSmite.png",
+        cooldownBurn: "15",
+        description:
+            "Deals true damage to a target monster or minion. Uses a charge system (90s recharge per charge, up to 2 charges) and upgrades as your jungle pet grows.",
+    },
+    "12": {
+        name: "Teleport",
+        icon: "SummonerTeleport.png",
+        cooldownBurn: "300",
+        description:
+            "After channeling briefly, teleports your champion to an allied structure, minion, or ward.",
+    },
+    "13": {
+        name: "Clarity",
+        icon: "SummonerMana.png",
+        cooldownBurn: "240",
+        description:
+            "Restores 50% of your champion's maximum Mana and 25% of maximum Mana to nearby allies.",
+    },
+    "14": {
+        name: "Ignite",
+        icon: "SummonerDot.png",
+        cooldownBurn: "180",
+        description:
+            "Sets an enemy champion aflame, dealing true damage over 5 seconds, granting vision of the target, and applying Grievous Wounds.",
+    },
+    "21": {
+        name: "Barrier",
+        icon: "SummonerBarrier.png",
+        cooldownBurn: "180",
+        description:
+            "Shields your champion for 120–480 (based on level) for 2.5 seconds.",
+    },
+    "32": {
+        name: "Mark",
+        icon: "SummonerSnowball.png",
+        cooldownBurn: "80",
+        description:
+            "Throw a snowball in a straight line at your enemies. If it hits, it marks them, deals true damage, grants True Sight, and lets you recast Dash to travel to the target.",
+    },
+};
+
+export function resolveSummonerSpellTooltipMeta(
+    spellId: string,
+    liveMeta?: StaticSummonerSpell,
+) {
+    const fallback = FALLBACK_SUMMONER_SPELLS[spellId];
+    return {
+        name: liveMeta?.name ?? fallback?.name ?? `Spell ${spellId}`,
+        icon: liveMeta?.icon ?? fallback?.icon ?? "",
+        cooldownBurn: liveMeta?.cooldownBurn ?? fallback?.cooldownBurn,
+        description: liveMeta?.description ?? fallback?.description,
+    };
+}
+
+export function SummonerSpellRichTooltipContent(props: {
+    name: string;
+    icon?: string;
+    ddragonVersion: string;
+    cooldownBurn?: string;
+    description?: string;
+}) {
+    const iconUrl = () => {
+        if (!props.ddragonVersion || !props.icon) return "";
+        return `https://ddragon.leagueoflegends.com/cdn/${props.ddragonVersion}/img/spell/${props.icon}`;
+    };
+
+    const showCooldown = () => isMeaningfulStatText(props.cooldownBurn);
+
+    return (
+        <div class="flex flex-col gap-1.5 min-w-[200px] max-w-[320px] text-xs font-body">
+            <div class="flex items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2 min-w-0">
+                    <Show
+                        when={iconUrl()}
+                        fallback={
+                            <div class="w-7 h-7 rounded-md border border-white/20 bg-neutral-950 flex items-center justify-center text-[11px] font-bold text-neutral-200 shrink-0">
+                                {props.name.slice(0, 1).toUpperCase()}
+                            </div>
+                        }
+                    >
+                        <img
+                            src={iconUrl()}
+                            alt={props.name}
+                            class="w-7 h-7 rounded-md border border-white/20 bg-neutral-950 shrink-0"
+                        />
+                    </Show>
+                    <span class="font-semibold text-[13px] text-neutral-100 leading-tight truncate">
+                        {props.name}
+                    </span>
+                </div>
+
+                <Show when={showCooldown()}>
+                    <span class="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 text-[10px] font-semibold tabular-nums text-zinc-200 leading-none shrink-0">
+                        {props.cooldownBurn}s CD
+                    </span>
+                </Show>
+            </div>
+
+            <Show when={props.description}>
+                <div class="border-t border-white/10 pt-1.5 text-[11px] leading-relaxed text-neutral-300">
+                    {renderDDragonMarkup(props.description)}
                 </div>
             </Show>
         </div>

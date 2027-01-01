@@ -204,6 +204,8 @@ export type StaticSummonerSpell = {
     id: string;
     name: string;
     icon: string;
+    description?: string;
+    cooldownBurn?: string;
 };
 
 export type ItemBuildsDataset = {

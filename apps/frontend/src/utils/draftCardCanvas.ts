@@ -37,7 +37,6 @@ import {
     SCALING_BUCKET_SHORT_LABELS,
     type ScalingBadgeTone,
     analyzeScalingCurve,
-    formatScalingPhaseLabels,
 } from "./scalingCurve";
 import { formatPatch } from "./strings";
 
@@ -791,7 +790,6 @@ async function renderDraftCardCanvas(
 
     const tempo = scalingCurve.tempoCallout;
     const scalingSummary = analyzeScalingCurve(scalingCurve);
-    const phaseLabels = formatScalingPhaseLabels();
     const hasCurve = scalingCurve.points.some(
         (p) => p.allyValidCount > 0 || p.enemyValidCount > 0,
     );
@@ -857,67 +855,9 @@ async function renderDraftCardCanvas(
         afterTitleX += bw + 10;
     }
 
-    // Right-aligned Early / Mid / Late stats (measure first so headline truncates cleanly)
-    let phaseStripLeftX = padX + contentW - 18;
-    if (hasCurve) {
-        const phases = [
-            { label: `${phaseLabels.early} `, val: tempo.earlyDeltaPct },
-            { label: `${phaseLabels.mid} `, val: tempo.midDeltaPct },
-            { label: `${phaseLabels.late} `, val: tempo.lateDeltaPct },
-        ];
-        const parts: { text: string; color: string; font: string; width: number }[] = [];
-        for (let idx = 0; idx < phases.length; idx++) {
-            const ph = phases[idx]!;
-            if (idx > 0) {
-                const f = `500 12px ${FONT_SANS}`;
-                ctx.font = f;
-                const sep = " · ";
-                parts.push({
-                    text: sep,
-                    color: "#3F3F46",
-                    font: f,
-                    width: ctx.measureText(sep).width,
-                });
-            }
-            const labelFont = `500 12px ${FONT_SANS}`;
-            ctx.font = labelFont;
-            parts.push({
-                text: ph.label,
-                color: "#9CA3AF",
-                font: labelFont,
-                width: ctx.measureText(ph.label).width,
-            });
-            const valFont = `600 12px ${FONT_SANS}`;
-            ctx.font = valFont;
-            const vStr = `${formatSignedDelta(ph.val, 1)}%`;
-            const vColor =
-                Math.abs(ph.val) < 0.35
-                    ? "#D4D4D8"
-                    : ph.val > 0
-                      ? "#60A5FA"
-                      : "#F87171";
-            parts.push({
-                text: vStr,
-                color: vColor,
-                font: valFont,
-                width: ctx.measureText(vStr).width,
-            });
-        }
-        const totalStripW = parts.reduce((acc, p) => acc + p.width, 0);
-        let sx = padX + contentW - 18 - totalStripW;
-        phaseStripLeftX = sx - 16;
-        ctx.textAlign = "left";
-        for (const part of parts) {
-            ctx.font = part.font;
-            ctx.fillStyle = part.color;
-            ctx.fillText(part.text, sx, curveHeaderMidY);
-            sx += part.width;
-        }
-    }
-
     if (hasCurve && tempo.headline) {
         const headlineX = afterTitleX;
-        const maxHeadlineW = phaseStripLeftX - headlineX;
+        const maxHeadlineW = padX + contentW - 18 - headlineX;
         if (maxHeadlineW > 70) {
             ctx.textAlign = "left";
             ctx.fillStyle = "#9CA3AF";

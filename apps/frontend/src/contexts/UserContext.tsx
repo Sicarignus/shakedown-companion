@@ -25,7 +25,6 @@ const DEFAULT_CONFIG: ShakedownConfig = {
     // UI
     showFavouritesAtTop: false,
     unownedPlacement: "bottom",
-    showAdvancedWinrates: false,
     masteryComfortEnabled: true,
     language: "en_US",
 
@@ -87,6 +86,7 @@ function createConfig() {
     delete cleanedInitialConfig.customCurve;
     delete cleanedInitialConfig.riotApiKey;
     delete cleanedInitialConfig.masteryComfortPreset;
+    delete cleanedInitialConfig.showAdvancedWinrates;
 
     const savedVersion =
         typeof partialInitialConfig.configVersion === "number"
@@ -115,6 +115,11 @@ function createConfig() {
                 ? true
                 : true;
 
+    const migratedUnownedPlacement: ShakedownConfig["unownedPlacement"] =
+        partialInitialConfig.unownedPlacement === "in-place"
+            ? "in-place"
+            : "bottom";
+
     const [config, setConfig] = createStore<ShakedownConfig>({
         ...DEFAULT_CONFIG,
         ...cleanedInitialConfig,
@@ -124,6 +129,7 @@ function createConfig() {
         analyzeHovers: true,
         language: "en_US",
         showFavouritesAtTop: migratedShowFavouritesAtTop,
+        unownedPlacement: migratedUnownedPlacement,
         masteryComfortEnabled: migratedMasteryComfortEnabled,
         minPickratePct: migratedMinPickrate,
     });

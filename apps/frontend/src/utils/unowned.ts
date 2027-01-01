@@ -28,12 +28,6 @@ export function applyUnownedPlacement<T extends { championKey: string }>(
         return items.map((item) => ({ ...item, isUnowned: false }));
     }
 
-    if (placement === "hidden") {
-        return items
-            .filter((item) => ownedChampions.has(item.championKey))
-            .map((item) => ({ ...item, isUnowned: false }));
-    }
-
     if (placement === "bottom") {
         const owned: (T & { isUnowned: boolean })[] = [];
         const unowned: (T & { isUnowned: boolean })[] = [];

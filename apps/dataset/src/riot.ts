@@ -136,6 +136,8 @@ export type RiotSummonerSpell = {
     id?: string;
     name: string;
     key: string;
+    description?: string;
+    cooldownBurn?: string;
     modes?: string[];
     image?: {
         full: string;

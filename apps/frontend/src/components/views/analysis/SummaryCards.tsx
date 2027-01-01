@@ -1,24 +1,10 @@
 import { Icon } from "solid-heroicons";
-import {
-    arrowsRightLeft,
-    users,
-    user,
-    presentationChartLine,
-    exclamationTriangle,
-} from "solid-heroicons/solid";
+import { Show } from "solid-js";
 import { JSX } from "solid-js/jsx-runtime";
 import { Team } from "@shakedown/core/src/models/Team";
 import { tooltip } from "../../../directives/tooltip";
-import { RatingText } from "../../common/RatingText";
-import {
-    ScoreBreakdownTooltip,
-    getSlotScoreBreakdown,
-} from "../../common/ScoreBreakdownTooltip";
-import { Component, Show } from "solid-js";
-import { capitalize } from "../../../utils/strings";
-import { useDraftAnalysis } from "../../../contexts/DraftAnalysisContext";
-import { useDataset } from "../../../contexts/DatasetContext";
 import { cn } from "../../../utils/style";
+import { RatingText } from "../../common/RatingText";
 // eslint-disable-next-line
 tooltip;
 
@@ -79,120 +65,5 @@ export const SummaryCard = (
                 </div>
             </div>
         </a>
-    );
-};
-
-type ChampionSummaryCardProps = {
-    championKey: string;
-    team: Team;
-} & JSX.HTMLAttributes<HTMLDivElement>;
-
-export const ChampionSummaryCards: Component<ChampionSummaryCardProps> = (
-    props,
-) => {
-    const { dataset } = useDataset();
-    const { allyDraftAnalysis, opponentDraftAnalysis } = useDraftAnalysis();
-
-    const draftResult = () =>
-        props.team === "ally" ? allyDraftAnalysis() : opponentDraftAnalysis();
-
-    const name = () => dataset()!.championData[props.championKey].name;
-
-    const slotBreakdown = () => {
-        const result = draftResult();
-        if (!result) return undefined;
-        return getSlotScoreBreakdown(result, props.championKey);
-    };
-
-    const baseChampionRating = () => slotBreakdown()?.baseRating ?? 0;
-    const duoRating = () => slotBreakdown()?.duoRating ?? 0;
-    const matchupRating = () => slotBreakdown()?.matchupRating ?? 0;
-    const blindPickRating = () => slotBreakdown()?.blindPickRating ?? 0;
-    const totalRating = () => slotBreakdown()?.totalRating ?? 0;
-
-    return (
-        <div
-            {...props}
-            class={cn(
-                "grid overflow-hidden rounded-lg bg-primary grid-cols-2 sm:grid-cols-5",
-                props.class,
-            )}
-        >
-            <SummaryCard
-                class="py-2!"
-                icon={user}
-                title="Champion"
-                rating={baseChampionRating()}
-                tooltip={
-                    <>
-                        {capitalize(name())} calibrated base Draft Score
-                    </>
-                }
-            />
-            <SummaryCard
-                class="py-2!"
-                icon={arrowsRightLeft}
-                title="Matchups"
-                rating={matchupRating()}
-                href="#matchup-champion-result"
-                tooltip={
-                    <>
-                        {capitalize(name())} Draft Score contribution from all{" "}
-                        {name()} matchups with opponent champions
-                    </>
-                }
-            />
-            <SummaryCard
-                class="py-2!"
-                icon={users}
-                title="Duos"
-                rating={duoRating()}
-                href="#duo-champion-result"
-                tooltip={
-                    <>
-                        {capitalize(name())} Draft Score contribution from all{" "}
-                        {name()} duos with ally champions
-                    </>
-                }
-            />
-            <SummaryCard
-                class="py-2!"
-                icon={exclamationTriangle}
-                title="Blind Pick"
-                rating={blindPickRating()}
-                tooltip={
-                    <>
-                        {capitalize(name())} blind-pick counter risk while the
-                        direct lane opponent is unpicked (drops to 50.00 / +0.00
-                        once locked in)
-                    </>
-                }
-            />
-            <SummaryCard
-                class="py-2!"
-                icon={presentationChartLine}
-                title="Draft Score"
-                rating={totalRating()}
-                tooltip={() => {
-                    const slot = slotBreakdown();
-                    if (slot) {
-                        return (
-                            <ScoreBreakdownTooltip
-                                draftScore={slot.draftScore}
-                                observedWinrate={slot.observedWinrate}
-                                breakdown={slot.breakdown}
-                                subtitle={`${capitalize(name())} draft contribution`}
-                            />
-                        );
-                    }
-                    return (
-                        <>
-                            {capitalize(name())} total Draft Score contribution
-                            in this draft
-                        </>
-                    );
-                }}
-            />
-        </div>
     );
 };

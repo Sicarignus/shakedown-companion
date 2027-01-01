@@ -18,10 +18,8 @@ import {
     on,
     Show,
 } from "solid-js";
-import { LOW_SAMPLE_PATCH_GAMES_THRESHOLD } from "@shakedown/core/src/builds/itemBuilds";
 import { formatSignedDelta } from "@shakedown/core/src/draft/analysis-view";
 import {
-    BanBreakdownPair,
     BanPrimaryDriver,
     BanRoleThreat,
     BanSuggestion,
@@ -44,10 +42,9 @@ import { ChampionIcon } from "../icons/ChampionIcon";
 import { RoleIcon } from "../icons/roles/RoleIcon";
 import { ChampionContextMenuContent } from "./ChampionContextMenu";
 import {
-    deltaTextClass,
-    DivergingDeltaBar,
-    LowSamplePill,
-} from "./DraftRowBreakdown";
+    ChampionDetailBreakdown,
+    type DetailPairItem,
+} from "./ChampionDetailBreakdown";
 // eslint-disable-next-line
 tooltip;
 
@@ -301,10 +298,6 @@ function BanRowBreakdown(props: {
     isAllyBanning: boolean;
     onRoleChange?: () => void;
 }) {
-    const { dataset } = useDataset();
-    const champName = (key: string) =>
-        dataset()?.championData[key]?.name ?? key;
-
     const [selectedRole, setSelectedRole] = createSignal<Role | undefined>(
         undefined,
     );
@@ -318,185 +311,64 @@ function BanRowBreakdown(props: {
         );
     });
 
-    const matchups = () => activeThreat().matchups ?? [];
-    const synergies = () => activeThreat().synergies ?? [];
-    const maxAbsPair = createMemo(() =>
-        Math.max(
-            0.35,
-            ...matchups().map((m) => Math.abs(m.deltaPct)),
-            ...synergies().map((s) => Math.abs(s.deltaPct)),
-        ),
+    const matchups = createMemo<DetailPairItem[]>(() =>
+        (activeThreat().matchups ?? []).map((m) => ({
+            championKey: m.championKey,
+            role: m.role,
+            delta: m.deltaPct,
+            games: m.games,
+            isDirectLane: m.isDirectLane,
+            isHovered: m.isHovered,
+        })),
     );
 
-    const summaryParts = () =>
-        buildBreakdownParts(activeThreat(), props.isAllyBanning);
+    const synergies = createMemo<DetailPairItem[]>(() =>
+        (activeThreat().synergies ?? []).map((s) => ({
+            championKey: s.championKey,
+            role: s.role,
+            delta: s.deltaPct,
+            games: s.games,
+        })),
+    );
 
-    const renderPairList = (
-        title: string,
-        items: BanBreakdownPair[],
-        emptyText: string,
-        showTags: boolean,
-    ) => (
-        <div class="bg-[#0C0E14] border border-white/[0.06] rounded-lg p-3.5 flex flex-col gap-2 min-w-0">
-            <div class="flex items-center justify-between text-xs font-medium text-zinc-400 pb-1.5 border-b border-white/[0.06]">
-                <span>{title}</span>
-                <span class="text-[11px] text-zinc-500 tabular-nums">
-                    {items.length}
-                </span>
-            </div>
-            <Show
-                when={items.length > 0}
-                fallback={
-                    <div class="py-2 text-xs text-zinc-500">{emptyText}</div>
-                }
-            >
-                <div class="flex flex-col divide-y divide-white/[0.05]">
-                    <For each={items}>
-                        {(item) => (
-                            <div class="flex items-center justify-between gap-3 py-1.5 min-w-0">
-                                <div class="flex items-center gap-2 min-w-0">
-                                    <RoleIcon
-                                        role={item.role}
-                                        class="w-3.5 h-3.5 text-zinc-400 shrink-0"
-                                    />
-                                    <ChampionIcon
-                                        championKey={item.championKey}
-                                        size={24}
-                                        class="rounded shrink-0"
-                                    />
-                                    <span class="text-[13px] font-medium text-gray-200 truncate">
-                                        {champName(item.championKey)}
-                                    </span>
-                                    <Show when={showTags && item.isDirectLane}>
-                                        <span class="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-medium leading-none text-zinc-300 shrink-0">
-                                            Lane
-                                        </span>
-                                    </Show>
-                                    <Show when={showTags && item.isHovered}>
-                                        <span class="px-1.5 py-0.5 rounded bg-amber-400/[0.08] text-[10px] font-medium leading-none text-amber-300/80 shrink-0">
-                                            Hover
-                                        </span>
-                                    </Show>
-                                    <Show
-                                        when={
-                                            item.games <
-                                            LOW_SAMPLE_PATCH_GAMES_THRESHOLD
-                                        }
-                                    >
-                                        <LowSamplePill />
-                                    </Show>
-                                </div>
-                                <div class="flex items-center gap-2.5 shrink-0">
-                                    <DivergingDeltaBar
-                                        delta={item.deltaPct}
-                                        maxAbs={maxAbsPair()}
-                                    />
-                                    <span
-                                        class={cn(
-                                            "w-14 text-right text-xs font-semibold tabular-nums",
-                                            deltaTextClass(
-                                                item.deltaPct,
-                                                0.05,
-                                                "text-zinc-400",
-                                            ),
-                                        )}
-                                    >
-                                        {formatSignedDelta(item.deltaPct)}
-                                    </span>
-                                </div>
-                            </div>
-                        )}
-                    </For>
-                </div>
-            </Show>
-        </div>
+    const breakdown = createMemo(
+        () =>
+            activeThreat().breakdown ?? {
+                base: 0,
+                matchups: 0,
+                synergy: 0,
+                blindPick: 0,
+            },
     );
 
     return (
-        <div
-            class="bg-[#141720] border-y border-white/[0.08] px-4 py-3.5 flex flex-col gap-3"
-            onClick={(e) => e.stopPropagation()}
-        >
-            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/[0.06]">
-                <Show when={props.suggestion.threats.length > 1}>
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <For each={props.suggestion.threats}>
-                            {(threat) => {
-                                const isActive = () =>
-                                    threat.role === activeThreat().role;
-                                return (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSelectedRole(threat.role);
-                                            props.onRoleChange?.();
-                                        }}
-                                        class={cn(
-                                            "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs font-medium leading-none transition-colors",
-                                            isActive()
-                                                ? "bg-white/[0.08] border-white/[0.16] text-zinc-100"
-                                                : "bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-zinc-200",
-                                        )}
-                                    >
-                                        <RoleIcon
-                                            role={threat.role}
-                                            class="w-3.5 h-3.5 shrink-0"
-                                        />
-                                        <span>
-                                            {displayNameByRole[threat.role]}
-                                        </span>
-                                        <Show
-                                            when={threat.openProbability < 0.995}
-                                        >
-                                            <span class="text-[11px] text-zinc-500 tabular-nums">
-                                                {`${Math.round(threat.openProbability * 100)}% open`}
-                                            </span>
-                                        </Show>
-                                    </button>
-                                );
-                            }}
-                        </For>
-                    </div>
-                </Show>
-
-                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums">
-                    <Show when={summaryParts().length > 0}>
-                        <span class="text-zinc-300">
-                            {summaryParts().join(" · ")}
-                        </span>
-                    </Show>
-                    <span class="text-zinc-400">
-                        {`Pick ${formatPercentage(activeThreat().probability, 1)}%`}
-                    </span>
-                    <span class={pointsClass(Math.max(0, activeThreat().threat))}>
-                        {`Ban ${formatPoints(Math.max(0, activeThreat().threat))}`}
-                    </span>
-                </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
-                {renderPairList(
-                    props.isAllyBanning
-                        ? "Matchups vs. Ally"
-                        : "Matchups vs. Opponent",
-                    matchups(),
-                    props.isAllyBanning
-                        ? "No ally picks or hovers yet."
-                        : "No opponent picks yet.",
-                    true,
-                )}
-                {renderPairList(
-                    props.isAllyBanning
-                        ? "Synergies with Enemy"
-                        : "Synergies with Ally",
-                    synergies(),
-                    props.isAllyBanning
-                        ? "No enemy picks yet."
-                        : "No ally picks or hovers yet.",
-                    false,
-                )}
-            </div>
-        </div>
+        <ChampionDetailBreakdown
+            mode="ban"
+            targetTeam={props.isAllyBanning ? "opponent" : "ally"}
+            championKey={props.suggestion.championKey}
+            role={activeThreat().role}
+            pickrate={activeThreat().probability}
+            scoreDelta={activeThreat().delta}
+            banValue={Math.max(0, activeThreat().threat)}
+            banRoleTabs={
+                props.suggestion.threats.length > 1
+                    ? {
+                          roles: props.suggestion.threats.map((t) => ({
+                              role: t.role,
+                              openProbability: t.openProbability,
+                          })),
+                          activeRole: activeThreat().role,
+                          onSelectRole: (role) => {
+                              setSelectedRole(role);
+                              props.onRoleChange?.();
+                          },
+                      }
+                    : undefined
+            }
+            breakdown={breakdown()}
+            matchups={matchups()}
+            synergies={synergies()}
+        />
     );
 }
 
@@ -534,7 +406,7 @@ function ThreatRoles(props: { roles: Role[] }) {
 }
 
 const GRID_TEMPLATE_COLUMNS =
-    "52px minmax(180px, 1.5fr) 76px 76px 84px 36px";
+    "52px minmax(180px, 1.5fr) 88px 84px 96px 36px";
 
 export default function BanTable() {
     const { dataset } = useDataset();
@@ -614,7 +486,7 @@ export default function BanTable() {
         },
         {
             id: "score",
-            header: "Ban value",
+            header: "Ban Value",
             accessorFn: (suggestion) => suggestion.score,
         },
     ];
@@ -707,8 +579,9 @@ export default function BanTable() {
                     ref={(el) => {
                         scrollEl = el;
                     }}
-                    class="overflow-auto flex-1 min-h-0"
+                    class="overflow-auto flex-1 min-h-0 [overflow-anchor:none]"
                 >
+                    <div class="min-w-[536px]">
                     {/* Sticky Header */}
                     <div
                         role="row"
@@ -824,7 +697,7 @@ export default function BanTable() {
                                 )}
                             </Show>
                             <HeaderWithTooltip
-                                label="Ban value"
+                                label="Ban Value"
                                 tooltip="Expected enemy Draft Score removed by banning this champion: how much better it scores in this draft than their alternatives, weighted by how likely they pick it"
                             />
                         </button>
@@ -1049,6 +922,7 @@ export default function BanTable() {
                             </Show>
                         </div>
                     </Show>
+                    </div>
                 </div>
             </div>
         </div>

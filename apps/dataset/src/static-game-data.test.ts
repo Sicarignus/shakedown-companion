@@ -470,6 +470,9 @@ describe("static-game-data generation", () => {
                 id: "SummonerFlash",
                 key: "4",
                 name: "Flash",
+                description:
+                    "Teleports your champion a short distance toward your cursor's location. {{ tooltipPlaceholder }}",
+                cooldownBurn: "300",
                 modes: ["CLASSIC", "ARAM"],
                 image: { full: "SummonerFlash.png" },
             },
@@ -477,13 +480,28 @@ describe("static-game-data generation", () => {
                 id: "SummonerSnowball",
                 key: "32",
                 name: "Mark",
+                description:
+                    "Throw a snowball in a straight line at your enemies. If it hits, it deals true damage and you can cast Dash.",
+                cooldownBurn: "80",
                 modes: ["KIWI", "ARAM"],
                 image: { full: "SummonerSnowball.png" },
+            },
+            SummonerMana: {
+                id: "SummonerMana",
+                key: "13",
+                name: "Clarity",
+                description:
+                    "Restores 50% of your champion's maximum Mana and 25% for nearby allies.",
+                cooldownBurn: "240",
+                modes: ["ARAM"],
+                image: { full: "SummonerMana.png" },
             },
             SummonerBarrier_Jade: {
                 id: "SummonerBarrier_Jade",
                 key: "721",
                 name: "Barrier",
+                description: "Shields your champion.",
+                cooldownBurn: "180",
                 modes: ["JADE"],
                 image: { full: "SummonerBarrier_Jade.png" },
             },
@@ -515,12 +533,28 @@ describe("static-game-data generation", () => {
             id: "SummonerFlash",
             name: "Flash",
             icon: "SummonerFlash.png",
+            description:
+                "Teleports your champion a short distance toward your cursor's location.",
+            cooldownBurn: "300",
         });
+        expect(sums["4"]?.description).not.toContain("{{");
         expect(sums["32"]).toEqual({
             key: "32",
             id: "SummonerSnowball",
             name: "Mark",
             icon: "SummonerSnowball.png",
+            description:
+                "Throw a snowball in a straight line at your enemies. If it hits, it deals true damage and you can cast Dash.",
+            cooldownBurn: "80",
+        });
+        expect(sums["13"]).toEqual({
+            key: "13",
+            id: "SummonerMana",
+            name: "Clarity",
+            icon: "SummonerMana.png",
+            description:
+                "Restores 50% of your champion's maximum Mana and 25% for nearby allies.",
+            cooldownBurn: "240",
         });
         expect(sums["721"]).toBeUndefined();
     });

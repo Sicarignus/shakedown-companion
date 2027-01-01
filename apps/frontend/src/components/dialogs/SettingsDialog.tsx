@@ -124,11 +124,7 @@ export default function SettingsDialog() {
         },
         {
             value: DraftTablePlacement.InPlace,
-            label: "In Place",
-        },
-        {
-            value: DraftTablePlacement.Hidden,
-            label: "Hidden",
+            label: "In place",
         },
     ];
 
@@ -244,6 +240,26 @@ export default function SettingsDialog() {
                             class="w-full [&>button]:flex-1 [&>button]:whitespace-nowrap"
                         />
                     </div>
+
+                    <Show when={isDesktop}>
+                        <div class="flex flex-col gap-2">
+                            <SettingRowText
+                                title="Place unowned champion suggestions at"
+                                description="Choose where champions missing from your account appear."
+                            />
+                            <ButtonGroup
+                                options={unownedPlacementOptions}
+                                size="sm"
+                                selected={config.unownedPlacement}
+                                onChange={(v) =>
+                                    setConfig({
+                                        unownedPlacement: v,
+                                    })
+                                }
+                                class="w-full [&>button]:flex-1"
+                            />
+                        </div>
+                    </Show>
 
                     {/* Linked Accounts */}
                     <div class="flex flex-col gap-2.5">
@@ -514,60 +530,24 @@ export default function SettingsDialog() {
                     </Show>
                 </div>
 
-                {/* Draft & UI Preferences */}
-                <div class="flex flex-col divide-y divide-white/[0.06]">
-                    <div class="pb-4 flex items-center justify-between gap-4">
+                {/* League Client Preference */}
+                <Show when={isDesktop}>
+                    <div class="flex items-center justify-between gap-4">
                         <SettingRowText
-                            title="Show advanced draft scores"
-                            description="Display separate Base, Matchups, Duos, and Blind columns."
+                            title="Disable League Client integration"
+                            description="Turn off automatic Champ Select and Live Game client syncing."
                         />
                         <Switch
-                            checked={config.showAdvancedWinrates}
+                            checked={config.disableLeagueClientIntegration}
                             onChange={() =>
                                 setConfig({
-                                    showAdvancedWinrates:
-                                        !config.showAdvancedWinrates,
+                                    disableLeagueClientIntegration:
+                                        !config.disableLeagueClientIntegration,
                                 })
                             }
                         />
                     </div>
-
-                    <Show when={isDesktop}>
-                        <div class="py-4 flex flex-col gap-2.5">
-                            <SettingRowText
-                                title="Place unowned champion suggestions at"
-                                description="Choose where champions missing from your account appear."
-                            />
-                            <ButtonGroup
-                                options={unownedPlacementOptions}
-                                size="sm"
-                                selected={config.unownedPlacement}
-                                onChange={(v) =>
-                                    setConfig({
-                                        unownedPlacement: v,
-                                    })
-                                }
-                                class="w-full [&>button]:flex-1"
-                            />
-                        </div>
-
-                        <div class="pt-4 flex items-center justify-between gap-4">
-                            <SettingRowText
-                                title="Disable League Client integration"
-                                description="Turn off automatic Champ Select and Live Game client syncing."
-                            />
-                            <Switch
-                                checked={config.disableLeagueClientIntegration}
-                                onChange={() =>
-                                    setConfig({
-                                        disableLeagueClientIntegration:
-                                            !config.disableLeagueClientIntegration,
-                                    })
-                                }
-                            />
-                        </div>
-                    </Show>
-                </div>
+                </Show>
 
                 {/* Desktop Updates */}
                 <Show when={isDesktop}>
